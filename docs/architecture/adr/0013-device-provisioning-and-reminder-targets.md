@@ -68,7 +68,7 @@ What that widening costs, and what bounds it:
 
 ### 2. Reminders name the devices they show on
 
-A `reminder_devices` join table ([0008](../../../DB/migrations/0008_reminder_targets.sql)),
+A `reminder_devices` join table ([0008](../../../db/migrations/0008_reminder_targets.sql)),
 `deviceIds` on the create, update and response contracts, and the same list on
 `ReminderDueEvent`.
 

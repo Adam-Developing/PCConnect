@@ -280,6 +280,8 @@ jobs:
         Host=localhost;Port=5432;Database=pcconnect;Username=pcconnect;Password=ci-only-not-a-secret
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -301,8 +303,16 @@ jobs:
       - name: A destructive migration needs the label
         if: github.event_name == 'pull_request'
         run: |
-          if git diff --name-only origin/${{ github.base_ref }}...HEAD -- db/migrations \
-               | xargs -r grep -lE 'DROP TABLE|DROP COLUMN|TRUNCATE' ; then
+          destructive=0
+          while IFS= read -r file; do
+            [ -n "$file" ] && [ -f "$file" ] || continue
+            if awk '/^-- migrate:up/{up=1; next} /^-- migrate:down/{up=0} up' "$file" \
+                 | grep -qiE 'DROP TABLE|DROP COLUMN|TRUNCATE'; then
+              echo "Destructive migration detected: $file"
+              destructive=1
+            fi
+          done < <(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- db/migrations)
+          if [ "$destructive" -eq 1 ]; then
             if [ "${{ contains(github.event.pull_request.labels.*.name, 'destructive-migration') }}" != "true" ]; then
               echo "::error::This PR adds a destructive migration and is not labelled destructive-migration."
               exit 1

@@ -1,0 +1,8 @@
+# Keep LF line endings across platforms so shell scripts, gradlew, Dockerfiles,
+# SQL migrations, and generated OpenAPI YAML never acquire CRLF on Windows.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.sln text eol=crlf
+*.png binary
+*.jar binary
+*.rtf binary

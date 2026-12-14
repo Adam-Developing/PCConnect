@@ -32,7 +32,7 @@ paths = [
   '''docs/.*\.md$''',
   '''pcconnect-a(rchitecture|udit)\.html$''',
   '''tests/.*''',
-  '''db/legacy/legacy_baseline_mysql\.sql$''',
+  '''(?i)db/legacy/legacy_baseline_mysql\.sql$''',
 ]
 regexes = [
   # The example file documents the shape of every secret and holds none.

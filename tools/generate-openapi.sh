@@ -63,7 +63,7 @@ fi
 mkdir -p "$(dirname "$output")"
 
 python_bin=""
-for candidate in python3 python py; do
+for candidate in python3 /usr/bin/python3 python py; do
     if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import yaml' 2>/dev/null; then
         python_bin="$candidate"
         break

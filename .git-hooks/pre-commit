@@ -25,8 +25,8 @@ echo "$staged" | grep -qiE '(^|/)(db_config\.php|\.env$|\.env\.[^.]*$)' \
 echo "$staged" | grep -qiE '\.(jks|keystore|pfx|p12|pem|key)$' \
     && fail "a key or keystore is staged."
 
-echo "$staged" | grep -qE '\.sql$' \
-    | grep -qvE '^(db/migrations|db/legacy|db/verification)/' \
+echo "$staged" | grep -iE '\.sql$' \
+    | grep -qviE '^(db/migrations|db/legacy|db/verification|docs/)' \
     && fail "a .sql file outside the migration directories is staged."
 
 # 2. Credential literals in the staged content.
