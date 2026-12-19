@@ -58,7 +58,15 @@ class PcConnectApi(
     @Volatile
     private var accessTokenExpiresAt: Long = 0
 
-    var baseUrl: String = tokens.baseUrl ?: defaultBaseUrl
+    var baseUrl: String = run {
+        val stored = tokens.baseUrl
+        if (stored == "http://127.0.0.1:5080" && defaultBaseUrl != "http://127.0.0.1:5080") {
+            tokens.baseUrl = null
+            defaultBaseUrl
+        } else {
+            stored ?: defaultBaseUrl
+        }
+    }
         set(value) {
             field = value.trimEnd('/')
             tokens.baseUrl = field

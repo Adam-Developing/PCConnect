@@ -9,6 +9,14 @@
   const CONSENT_KEY = "pcconnect_cookie_consent_v2";
   const CLARITY_ID = "k8hz573har";
   const CLIENT_VERSION = "2.0.0-web";
+  const SITE_BASE = /^\/staging(?=\/|$)/i.test(window.location.pathname) ? "/staging" : "";
+
+  function siteHref(path) {
+    if (!path || path === "/") {
+      return SITE_BASE ? SITE_BASE + "/" : "/";
+    }
+    return SITE_BASE + path;
+  }
 
   // ── Session Storage (tab-scoped for security) ────────────────────────────
 
@@ -129,8 +137,13 @@
   // ── Navigation & Footer ──────────────────────────────────────────────────
 
   function normalizePath(p) {
-    if (!p || p === "/" || p === "/index.html") return "/";
-    return p.replace(/\.html$/i, "").replace(/\/+$/, "");
+    if (!p) return "/";
+    let clean = p;
+    if (SITE_BASE && clean.toLowerCase().startsWith(SITE_BASE)) {
+      clean = clean.slice(SITE_BASE.length) || "/";
+    }
+    if (clean === "/" || clean === "/index.html") return "/";
+    return clean.replace(/\.html$/i, "").replace(/\/+$/, "");
   }
 
   function renderHeader() {
@@ -153,19 +166,19 @@
     const linksHtml = navItems
       .map((item) => {
         const active = current === item.href ? ' class="active"' : "";
-        return `<li><a href="${item.href}"${active}>${item.label}</a></li>`;
+        return `<li><a href="${siteHref(item.href)}"${active}>${item.label}</a></li>`;
       })
       .join("");
 
     const actionsHtml = session
-      ? `<a href="/account" class="btn btn-primary btn-sm">My Account</a>`
-      : `<a href="/account" class="btn btn-secondary btn-sm">Sign In</a>
-         <a href="/sign-up" class="btn btn-primary btn-sm">Sign Up</a>`;
+      ? `<a href="${siteHref("/account")}" class="btn btn-primary btn-sm">My Account</a>`
+      : `<a href="${siteHref("/account")}" class="btn btn-secondary btn-sm">Sign In</a>
+         <a href="${siteHref("/sign-up")}" class="btn btn-primary btn-sm">Sign Up</a>`;
 
     mount.innerHTML = `
       <div class="container nav-bar">
-        <a href="/" class="brand-link">
-          <img src="/assets/logo.png" alt="PCConnect logo" class="brand-logo" onerror="this.style.display='none'" />
+        <a href="${siteHref("/")}" class="brand-link">
+          <img src="${siteHref("/assets/logo.png")}" alt="PCConnect logo" class="brand-logo" onerror="this.style.display='none'" />
           <span>PCConnect</span>
           <span class="brand-badge">v2</span>
         </a>
@@ -204,20 +217,20 @@
           <div>
             <h4>Product</h4>
             <ul class="footer-links">
-              <li><a href="/download">Download</a></li>
-              <li><a href="/how-to-install">How to Install</a></li>
-              <li><a href="/screenshots">Screenshots</a></li>
-              <li><a href="/about">About PCConnect</a></li>
+              <li><a href="${siteHref("/download")}">Download</a></li>
+              <li><a href="${siteHref("/how-to-install")}">How to Install</a></li>
+              <li><a href="${siteHref("/screenshots")}">Screenshots</a></li>
+              <li><a href="${siteHref("/about")}">About PCConnect</a></li>
             </ul>
           </div>
           <div>
             <h4>Account &amp; Support</h4>
             <ul class="footer-links">
-              <li><a href="/sign-up">Create Account</a></li>
-              <li><a href="/account">Manage Account</a></li>
-              <li><a href="/password-reset">Reset Password</a></li>
-              <li><a href="/feedback">Send Feedback</a></li>
-              <li><a href="/contact">Contact Support</a></li>
+              <li><a href="${siteHref("/sign-up")}">Create Account</a></li>
+              <li><a href="${siteHref("/account")}">Manage Account</a></li>
+              <li><a href="${siteHref("/password-reset")}">Reset Password</a></li>
+              <li><a href="${siteHref("/feedback")}">Send Feedback</a></li>
+              <li><a href="${siteHref("/contact")}">Contact Support</a></li>
             </ul>
           </div>
           <div>
@@ -225,10 +238,10 @@
             <ul class="footer-links">
               <li><a href="mailto:pcconnect@adamdeveloping.co.uk">pcconnect@adamdeveloping.co.uk</a></li>
               <li><a href="https://github.com/Adam-Developing/PCConnect" target="_blank" rel="noopener">GitHub (GPL-3.0)</a></li>
-              <li><a href="/privacy">Privacy Policy</a></li>
-              <li><a href="/google-play-privacy">Google Play Privacy</a></li>
-              <li><a href="/terms-conditions">Terms &amp; Conditions</a></li>
-              <li><a href="/unsubscribe">Email Preferences</a></li>
+              <li><a href="${siteHref("/privacy")}">Privacy Policy</a></li>
+              <li><a href="${siteHref("/google-play-privacy")}">Google Play Privacy</a></li>
+              <li><a href="${siteHref("/terms-conditions")}">Terms &amp; Conditions</a></li>
+              <li><a href="${siteHref("/unsubscribe")}">Email Preferences</a></li>
             </ul>
           </div>
         </div>
@@ -280,7 +293,7 @@
     banner.setAttribute("role", "region");
     banner.setAttribute("aria-label", "Cookie preferences");
     banner.innerHTML = `
-      <p>We use optional analytics cookies (Microsoft Clarity) to understand how the website is used and improve reliability. Essential functionality works without analytics. <a href="/privacy">Privacy Policy</a>.</p>
+      <p>We use optional analytics cookies (Microsoft Clarity) to understand how the website is used and improve reliability. Essential functionality works without analytics. <a href="${siteHref("/privacy")}">Privacy Policy</a>.</p>
       <div class="cookie-actions">
         <button type="button" class="btn btn-hero-secondary btn-sm" id="cookie-decline">Essential Only</button>
         <button type="button" class="btn btn-primary btn-sm" id="cookie-accept">Accept Analytics</button>
@@ -401,7 +414,7 @@
           marketingOptIn,
         });
         saveSession(tokens);
-        window.location.href = "/sign-up-success";
+        window.location.href = siteHref("/sign-up-success");
       } catch (err) {
         showAlert(alertBox, "error", err.message);
         submitBtn.disabled = false;

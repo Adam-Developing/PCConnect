@@ -1,13 +1,13 @@
 {
   "name": "PCConnect",
   "short_name": "PCConnect",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#F8FAFC",
   "theme_color": "#2563EB",
   "icons": [
     {
-      "src": "/assets/logo.png",
+      "src": "./assets/logo.png",
       "sizes": "512x512",
       "type": "image/png"
     }

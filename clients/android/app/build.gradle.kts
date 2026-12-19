@@ -33,11 +33,15 @@ android {
 
     buildTypes {
         debug {
-            // The development launcher maps this device-side loopback port to
-            // the API on the workstation with `adb reverse`.
+            // Connects to the live VPS /v2 API by default for device testing; pass
+            // `-PapiBaseUrl=http://127.0.0.1:5080` (via `make-and-run-mobile.cmd -Local`)
+            // when testing against a local workstation backend over `adb reverse`.
+            val debugApiBaseUrl = (project.findProperty("apiBaseUrl") as String?)
+                ?.takeIf { it.isNotBlank() }
+                ?: "https://pcconnect.adamdeveloping.co.uk"
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
-            buildConfigField("String", "DEFAULT_API_BASE_URL", "\"http://127.0.0.1:5080\"")
+            buildConfigField("String", "DEFAULT_API_BASE_URL", "\"$debugApiBaseUrl\"")
             manifestPlaceholders["usesCleartextTraffic"] = "true"
         }
 

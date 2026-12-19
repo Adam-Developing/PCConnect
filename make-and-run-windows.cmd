@@ -24,7 +24,9 @@ param(
     [ValidateRange(1, 65535)]
     [int]$ApiPort = 5080,
 
-    [string]$BaseAddress = ""
+    [string]$BaseAddress = "",
+
+    [switch]$Local
 )
 
 $ErrorActionPreference = "Stop"
@@ -89,22 +91,25 @@ function Stop-ProjectProcesses {
 
 Assert-Command "dotnet"
 
-$effectiveBaseAddress = if ([string]::IsNullOrWhiteSpace($BaseAddress)) {
+$effectiveBaseAddress = if (-not [string]::IsNullOrWhiteSpace($BaseAddress)) {
+    $BaseAddress.TrimEnd('/')
+}
+elseif ($Local) {
     "http://localhost:$ApiPort"
 }
 else {
-    $BaseAddress.TrimEnd('/')
+    "https://pcconnect.adamdeveloping.co.uk"
 }
 
 Push-Location $repoRoot
 $agent = $null
 try {
-    Write-Host "Checking the API at $effectiveBaseAddress..." -ForegroundColor Cyan
+    Write-Host "Checking the v2 API at $effectiveBaseAddress/v2/meta/discovery ..." -ForegroundColor Cyan
     try {
-        Invoke-RestMethod -Uri "$effectiveBaseAddress/v2/meta/discovery" -TimeoutSec 5 | Out-Null
+        Invoke-RestMethod -Uri "$effectiveBaseAddress/v2/meta/discovery" -TimeoutSec 8 | Out-Null
     }
     catch {
-        throw "The backend is not available at $effectiveBaseAddress. Run .\make-and-run-backend.cmd first."
+        throw "The v2 backend is not reachable at $effectiveBaseAddress/v2/meta/discovery. Ensure the VPS /v2 stack is running (or pass -Local to use .\make-and-run-backend.cmd)."
     }
 
     # Stop any previously running Agent or Companion (including minimized-to-tray instances) so DLLs are not locked

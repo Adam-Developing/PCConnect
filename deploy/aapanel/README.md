@@ -4,16 +4,19 @@ This folder contains the Nginx configuration and deployment workflow for hosting
 
 ## Architecture on the VPS
 
-1. **aaPanel Nginx (`:80` / `:443`)**:
-   - Terminates TLS using Let's Encrypt certificates managed by aaPanel.
-   - Serves the revamped static website from `/www/wwwroot/pcconnect.adamdeveloping.co.uk` (`site/`), plus `/downloads/` and `/images/`.
-   - Proxies `/v2/*`, `/rt` (SignalR WebSockets), `/api/*` and `/legacy/*` (v1 client compatibility shim), `/openapi/*`, and `/.well-known/jwks.json` to `http://127.0.0.1:5080`.
-   - Redirects legacy `.php` website URLs (`/sign-up.php`, `/password-reset.php`, `/unsubscribe.php`, `/feedback.php`) with `301` status codes to their clean extensionless paths.
+1. **aaPanel Apache (`:80` / `:443`)**:
+   - Terminates TLS behind Cloudflare using certificates managed by aaPanel.
+   - **Staging Coexistence Mode (`DEPLOY_MODE=staging`, default)**:
+     - Keeps `/` and `/api/*` untouched on the existing v1 PHP + MySQL stack so existing installed users are unaffected.
+     - Serves the revamped v2 static website at `https://pcconnect.adamdeveloping.co.uk/staging/`.
+     - Proxies `/v2/*`, `/rt` (SignalR WebSockets), and `/.well-known/jwks.json` to `http://127.0.0.1:5080`.
+   - **Full Cutover Mode (`DEPLOY_MODE=cutover`, when ready)**:
+     - Promotes `site/` to `/` and proxies `/api/*` and `/legacy/*` to the v2 compatibility shim.
 2. **Docker Compose (`deploy/docker-compose.yml`)**:
    - Runs `postgres` (PostgreSQL 18), `valkey` (Valkey 8), `migrate`, `api`, `worker`, and `backup`.
-   - `postgres` and `valkey` publish zero ports to the host.
+   - `postgres` binds strictly to loopback (`127.0.0.1:5432:5432`) so it can also be viewed inside aaPanel's **Databases -> PgSQL** tab while remaining unreachable from the internet; `valkey` publishes zero ports.
    - `api` binds solely to loopback (`127.0.0.1:5080:8080`) and connects outbound over HTTPS to `api.resend.com` (Resend transactional email) and `api.pwnedpasswords.com` (k-anonymity breach checks).
-   - `caddy` is placed behind `profiles: ["standalone-caddy"]` so it does not conflict with aaPanel Nginx.
+   - `caddy` is placed behind `profiles: ["standalone-caddy"]` so it does not conflict with aaPanel.
 
 ---
 

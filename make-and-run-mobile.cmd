@@ -29,6 +29,10 @@ param(
     [ValidateRange(1, 65535)]
     [int]$ApiPort = 5080,
 
+    [string]$BaseAddress = "https://pcconnect.adamdeveloping.co.uk",
+
+    [switch]$Local,
+
     [switch]$SkipBackendCheck
 )
 
@@ -388,12 +392,27 @@ function Select-TargetDevice {
     return Start-And-Wait-Emulator -Adb $Adb -EmulatorExe $EmulatorExe
 }
 
+$effectiveApiUrl = if ($Local) {
+    "http://127.0.0.1:5080"
+}
+else {
+    $BaseAddress.TrimEnd('/')
+}
+
+$probeUrl = if ($Local) {
+    "http://localhost:$ApiPort/v2/meta/discovery"
+}
+else {
+    "$effectiveApiUrl/v2/meta/discovery"
+}
+
 if (-not $SkipBackendCheck) {
     try {
-        Invoke-RestMethod -Uri "http://localhost:$ApiPort/v2/meta/discovery" -TimeoutSec 3 | Out-Null
+        Invoke-RestMethod -Uri $probeUrl -TimeoutSec 8 | Out-Null
+        Write-Host "Verified v2 API discovery at $probeUrl" -ForegroundColor Green
     }
     catch {
-        Write-Warning "Local backend was not detected at http://localhost:$ApiPort. Run .\make-and-run-backend.cmd if the mobile app should connect locally."
+        Write-Warning "v2 backend was not detected at $probeUrl."
     }
 }
 
@@ -421,13 +440,18 @@ $targetDevice = Select-TargetDevice -Adb $adbExe -EmulatorExe $emulatorExe -Requ
 $selectedSerial = $targetDevice.Serial
 $env:ANDROID_SERIAL = $selectedSerial
 
-Write-Host "Forwarding the device's localhost:5080 to the local API (port $ApiPort)..." -ForegroundColor Cyan
-Invoke-Checked $adbExe @("-s", $selectedSerial, "reverse", "tcp:5080", "tcp:$ApiPort") "adb could not expose the local API to $selectedSerial."
+if ($Local) {
+    Write-Host "Forwarding the device's localhost:5080 to the local API (port $ApiPort)..." -ForegroundColor Cyan
+    Invoke-Checked $adbExe @("-s", $selectedSerial, "reverse", "tcp:5080", "tcp:$ApiPort") "adb could not expose the local API to $selectedSerial."
+}
+else {
+    Write-Host "Targeting live v2 API at $effectiveApiUrl ..." -ForegroundColor Cyan
+}
 
 Push-Location $androidRoot
 try {
     Write-Host "Building the Android debug app..." -ForegroundColor Cyan
-    Invoke-Checked ".\gradlew.bat" @("assembleDebug") "The Android build failed."
+    Invoke-Checked ".\gradlew.bat" @("assembleDebug", "-PapiBaseUrl=$effectiveApiUrl") "The Android build failed."
 
     $apkPath = Join-Path $androidRoot "app\build\outputs\apk\debug\app-debug.apk"
     if (-not (Test-Path $apkPath)) {

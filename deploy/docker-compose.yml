@@ -83,8 +83,8 @@ services:
       PCCONNECT_RESEND__APIKEY: ${RESEND_API_KEY:-}
       PCCONNECT_RESEND__FROM: ${RESEND_FROM:-PCConnect <pcconnect@adamdeveloping.co.uk>}
       PCCONNECT_RESEND__REPLYTO: ${RESEND_REPLY_TO:-pcconnect@adamdeveloping.co.uk}
-      PCCONNECT_IDENTITY__PASSWORDRESETURLTEMPLATE: "https://${PCCONNECT_DOMAIN}/password-reset?token={0}"
-      PCCONNECT_IDENTITY__EMAILVERIFYURLTEMPLATE: "https://${PCCONNECT_DOMAIN}/verify-email?token={0}"
+      PCCONNECT_IDENTITY__PASSWORDRESETURLTEMPLATE: "https://${PCCONNECT_DOMAIN}${SITE_PATH_PREFIX:-}/password-reset?token={0}"
+      PCCONNECT_IDENTITY__EMAILVERIFYURLTEMPLATE: "https://${PCCONNECT_DOMAIN}${SITE_PATH_PREFIX:-}/verify-email?token={0}"
       PCCONNECT_ARGON2__MEMORYKIB: ${ARGON2_MEMORY_KIB:-19456}
       PCCONNECT_ARGON2__TIMECOST: ${ARGON2_TIME_COST:-2}
     depends_on:
@@ -166,7 +166,10 @@ services:
   postgres:
     image: postgres:18-alpine
     restart: unless-stopped
-    # No `ports:`. This is S1-02 closed: the database is not on the internet.
+    # Bound strictly to host loopback (127.0.0.1) so aaPanel's PgSQL manager on
+    # the VPS can inspect the database while keeping it completely off the internet.
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: pcconnect
       POSTGRES_USER: pcconnect
