@@ -217,7 +217,7 @@ jobs:
           docker build -f deploy/worker.Dockerfile -t pcconnect/worker:ci .
 
       - name: Scan images
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: pcconnect/api:ci
           format: table

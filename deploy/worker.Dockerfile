@@ -23,7 +23,8 @@ RUN dotnet publish src/PCConnect.Worker/PCConnect.Worker.csproj \
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime
 WORKDIR /app
 
-RUN apk add --no-cache icu-libs tzdata \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache icu-libs tzdata \
     && addgroup -S pcconnect && adduser -S -G pcconnect pcconnect
 
 ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \

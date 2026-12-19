@@ -285,8 +285,10 @@ public class ReminderTests(ApiFixture fixture)
         readBack.RecurrenceUntil.Value.ShouldBeLessThan(DateTimeOffset.UtcNow);
 
         // Occurrences check: past occurrences exist, future occurrences are gone
+        var fromParam = Uri.EscapeDataString(start.ToString("O"));
+        var toParam = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(7).ToString("O"));
         var occurrences = await user.Client.GetFromJsonAsync<List<ReminderOccurrenceResponse>>(
-            $"/v2/reminders/{created.Id}/occurrences?from={start:O}&to={DateTimeOffset.UtcNow.AddDays(7):O}");
+            $"/v2/reminders/{created.Id}/occurrences?from={fromParam}&to={toParam}");
         occurrences.ShouldNotBeNull();
         occurrences.ShouldNotBeEmpty();
         occurrences.All(o => o.OccursAt <= DateTimeOffset.UtcNow).ShouldBeTrue();

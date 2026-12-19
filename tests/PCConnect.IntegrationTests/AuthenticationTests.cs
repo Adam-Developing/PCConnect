@@ -135,6 +135,21 @@ public class AuthenticationTests(ApiFixture fixture)
         var rotated = await (await client.PostAsJsonAsync("/v2/auth/refresh",
             new RefreshRequest(user.Tokens.RefreshToken))).Content.ReadFromJsonAsync<TokenPairResponse>();
 
+        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+
+        // Age the rotated link past the 30-second concurrent-request grace window
+        // so presenting it again represents genuine token replay rather than an
+        // in-flight retry race (ADR-0002 §race-tolerance).
+        await connection.ExecuteAsync("""
+            UPDATE refresh_tokens r
+               SET revoked_at = now() - interval '31 seconds'
+              FROM users u
+             WHERE r.user_id = u.id
+               AND u.username_normalised = @Username
+               AND r.revoked_reason = 'rotated'
+            """, new { Username = user.Username.ToLowerInvariant() });
+
         // The old link is presented again: a copy leaked and both parties are
         // now walking the chain (03 §2.4).
         var reuse = await client.PostAsJsonAsync("/v2/auth/refresh", new RefreshRequest(user.Tokens.RefreshToken));
@@ -147,9 +162,6 @@ public class AuthenticationTests(ApiFixture fixture)
         // even though the request 401s.
         var afterReuse = await client.PostAsJsonAsync("/v2/auth/refresh", new RefreshRequest(rotated!.RefreshToken));
         afterReuse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-
-        await using var connection = new NpgsqlConnection(fixture.ConnectionString);
-        await connection.OpenAsync();
 
         var live = await connection.ExecuteScalarAsync<long>("""
             SELECT count(*) FROM refresh_tokens r

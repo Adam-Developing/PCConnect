@@ -34,6 +34,18 @@ public class CommandLifecycleTests(ApiFixture fixture)
     private static IssueCommandRequest Issue(string deviceId, string type, string? stepUp = null, int? ttl = null) =>
         new(Guid.CreateVersion7().ToString(), deviceId, type, null, ttl, stepUp);
 
+    private async Task<HttpClient> DesktopCompanionClientAsync(TestUser user)
+    {
+        var client = fixture.CreateClient(ApiFixture.FreshIp());
+        var loginRes = await client.PostAsJsonAsync("/v2/auth/login",
+            new LoginRequest(user.Username, user.Password, null, ClientKinds.DesktopAgent, "5.0.0"));
+        loginRes.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var tokens = await loginRes.Content.ReadFromJsonAsync<TokenPairResponse>();
+        client.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", tokens!.AccessToken);
+        return client;
+    }
+
     [Fact]
     public async Task A_standard_command_needs_no_confirmation()
     {
@@ -286,8 +298,14 @@ public class CommandLifecycleTests(ApiFixture fixture)
     {
         var user = await fixture.RegisterUserAsync();
         var device = await fixture.PairDeviceAsync(user);
+        var desktop = await DesktopCompanionClientAsync(user);
 
-        var updated = await (await user.Client.PatchAsJsonAsync($"/v2/devices/{device.DeviceId}",
+        // Mobile sessions cannot overwrite a desktop's own command policy.
+        (await user.Client.PatchAsJsonAsync($"/v2/devices/{device.DeviceId}",
+                new UpdateDeviceRequest(PasswordRequiredCommands: ["lock"])))
+            .StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        var updated = await (await desktop.PatchAsJsonAsync($"/v2/devices/{device.DeviceId}",
                 new UpdateDeviceRequest(PasswordRequiredCommands: ["lock"])))
             .Content.ReadFromJsonAsync<DeviceResponse>();
 
@@ -403,8 +421,9 @@ public class CommandLifecycleTests(ApiFixture fixture)
     {
         var user = await fixture.RegisterUserAsync();
         var device = await fixture.PairDeviceAsync(user);
+        var desktop = await DesktopCompanionClientAsync(user);
 
-        var updated = await (await user.Client.PatchAsJsonAsync($"/v2/devices/{device.DeviceId}",
+        var updated = await (await desktop.PatchAsJsonAsync($"/v2/devices/{device.DeviceId}",
                 new UpdateDeviceRequest(null, ["lock", "sleep"])))
             .Content.ReadFromJsonAsync<DeviceResponse>();
 

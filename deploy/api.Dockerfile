@@ -29,7 +29,8 @@ WORKDIR /app
 
 # wget for the healthcheck; ICU because reminder scheduling is timezone-aware
 # and InvariantGlobalization would break every IANA lookup (S2-07).
-RUN apk add --no-cache wget icu-libs tzdata \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache wget icu-libs tzdata \
     && addgroup -S pcconnect && adduser -S -G pcconnect pcconnect
 
 ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \

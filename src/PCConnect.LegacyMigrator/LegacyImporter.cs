@@ -74,9 +74,11 @@ public sealed class LegacyImporter(
 
         var report = new ImportReport();
 
+        // `ConvertZeroDateTime = true` (with `AllowZeroDateTime = false`) maps
+        // MySQL '0000-00-00' values to `DateTime.MinValue` while keeping column
+        // values typed as `System.DateTime` rather than `MySqlDateTime`.
         var legacyCsb = new MySqlConnectionStringBuilder(options.LegacyConnectionString)
         {
-            AllowZeroDateTime = true,
             ConvertZeroDateTime = true,
         };
 
@@ -782,7 +784,7 @@ public sealed class LegacyImporter(
 
         foreach (var row in rows)
         {
-            if (row.Current is null || row.Expiry is null ||
+            if (row.Current is null || row.Expiry is null || row.Expiry.Value == DateTime.MinValue ||
                 !DateTime.TryParse(row.Current, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
             {
                 continue;
