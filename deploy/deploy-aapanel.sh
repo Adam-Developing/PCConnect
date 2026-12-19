@@ -66,7 +66,8 @@ fi
 
 echo "==> Ensuring persistent host directories exist..."
 mkdir -p "$postgres_dir" "$backup_dir"
-chown -R 999:999 "$postgres_dir"
+# `postgres:18-alpine` runs as uid:gid 70:70 (Alpine's `postgres` user).
+chown -R 70:70 "$postgres_dir"
 chmod 700 "$postgres_dir" "$backup_dir"
 
 echo "==> Building and starting PCConnect v2 Docker services..."

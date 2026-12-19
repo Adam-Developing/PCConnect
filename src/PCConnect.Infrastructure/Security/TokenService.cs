@@ -78,7 +78,7 @@ public sealed class TokenService : ITokenIssuer, IDisposable
         }
 
         _signingKey = ECDsa.Create();
-        _signingKey.ImportFromPem(_options.PrivateKeyPem);
+        _signingKey.ImportFromPem(NormalisePem(_options.PrivateKeyPem));
 
         if (_signingKey.KeySize != 256)
         {
@@ -179,7 +179,7 @@ public sealed class TokenService : ITokenIssuer, IDisposable
         foreach (var (kid, pem) in _options.RetiredPublicKeysPem)
         {
             var retired = ECDsa.Create();
-            retired.ImportFromPem(pem);
+            retired.ImportFromPem(NormalisePem(pem));
             _retiredKeys.Add(retired);
             keys.Add(new ECDsaSecurityKey(retired) { KeyId = kid });
         }
@@ -221,6 +221,44 @@ public sealed class TokenService : ITokenIssuer, IDisposable
                 },
             },
         };
+    }
+
+    private static string NormalisePem(string raw)
+    {
+        var unescaped = raw.Trim().Trim('"', '\'')
+            .Replace("\\r\\n", "\n", StringComparison.Ordinal)
+            .Replace("\\n", "\n", StringComparison.Ordinal);
+
+        if (!unescaped.Contains("-----BEGIN ", StringComparison.Ordinal))
+        {
+            try
+            {
+                var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(unescaped));
+                if (decoded.Contains("-----BEGIN ", StringComparison.Ordinal))
+                {
+                    unescaped = decoded;
+                }
+            }
+            catch (FormatException)
+            {
+                // Not base64-wrapped; let ImportFromPem report any format error.
+            }
+        }
+
+        if (unescaped.Contains("-----BEGIN ", StringComparison.Ordinal) && !unescaped.Contains('\n'))
+        {
+            var endHeader = unescaped.IndexOf("-----", 11, StringComparison.Ordinal);
+            var startFooter = unescaped.LastIndexOf("-----END ", StringComparison.Ordinal);
+            if (endHeader > 0 && startFooter > endHeader)
+            {
+                var header = unescaped[..(endHeader + 5)];
+                var body = unescaped[(endHeader + 5)..startFooter].Replace(" ", "\n", StringComparison.Ordinal).Trim();
+                var footer = unescaped[startFooter..];
+                return $"{header}\n{body}\n{footer}";
+            }
+        }
+
+        return unescaped;
     }
 
     private static string ComputeKeyId(ECDsa key)

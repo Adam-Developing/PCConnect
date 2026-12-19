@@ -39,8 +39,8 @@ echo
 # specified: .NET 10 has no in-box Ed25519, and the properties that mattered —
 # a pinned algorithm at the verifier, small signatures, no padding oracle — are
 # the same.
-key="$(openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null)"
-printf 'JWT_PRIVATE_KEY_PEM="%s"\n' "$(printf '%s' "$key" | sed ':a;N;$!ba;s/\n/\\n/g')"
+key="$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null)"
+printf "JWT_PRIVATE_KEY_PEM='%s'\n" "$(printf '%s' "$key" | base64 | tr -d '\n')"
 echo
 
 if command -v age-keygen >/dev/null 2>&1; then
