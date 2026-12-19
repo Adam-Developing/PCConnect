@@ -18,6 +18,8 @@ clients/windows
 App
 PCClient
 api
+site
+artifacts
 tests
 docs
 deploy/env

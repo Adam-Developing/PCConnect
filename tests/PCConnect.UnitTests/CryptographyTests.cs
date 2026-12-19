@@ -233,4 +233,52 @@ public class LegacyReminderCipherTests
         var stored = EncryptLikeV1("0123456789abcdef0123456789abcdef", "secret legacy reminder plaintext");
         LegacyReminderCipher.TryDecrypt("fedcba9876543210fedcba9876543210", stored, out _).ShouldBeFalse();
     }
+
+    /// <summary>
+    /// Reproduces the live PHP API's <c>encryptString($data, $apiKey)</c>:
+    /// <c>base64_encode($iv . openssl_encrypt($data, "aes-256-cbc", $apiKey, 0, $iv))</c>.
+    /// </summary>
+    private static string EncryptLikeLivePhp(string apiKey, string plaintext)
+    {
+        var key = new byte[32];
+        var raw = Encoding.UTF8.GetBytes(apiKey);
+        Array.Copy(raw, key, Math.Min(raw.Length, 32));
+
+        using var aes = Aes.Create();
+        aes.Key = key;
+        aes.GenerateIV();
+        aes.Mode = CipherMode.CBC;
+        aes.Padding = PaddingMode.PKCS7;
+
+        using var encryptor = aes.CreateEncryptor();
+        var bytes = Encoding.UTF8.GetBytes(plaintext);
+        var cipher = encryptor.TransformFinalBlock(bytes, 0, bytes.Length);
+
+        // PHP openssl_encrypt(..., options: 0) returns an ASCII base64 string,
+        // and reminder.php concatenated raw IV bytes + that base64 string, then base64-encoded the whole buffer.
+        var innerBase64Bytes = Encoding.ASCII.GetBytes(Convert.ToBase64String(cipher));
+        var combined = new byte[aes.IV.Length + innerBase64Bytes.Length];
+        Buffer.BlockCopy(aes.IV, 0, combined, 0, aes.IV.Length);
+        Buffer.BlockCopy(innerBase64Bytes, 0, combined, aes.IV.Length, innerBase64Bytes.Length);
+
+        return Convert.ToBase64String(combined);
+    }
+
+    [Fact]
+    public void Decrypts_the_live_php_base64_iv_plus_base64_cipher_format()
+    {
+        const string apiKey = "a1b2c3d4e5f60718293a4b5c6d7e8f90"; // test-only fixture key
+        var stored = EncryptLikeLivePhp(apiKey, "Submit dissertation draft at 17:00");
+
+        stored.ShouldNotContain(":");
+        LegacyReminderCipher.TryDecrypt(apiKey, stored, out var plaintext).ShouldBeTrue();
+        plaintext.ShouldBe("Submit dissertation draft at 17:00");
+    }
+
+    [Fact]
+    public void Rejects_wrong_key_for_live_php_format()
+    {
+        var stored = EncryptLikeLivePhp("a1b2c3d4e5f60718293a4b5c6d7e8f90", "Doctor appointment");
+        LegacyReminderCipher.TryDecrypt("ffffffffffffffffffffffffffffffff", stored, out _).ShouldBeFalse();
+    }
 }

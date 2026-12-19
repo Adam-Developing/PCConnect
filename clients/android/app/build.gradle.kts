@@ -10,7 +10,9 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "uk.co.adamkhattab.pcconnect"
+        // Matches the published Google Play listing (`com.adamkhattab.pcconnect`),
+        // while Kotlin sources keep `namespace = "uk.co.adamkhattab.pcconnect"`.
+        applicationId = "com.adamkhattab.pcconnect"
         minSdk = 26
         targetSdk = 36
 
@@ -26,7 +28,7 @@ android {
         // (06 §1). It is never a hardcoded absolute constant in six activities,
         // which is what S3-08 was — including a developer's LAN address that
         // shipped in a release build.
-        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"https://api.pcconnect.example\"")
+        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"https://pcconnect.adamdeveloping.co.uk\"")
     }
 
     buildTypes {

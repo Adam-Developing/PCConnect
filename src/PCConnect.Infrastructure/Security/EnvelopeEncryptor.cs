@@ -191,10 +191,14 @@ public static class LegacyReminderCipher
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>
-    /// v1 stored <c>base64(iv) + ':' + base64(ciphertext)</c>, encrypted with
-    /// AES-256-CBC keyed by the raw bytes of <c>users.api_key</c>. Returns false
-    /// rather than throwing on anything unparseable: an unreadable legacy row is
-    /// a migration exception to record, not a crash.
+    /// Decrypts both legacy v1 reminder formats:
+    /// <list type="bullet">
+    ///   <item>Live PHP API (<c>reminder.php</c>): <c>base64(raw16ByteIv + base64(ciphertext))</c></item>
+    ///   <item>Node gateway (<c>helpers.js</c>): <c>base64(iv) + ':' + base64(ciphertext)</c> (single or double base64)</item>
+    /// </list>
+    /// Both used AES-256-CBC with PKCS#7 padding keyed by the raw UTF-8 bytes of
+    /// the user's API key (zero-padded or truncated to 32 bytes). Returns false
+    /// rather than throwing on anything unparseable.
     /// </summary>
     public static bool TryDecrypt(string apiKey, string stored, out string plaintext)
     {
@@ -205,62 +209,107 @@ public static class LegacyReminderCipher
             return false;
         }
 
+        var key = DeriveLegacyKey(apiKey);
         var separator = stored.IndexOf(':', StringComparison.Ordinal);
-        if (separator <= 0)
-        {
-            return false;
-        }
 
-        try
+        if (separator >= 0)
         {
-            var iv = Convert.FromBase64String(stored[..separator]);
-            var body = stored[(separator + 1)..];
-
-            if (iv.Length != 16)
+            if (separator == 0)
             {
                 return false;
             }
 
-            var key = DeriveLegacyKey(apiKey);
-
-            // v1's helper speculatively base64-decoded the body a second time, so
-            // the stored data contains both shapes. Each candidate is tried in
-            // turn rather than guessing which generation wrote the row.
-            foreach (var cipherBytes in CandidateCiphertexts(body))
+            try
             {
-                if (cipherBytes.Length == 0 || cipherBytes.Length % 16 != 0)
-                {
-                    continue;
-                }
+                var iv = Convert.FromBase64String(stored[..separator]);
+                var body = stored[(separator + 1)..];
 
-                try
-                {
-                    using var aes = Aes.Create();
-                    aes.Key = key;
-                    aes.IV = iv;
-                    aes.Mode = CipherMode.CBC;
-                    aes.Padding = PaddingMode.PKCS7;
+                return iv.Length == 16 && TryDecryptCandidates(key, iv, CandidateCiphertexts(body), out plaintext);
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+        }
 
-                    using var decryptor = aes.CreateDecryptor();
-                    var clear = decryptor.TransformFinalBlock(cipherBytes, 0, cipherBytes.Length);
-                    plaintext = StrictUtf8.GetString(clear);
-                    return true;
-                }
-                catch (Exception ex) when (ex is CryptographicException or DecoderFallbackException)
-                {
-                    // Wrong shape or bad padding/encoding for this candidate; try the next.
-                }
+        // Live PHP format: base64_encode($iv . openssl_encrypt($data, "aes-256-cbc", $apiKey, 0, $iv))
+        try
+        {
+            var outer = Convert.FromBase64String(stored.Trim());
+            if (outer.Length <= 16)
+            {
+                return false;
             }
 
-            return false;
+            var iv = outer[..16];
+            var rest = outer[16..];
+
+            return TryDecryptCandidates(key, iv, CandidatePhpCiphertexts(rest), out plaintext);
         }
         catch (FormatException)
         {
             return false;
         }
-        catch (CryptographicException)
+    }
+
+    private static bool TryDecryptCandidates(
+        byte[] key,
+        byte[] iv,
+        IEnumerable<byte[]> candidates,
+        out string plaintext)
+    {
+        plaintext = string.Empty;
+
+        foreach (var cipherBytes in candidates)
         {
-            return false;
+            if (cipherBytes.Length == 0 || cipherBytes.Length % 16 != 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                using var aes = Aes.Create();
+                aes.Key = key;
+                aes.IV = iv;
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.PKCS7;
+
+                using var decryptor = aes.CreateDecryptor();
+                var clear = decryptor.TransformFinalBlock(cipherBytes, 0, cipherBytes.Length);
+                plaintext = StrictUtf8.GetString(clear);
+                return true;
+            }
+            catch (Exception ex) when (ex is CryptographicException or DecoderFallbackException)
+            {
+                // Wrong shape or bad padding/encoding for this candidate; try the next.
+            }
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<byte[]> CandidatePhpCiphertexts(byte[] rest)
+    {
+        byte[]? innerDecoded = null;
+        try
+        {
+            var innerBase64 = Encoding.ASCII.GetString(rest);
+            innerDecoded = Convert.FromBase64String(innerBase64);
+        }
+        catch (FormatException)
+        {
+            // Not inner base64; fall through to raw bytes candidate.
+        }
+
+        if (innerDecoded is not null)
+        {
+            yield return innerDecoded;
+        }
+
+        if (rest.Length % 16 == 0)
+        {
+            yield return rest;
         }
     }
 

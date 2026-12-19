@@ -23,6 +23,7 @@ public static class RateBudgets
     public static readonly RateBudget PasswordResetPerAccount = new("reset.account", 3, TimeSpan.FromHours(1));
     public static readonly RateBudget PasswordResetPerIp = new("reset.ip", 10, TimeSpan.FromHours(1));
     public static readonly RateBudget StepUpPerUser = new("stepup.user", 10, TimeSpan.FromMinutes(15));
+    public static readonly RateBudget SiteFormPerIp = new("site.form.ip", 10, TimeSpan.FromMinutes(15));
     public static readonly RateBudget Default = new("default", 300, TimeSpan.FromMinutes(1));
 }
 

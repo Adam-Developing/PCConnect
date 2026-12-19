@@ -6,10 +6,12 @@ using PCConnect.LegacyMigrator;
 
 // pcconnect-import — the v1 (MySQL) to v2 (PostgreSQL) import.
 //
-//   pcconnect-import dry-run     read everything, write nothing, report
-//   pcconnect-import import      idempotent, resumable import
-//   pcconnect-import verify      run the verification gates
-//   pcconnect-import status      show the high-water marks
+//   pcconnect-import dry-run                    read everything, write nothing, report
+//   pcconnect-import import                     idempotent, resumable import
+//   pcconnect-import verify                     run the verification gates
+//   pcconnect-import status                     show the high-water marks
+//   pcconnect-import exceptions                 list recorded migration_exceptions rows
+//   pcconnect-import resolve-exceptions <reason|all>  acknowledge & clear reviewed exceptions
 //
 // Connection strings and the KEK come from the environment. They are never
 // arguments: arguments end up in shell history and process listings.
@@ -79,9 +81,53 @@ if (command is "status")
     return 0;
 }
 
+if (command is "exceptions")
+{
+    await using var conn = new Npgsql.NpgsqlConnection(targetConnection);
+    await conn.OpenAsync();
+
+    var rows = (await Dapper.SqlMapper.QueryAsync<(long Id, string Entity, long? LegacyId, string Reason, string? Detail, DateTimeOffset OccurredAt)>(
+        conn,
+        "SELECT id, entity, legacy_id, reason, detail::text, occurred_at FROM migration_exceptions ORDER BY id")).ToList();
+
+    if (rows.Count == 0)
+    {
+        Console.WriteLine("No migration exceptions recorded.");
+        return 0;
+    }
+
+    foreach (var row in rows)
+    {
+        Console.WriteLine($"#{row.Id,-6} {row.Entity,-12} legacy={row.LegacyId?.ToString() ?? "-",-8} {row.Reason,-30} {row.Detail ?? string.Empty}");
+    }
+
+    Console.WriteLine($"Total: {rows.Count} exception(s).");
+    return 0;
+}
+
+if (command is "resolve-exceptions")
+{
+    if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+    {
+        Console.Error.WriteLine("Usage: pcconnect-import resolve-exceptions <reason|all>");
+        return 2;
+    }
+
+    var filter = args[1].Trim();
+    await using var conn = new Npgsql.NpgsqlConnection(targetConnection);
+    await conn.OpenAsync();
+
+    var deleted = string.Equals(filter, "all", StringComparison.OrdinalIgnoreCase)
+        ? await Dapper.SqlMapper.ExecuteAsync(conn, "DELETE FROM migration_exceptions")
+        : await Dapper.SqlMapper.ExecuteAsync(conn, "DELETE FROM migration_exceptions WHERE reason = @Reason", new { Reason = filter });
+
+    Console.WriteLine($"Cleared {deleted} migration exception(s) ({filter}).");
+    return 0;
+}
+
 if (command is not ("import" or "dry-run"))
 {
-    Console.Error.WriteLine($"Unknown command '{command}'. Use dry-run, import, verify or status.");
+    Console.Error.WriteLine($"Unknown command '{command}'. Use dry-run, import, verify, status, exceptions or resolve-exceptions.");
     return 2;
 }
 

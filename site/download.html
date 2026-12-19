@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Download — PCConnect for Windows and Android</title>
+  <meta name="description" content="Download PCConnect for Windows 10/11 and Android to control your PC remotely and receive full-screen reminders." />
+  <link rel="icon" href="/assets/logo.png" type="image/png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="stylesheet" href="/assets/site.css" />
+  <script src="/assets/site.js" defer></script>
+</head>
+<body data-page="download">
+  <header class="site-header" id="site-header"></header>
+
+  <main>
+    <section class="page-header">
+      <div class="container">
+        <h1>Download PCConnect</h1>
+        <p>Install both the Windows application on your computer and the Android application on your phone to pair your devices.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="grid-2" style="margin-bottom:48px;">
+          <article class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:20px;">
+            <div>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+                <span class="pill pill-primary">Windows 10 &amp; Windows 11 (x64)</span>
+                <span class="mono" style="font-size:0.82rem;color:var(--ink-muted);">v5.0 / v2 Stack</span>
+              </div>
+              <h2 style="margin:0 0 8px;font-size:1.45rem;">PCConnect for Windows</h2>
+              <p>Includes the PCConnect Companion desktop app (system tray, device controls, calendar reminders, and full-screen reminder window) and the background PCConnect Agent Windows service.</p>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+              <a href="/downloads/PCClient%20Setup.msi" class="btn btn-primary btn-lg">Download Windows Installer</a>
+              <a href="/how-to-install" class="btn btn-secondary">Setup Instructions</a>
+            </div>
+          </article>
+
+          <article class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:20px;">
+            <div>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+                <span class="pill pill-online">Android 8.0+ (Google Play)</span>
+                <span class="mono" style="font-size:0.82rem;color:var(--ink-muted);">v8.0 / v2 Stack</span>
+              </div>
+              <h2 style="margin:0 0 8px;font-size:1.45rem;">PCConnect for Android</h2>
+              <p>View live online status for every PC on your account, send instant power commands with password or biometric confirmation, and create one-off or recurring reminders.</p>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;">
+              <div style="display:flex;flex-wrap:wrap;gap:12px;">
+                <a href="https://play.google.com/store/apps/details?id=com.adamkhattab.pcconnect" target="_blank" rel="noopener" class="btn btn-primary btn-lg">Get it on Google Play</a>
+              </div>
+              <img src="/images/qr%20code.png" alt="QR code for PCConnect on Google Play" width="84" height="84" style="border-radius:8px;border:1px solid var(--border);" onerror="this.style.display='none'" />
+            </div>
+          </article>
+        </div>
+
+        <div class="card prose">
+          <h2>Version History</h2>
+
+          <div class="version-item">
+            <div class="version-head">
+              <h3>PCConnect v2 (Android v8.0 &amp; Windows v5.0)</h3>
+              <span class="pill pill-online">Latest</span>
+            </div>
+            <p>Complete architectural rebuild across backend, Windows, and Android clients.</p>
+            <ul>
+              <li>Realtime SignalR push channel with automatic state catch-up and fallback polling.</li>
+              <li>Automatic PC provisioning on sign-in with dedicated per-device credentials in Windows Credential Manager.</li>
+              <li>Step-up authentication (password or passkey) and mandatory command expiry timers for destructive commands.</li>
+              <li>AES-256-GCM envelope-encrypted reminders, per-PC targeting, local snooze, and timezone-aware RFC 5545 recurrence.</li>
+              <li>Argon2id server-side password hashing with automatic upgrade on sign-in for existing v1 accounts.</li>
+            </ul>
+          </div>
+
+          <div class="version-item">
+            <div class="version-head">
+              <h3>Version 6.5.0</h3>
+            </div>
+            <p>Resolved reminder display timing bugs on Windows.</p>
+          </div>
+
+          <div class="version-item">
+            <div class="version-head">
+              <h3>Version 6.1.1</h3>
+            </div>
+            <p>Fixed startup and installation issues and migrated to an updated Windows installer package.</p>
+          </div>
+
+          <div class="version-item">
+            <div class="version-head">
+              <h3>Version 6.0</h3>
+            </div>
+            <p>Added remote PC restart, 12-hour and 24-hour clock options, and sign-in via either email address or username.</p>
+          </div>
+
+          <div class="version-item">
+            <div class="version-head">
+              <h3>Version 4.5 &amp; 4.0</h3>
+            </div>
+            <p>Introduced multi-PC support under a single account and customisable reminder foreground and background colours to reduce eye strain.</p>
+          </div>
+
+          <div class="version-item">
+            <div class="version-head">
+              <h3>Version 3.0 – 1.0</h3>
+            </div>
+            <p>Added the desktop control panel, connection status indicator, startup execution without elevation prompts, and initial remote state control.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" id="site-footer"></footer>
+</body>
+</html>

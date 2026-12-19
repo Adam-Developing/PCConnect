@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>About — PCConnect</title>
+  <meta name="description" content="Learn how PCConnect was built by Adam Khattab to provide secure remote PC power management and unmissable desktop reminders." />
+  <link rel="icon" href="/assets/logo.png" type="image/png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="stylesheet" href="/assets/site.css" />
+  <script src="/assets/site.js" defer></script>
+</head>
+<body data-page="about">
+  <header class="site-header" id="site-header"></header>
+
+  <main>
+    <section class="page-header">
+      <div class="container">
+        <h1>About PCConnect</h1>
+        <p>Built by Adam Khattab to solve two everyday problems: controlling a desktop computer away from the desk and delivering reminders that cannot be overlooked.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container-narrow">
+        <div class="card prose" style="padding:36px;">
+          <h2>Why PCConnect Exists</h2>
+          <p>
+            Standard notification banners disappear within seconds and are easy to miss during focused work. At the same time, full remote-desktop tools are cumbersome when you simply need to lock, sleep, hibernate, or shut down a computer from another room.
+          </p>
+          <p>
+            PCConnect combines fast remote PC power control with full-screen desktop reminders in one lightweight application across Windows and Android.
+          </p>
+
+          <h2>Engineered for Security in Version 2</h2>
+          <p>
+            Because remote power control acts directly on personal computers, every layer of PCConnect Version 2 is designed around strict defence in depth.
+          </p>
+          <ul>
+            <li><strong>Scoped credentials:</strong> A phone session can issue commands, while a Windows service credential can only receive commands for its own PC and cannot read reminders.</li>
+            <li><strong>Fresh confirmation &amp; command expiry:</strong> Destructive commands require a single-use password or passkey verification and expire automatically if a PC is offline.</li>
+            <li><strong>Modern cryptography:</strong> Account passwords use Argon2id hashing, and reminder text is encrypted with AES-256-GCM using envelope-wrapped per-user keys.</li>
+            <li><strong>Open source:</strong> PCConnect is published under the GNU General Public Licence v3.0 so anyone can inspect how commands and user data are handled.</li>
+          </ul>
+
+          <h2>Shape What Comes Next</h2>
+          <p>
+            User suggestions directly guide improvements to both the Windows Companion and the Android client. You can share feature requests at any time through the <a href="/feedback">Feedback</a> page or reach out on the <a href="/contact">Contact</a> page.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" id="site-footer"></footer>
+</body>
+</html>

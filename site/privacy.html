@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy — PCConnect</title>
+  <meta name="description" content="Privacy Policy for the PCConnect website, Windows client, and Android application." />
+  <link rel="icon" href="/assets/logo.png" type="image/png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="stylesheet" href="/assets/site.css" />
+  <script src="/assets/site.js" defer></script>
+</head>
+<body data-page="privacy">
+  <header class="site-header" id="site-header"></header>
+
+  <main>
+    <section class="page-header">
+      <div class="container">
+        <h1>Privacy Policy</h1>
+        <p>Last updated: December 2026 &middot; Applies to pcconnect.adamdeveloping.co.uk and the PCConnect Windows and Android applications.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container-narrow">
+        <div class="card prose" style="padding:36px;">
+          <h2>1. Information We Collect</h2>
+          <ul>
+            <li><strong>Account details:</strong> Username, email address, optional display name, preferred IANA timezone, and an Argon2id password hash. Plaintext passwords are never stored.</li>
+            <li><strong>Paired devices &amp; commands:</strong> Device display names, platform and operating-system version, live presence heartbeats, and an audit log of power commands issued to your devices.</li>
+            <li><strong>Reminders:</strong> Scheduled timestamps, recurrence rules, target device selections, and AES-256-GCM encrypted reminder text protected by a per-user data encryption key.</li>
+            <li><strong>Security &amp; operational records:</strong> Authentication events, session metadata, and source IP addresses retained for up to 90 days to protect accounts against unauthorised access.</li>
+          </ul>
+
+          <h2>2. How We Use Information</h2>
+          <p>We process your data solely to authenticate your sessions, deliver remote power commands to your paired PCs, display your scheduled reminders, send transactional account emails (such as password resets and email verification), and protect the service against abuse.</p>
+
+          <h2>3. Data Security</h2>
+          <p>All traffic between clients and the PCConnect API is encrypted over TLS. Account passwords are protected with Argon2id, passkey credentials store public keys only, device secrets are stored as cryptographic digests, and reminder bodies are envelope-encrypted with AES-256-GCM.</p>
+
+          <h2>4. Third-Party Services &amp; Optional Analytics</h2>
+          <ul>
+            <li><strong>Transactional email:</strong> Password reset and email verification messages are delivered via Resend.</li>
+            <li><strong>Breached-password screening:</strong> Candidate passwords are checked anonymously using the k-anonymity range API provided by Have I Been Pwned (only the first five characters of a SHA-1 hash are sent).</li>
+            <li><strong>Optional website analytics:</strong> If you accept analytics cookies on the website, Microsoft Clarity captures anonymised interaction metrics to help improve usability. See the <a href="https://www.microsoft.com/en-GB/privacy/privacystatement" target="_blank" rel="noopener">Microsoft Privacy Statement</a>. Analytics are not loaded if you select Essential Only.</li>
+          </ul>
+
+          <h2>5. Information Sharing</h2>
+          <p>We never sell your personal data and never share it with third parties for third-party advertising. Data is disclosed only to essential infrastructure providers operating under confidentiality obligations or where required by applicable law.</p>
+
+          <h2>6. Your Rights, Data Export &amp; Account Deletion</h2>
+          <p>You can inspect active sessions, download a complete machine-readable JSON export of your data, opt out of optional product emails via <a href="/unsubscribe">Email Preferences</a>, or initiate account deletion at any time in <a href="/account">My Account</a> (or by emailing <a href="mailto:pcconnect@adamdeveloping.co.uk">pcconnect@adamdeveloping.co.uk</a>). Deleted accounts are deactivated immediately and permanently erased after a 30-day recovery window.</p>
+
+          <h2>7. Children's Privacy</h2>
+          <p>PCConnect is not intended for children under the age of 13, and we do not knowingly collect personal information from children under 13.</p>
+
+          <h2>8. Contact</h2>
+          <p>For any privacy enquiry or data request, contact <a href="mailto:pcconnect@adamdeveloping.co.uk">pcconnect@adamdeveloping.co.uk</a>.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" id="site-footer"></footer>
+</body>
+</html>

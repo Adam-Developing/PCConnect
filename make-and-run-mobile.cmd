@@ -438,7 +438,7 @@ try {
     Invoke-Checked $adbExe @("-s", $selectedSerial, "install", "-r", "-d", $apkPath) "The APK installation on $($targetDevice.DisplayName) failed."
 
     Write-Host "Launching PCConnect on $($targetDevice.DisplayName)..." -ForegroundColor Green
-    Invoke-Checked $adbExe @("-s", $selectedSerial, "shell", "am", "start", "-n", "uk.co.adamkhattab.pcconnect.debug/uk.co.adamkhattab.pcconnect.MainActivity") "The app installed, but Android could not launch it."
+    Invoke-Checked $adbExe @("-s", $selectedSerial, "shell", "am", "start", "-n", "com.adamkhattab.pcconnect.debug/uk.co.adamkhattab.pcconnect.MainActivity") "The app installed, but Android could not launch it."
 }
 finally {
     Pop-Location

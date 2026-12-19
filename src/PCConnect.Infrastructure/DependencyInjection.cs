@@ -11,6 +11,7 @@ using PCConnect.Infrastructure.Contexts.Commands;
 using PCConnect.Infrastructure.Contexts.Devices;
 using PCConnect.Infrastructure.Contexts.Identity;
 using PCConnect.Infrastructure.Contexts.Reminders;
+using PCConnect.Infrastructure.Contexts.Site;
 using PCConnect.Infrastructure.Data;
 using PCConnect.Infrastructure.Recurrence;
 using PCConnect.Infrastructure.Security;
@@ -49,6 +50,7 @@ public static class DependencyInjection
         services.Configure<EnvelopeOptions>(configuration.GetSection("Kek"));
         services.Configure<IdentityOptions>(configuration.GetSection("Identity"));
         services.Configure<WebAuthnOptions>(configuration.GetSection("WebAuthn"));
+        services.Configure<ResendOptions>(configuration.GetSection("Resend"));
 
         // Configuration is validated at boot, not at first use: a missing key
         // must stop the process rather than surface as a 500 on the request that
@@ -124,6 +126,7 @@ public static class DependencyInjection
         services.AddScoped<DeviceService>();
         services.AddScoped<CommandService>();
         services.AddScoped<ReminderService>();
+        services.AddScoped<SiteService>();
 
         services.AddHttpClient<IBreachedPasswordChecker, PwnedPasswordChecker>(client =>
         {
@@ -132,7 +135,33 @@ public static class DependencyInjection
             client.DefaultRequestHeaders.UserAgent.ParseAdd("PCConnect/2.0");
         });
 
-        services.AddSingleton<IEmailSender, LoggingEmailSender>();
+        services.AddHttpClient<ResendEmailSender>((sp, client) =>
+        {
+            var resend = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ResendOptions>>().Value;
+            var baseUrl = string.IsNullOrWhiteSpace(resend.BaseUrl) ? "https://api.resend.com/" : resend.BaseUrl;
+            if (!baseUrl.EndsWith('/'))
+            {
+                baseUrl += "/";
+            }
+
+            client.BaseAddress = new Uri(baseUrl);
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("PCConnect/2.0");
+        });
+
+        services.AddSingleton<LoggingEmailSender>();
+        services.AddSingleton<IEmailSender>(sp =>
+        {
+            var resend = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ResendOptions>>().Value;
+            if (!string.IsNullOrWhiteSpace(resend.ApiKey))
+            {
+                return sp.GetRequiredService<ResendEmailSender>();
+            }
+
+            sp.GetRequiredService<ILogger<LoggingEmailSender>>().LogWarning(
+                "Resend:ApiKey is not configured; using LoggingEmailSender fallback.");
+            return sp.GetRequiredService<LoggingEmailSender>();
+        });
 
         return services;
     }

@@ -1,0 +1,972 @@
+/* ==========================================================================
+   PCConnect v2 - Shared Website Runtime and API Client
+   Zero third-party framework dependencies; strict DOM text escaping.
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  const SESSION_KEY = "pcconnect_web_session_v2";
+  const CONSENT_KEY = "pcconnect_cookie_consent_v2";
+  const CLARITY_ID = "k8hz573har";
+  const CLIENT_VERSION = "2.0.0-web";
+
+  // ── Session Storage (tab-scoped for security) ────────────────────────────
+
+  function loadSession() {
+    try {
+      const raw = sessionStorage.getItem(SESSION_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveSession(tokens) {
+    if (!tokens || !tokens.accessToken || !tokens.refreshToken) return;
+    sessionStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        user: tokens.user || null,
+      })
+    );
+  }
+
+  function clearSession() {
+    sessionStorage.removeItem(SESSION_KEY);
+  }
+
+  // ── v2 API Client ────────────────────────────────────────────────────────
+
+  async function apiRequest(method, path, body, options = {}) {
+    const session = loadSession();
+    const headers = { Accept: "application/json" };
+
+    if (body !== undefined && body !== null) {
+      headers["Content-Type"] = "application/json";
+    }
+    if (options.auth && session && session.accessToken) {
+      headers["Authorization"] = "Bearer " + session.accessToken;
+    }
+
+    let response = await fetch(path, {
+      method,
+      headers,
+      body: body !== undefined && body !== null ? JSON.stringify(body) : undefined,
+    });
+
+    // Automatic single token refresh on expired access token
+    if (
+      response.status === 401 &&
+      options.auth &&
+      !options._retried &&
+      session &&
+      session.refreshToken
+    ) {
+      const cloned = response.clone();
+      let errCode = "";
+      try {
+        const errPayload = await cloned.json();
+        errCode = (errPayload && errPayload.error && errPayload.error.code) || "";
+      } catch {
+        // Ignore parse error
+      }
+
+      if (errCode === "auth.token_expired" || errCode === "auth.token_invalid") {
+        const refreshed = await tryRefreshSession(session.refreshToken);
+        if (refreshed) {
+          return apiRequest(method, path, body, { ...options, _retried: true });
+        }
+        clearSession();
+      }
+    }
+
+    if (response.status === 204) {
+      return null;
+    }
+
+    let payload = null;
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+    }
+
+    if (!response.ok) {
+      const message =
+        (payload && payload.error && payload.error.message) ||
+        "Request failed (" + response.status + "). Please try again.";
+      const code = (payload && payload.error && payload.error.code) || "http." + response.status;
+      const err = new Error(message);
+      err.code = code;
+      err.status = response.status;
+      throw err;
+    }
+
+    return payload;
+  }
+
+  async function tryRefreshSession(refreshToken) {
+    try {
+      const res = await fetch("/v2/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) return false;
+      const tokens = await res.json();
+      saveSession(tokens);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // ── Navigation & Footer ──────────────────────────────────────────────────
+
+  function normalizePath(p) {
+    if (!p || p === "/" || p === "/index.html") return "/";
+    return p.replace(/\.html$/i, "").replace(/\/+$/, "");
+  }
+
+  function renderHeader() {
+    const mount = document.getElementById("site-header");
+    if (!mount) return;
+
+    const current = normalizePath(window.location.pathname);
+    const session = loadSession();
+
+    const navItems = [
+      { href: "/", label: "Home" },
+      { href: "/download", label: "Download" },
+      { href: "/how-to-install", label: "How to Install" },
+      { href: "/screenshots", label: "Screenshots" },
+      { href: "/about", label: "About" },
+      { href: "/feedback", label: "Feedback" },
+      { href: "/contact", label: "Contact" },
+    ];
+
+    const linksHtml = navItems
+      .map((item) => {
+        const active = current === item.href ? ' class="active"' : "";
+        return `<li><a href="${item.href}"${active}>${item.label}</a></li>`;
+      })
+      .join("");
+
+    const actionsHtml = session
+      ? `<a href="/account" class="btn btn-primary btn-sm">My Account</a>`
+      : `<a href="/account" class="btn btn-secondary btn-sm">Sign In</a>
+         <a href="/sign-up" class="btn btn-primary btn-sm">Sign Up</a>`;
+
+    mount.innerHTML = `
+      <div class="container nav-bar">
+        <a href="/" class="brand-link">
+          <img src="/assets/logo.png" alt="PCConnect logo" class="brand-logo" onerror="this.style.display='none'" />
+          <span>PCConnect</span>
+          <span class="brand-badge">v2</span>
+        </a>
+        <button type="button" class="nav-toggle" id="nav-toggle-btn" aria-expanded="false" aria-controls="nav-collapse-menu" aria-label="Toggle navigation">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <nav class="nav-collapse" id="nav-collapse-menu" aria-label="Main navigation">
+          <ul class="nav-links">${linksHtml}</ul>
+          <div class="nav-actions">${actionsHtml}</div>
+        </nav>
+      </div>
+    `;
+
+    const toggleBtn = document.getElementById("nav-toggle-btn");
+    const menu = document.getElementById("nav-collapse-menu");
+    if (toggleBtn && menu) {
+      toggleBtn.addEventListener("click", function () {
+        const isOpen = menu.classList.toggle("open");
+        toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      });
+    }
+  }
+
+  function renderFooter() {
+    const mount = document.getElementById("site-footer");
+    if (!mount) return;
+
+    const year = new Date().getFullYear();
+    mount.innerHTML = `
+      <div class="container">
+        <div class="footer-grid">
+          <div>
+            <h4>PCConnect</h4>
+            <p>Control your computer's power state from your phone and schedule encrypted full-screen reminders across every PC you own.</p>
+          </div>
+          <div>
+            <h4>Product</h4>
+            <ul class="footer-links">
+              <li><a href="/download">Download</a></li>
+              <li><a href="/how-to-install">How to Install</a></li>
+              <li><a href="/screenshots">Screenshots</a></li>
+              <li><a href="/about">About PCConnect</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Account &amp; Support</h4>
+            <ul class="footer-links">
+              <li><a href="/sign-up">Create Account</a></li>
+              <li><a href="/account">Manage Account</a></li>
+              <li><a href="/password-reset">Reset Password</a></li>
+              <li><a href="/feedback">Send Feedback</a></li>
+              <li><a href="/contact">Contact Support</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Legal &amp; Contact</h4>
+            <ul class="footer-links">
+              <li><a href="mailto:pcconnect@adamdeveloping.co.uk">pcconnect@adamdeveloping.co.uk</a></li>
+              <li><a href="https://github.com/Adam-Developing/PCConnect" target="_blank" rel="noopener">GitHub (GPL-3.0)</a></li>
+              <li><a href="/privacy">Privacy Policy</a></li>
+              <li><a href="/google-play-privacy">Google Play Privacy</a></li>
+              <li><a href="/terms-conditions">Terms &amp; Conditions</a></li>
+              <li><a href="/unsubscribe">Email Preferences</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="footer-bottom">
+          <span>&copy; ${year} PCConnect. Built by <a href="https://adamdeveloping.co.uk" target="_blank" rel="noopener">Adam Developing</a>.</span>
+          <span>Licensed under GPL-3.0.</span>
+        </div>
+      </div>
+    `;
+  }
+
+  // ── Cookie Consent & Analytics (Opt-In Only) ─────────────────────────────
+
+  function loadClarity() {
+    if (window.__pcconnectClarityLoaded) return;
+    window.__pcconnectClarityLoaded = true;
+    (function (c, l, a, r, i, t, y) {
+      c[a] =
+        c[a] ||
+        function () {
+          (c[a].q = c[a].q || []).push(arguments);
+        };
+      t = l.createElement(r);
+      t.async = 1;
+      t.src = "https://www.clarity.ms/tag/" + i;
+      y = l.getElementsByTagName(r)[0];
+      y.parentNode.insertBefore(t, y);
+    })(window, document, "clarity", "script", CLARITY_ID);
+  }
+
+  function initCookieConsent() {
+    let choice = null;
+    try {
+      choice = localStorage.getItem(CONSENT_KEY);
+    } catch {
+      return;
+    }
+
+    if (choice === "accepted") {
+      loadClarity();
+      return;
+    }
+    if (choice === "declined") {
+      return;
+    }
+
+    const banner = document.createElement("aside");
+    banner.className = "cookie-banner";
+    banner.setAttribute("role", "region");
+    banner.setAttribute("aria-label", "Cookie preferences");
+    banner.innerHTML = `
+      <p>We use optional analytics cookies (Microsoft Clarity) to understand how the website is used and improve reliability. Essential functionality works without analytics. <a href="/privacy">Privacy Policy</a>.</p>
+      <div class="cookie-actions">
+        <button type="button" class="btn btn-hero-secondary btn-sm" id="cookie-decline">Essential Only</button>
+        <button type="button" class="btn btn-primary btn-sm" id="cookie-accept">Accept Analytics</button>
+      </div>
+    `;
+    document.body.appendChild(banner);
+
+    document.getElementById("cookie-decline").addEventListener("click", function () {
+      try {
+        localStorage.setItem(CONSENT_KEY, "declined");
+      } catch {}
+      banner.remove();
+    });
+
+    document.getElementById("cookie-accept").addEventListener("click", function () {
+      try {
+        localStorage.setItem(CONSENT_KEY, "accepted");
+      } catch {}
+      loadClarity();
+      banner.remove();
+    });
+  }
+
+  // ── UI Helpers ───────────────────────────────────────────────────────────
+
+  function showAlert(el, type, text) {
+    if (!el) return;
+    el.className = "alert alert-" + type;
+    el.textContent = text;
+    el.classList.remove("hidden");
+  }
+
+  function hideAlert(el) {
+    if (!el) return;
+    el.classList.add("hidden");
+    el.textContent = "";
+  }
+
+  function detectTimezone() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/London";
+    } catch {
+      return "Europe/London";
+    }
+  }
+
+  function checkPasswordClientPolicy(password, username, email) {
+    if (!password || password.length < 12) {
+      return "Password must be at least 12 characters long.";
+    }
+    if (password.length > 256) {
+      return "Password must be at most 256 characters long.";
+    }
+    if (/^(.)\1+$/.test(password)) {
+      return "Password must not be a single repeated character.";
+    }
+    const lower = password.toLowerCase();
+    if (username && username.trim().length >= 4 && lower.includes(username.trim().toLowerCase())) {
+      return "Password must not contain your username.";
+    }
+    if (email && email.trim().length >= 4 && lower.includes(email.trim().toLowerCase())) {
+      return "Password must not contain your email address.";
+    }
+    return null;
+  }
+
+  // ── Page Controllers ─────────────────────────────────────────────────────
+
+  function initSignupPage() {
+    const form = document.getElementById("signup-form");
+    if (!form) return;
+
+    const alertBox = document.getElementById("signup-alert");
+    const submitBtn = document.getElementById("signup-submit");
+    const tzField = document.getElementById("detected-tz");
+    if (tzField) tzField.textContent = detectTimezone();
+
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      hideAlert(alertBox);
+
+      const displayName = document.getElementById("displayName").value.trim();
+      const username = document.getElementById("username").value.trim();
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      const confirmPassword = document.getElementById("confirmPassword").value;
+      const acceptTerms = document.getElementById("acceptTerms").checked;
+      const marketingOptIn = document.getElementById("marketingOptIn").checked;
+
+      if (username.length < 3 || username.length > 64) {
+        showAlert(alertBox, "error", "Username must be between 3 and 64 characters.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        showAlert(alertBox, "error", "Passwords do not match.");
+        return;
+      }
+      const policyError = checkPasswordClientPolicy(password, username, email);
+      if (policyError) {
+        showAlert(alertBox, "error", policyError);
+        return;
+      }
+      if (!acceptTerms) {
+        showAlert(alertBox, "error", "Please accept the Terms and Conditions and Privacy Policy.");
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Creating account...";
+
+      try {
+        const tokens = await apiRequest("POST", "/v2/auth/register", {
+          username,
+          email,
+          password,
+          displayName: displayName || username,
+          timezone: detectTimezone(),
+          marketingOptIn,
+        });
+        saveSession(tokens);
+        window.location.href = "/sign-up-success";
+      } catch (err) {
+        showAlert(alertBox, "error", err.message);
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Create Account";
+      }
+    });
+  }
+
+  function initPasswordResetPage() {
+    const params = new URLSearchParams(window.location.search);
+    const token = (params.get("token") || params.get("code") || "").trim();
+
+    const requestPanel = document.getElementById("reset-request-panel");
+    const completePanel = document.getElementById("reset-complete-panel");
+
+    if (token) {
+      if (requestPanel) requestPanel.classList.add("hidden");
+      if (completePanel) completePanel.classList.remove("hidden");
+
+      const form = document.getElementById("reset-complete-form");
+      const alertBox = document.getElementById("reset-complete-alert");
+      const submitBtn = document.getElementById("reset-complete-submit");
+
+      if (form) {
+        form.addEventListener("submit", async function (e) {
+          e.preventDefault();
+          hideAlert(alertBox);
+
+          const newPassword = document.getElementById("newPassword").value;
+          const confirmPassword = document.getElementById("confirmNewPassword").value;
+
+          if (newPassword !== confirmPassword) {
+            showAlert(alertBox, "error", "Passwords do not match.");
+            return;
+          }
+          const policyErr = checkPasswordClientPolicy(newPassword, "", "");
+          if (policyErr) {
+            showAlert(alertBox, "error", policyErr);
+            return;
+          }
+
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Updating password...";
+
+          try {
+            await apiRequest("POST", "/v2/auth/password/reset", {
+              token,
+              newPassword,
+            });
+            form.classList.add("hidden");
+            showAlert(
+              alertBox,
+              "success",
+              "Your password has been updated and active sessions have been signed out. You can now sign in with your new password."
+            );
+            const signInLink = document.getElementById("reset-signin-cta");
+            if (signInLink) signInLink.classList.remove("hidden");
+          } catch (err) {
+            showAlert(alertBox, "error", err.message);
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Set New Password";
+          }
+        });
+      }
+      return;
+    }
+
+    const reqForm = document.getElementById("reset-request-form");
+    const reqAlert = document.getElementById("reset-request-alert");
+    const reqBtn = document.getElementById("reset-request-submit");
+
+    if (reqForm) {
+      reqForm.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        hideAlert(reqAlert);
+
+        const email = document.getElementById("resetEmail").value.trim();
+        if (!email) {
+          showAlert(reqAlert, "error", "Please enter your email address.");
+          return;
+        }
+
+        reqBtn.disabled = true;
+        reqBtn.textContent = "Sending link...";
+
+        try {
+          await apiRequest("POST", "/v2/auth/password/forgot", { email });
+          showAlert(
+            reqAlert,
+            "success",
+            "If an account exists for that email address, a password reset link has been sent. Please check your inbox and spam folder."
+          );
+          reqForm.reset();
+        } catch (err) {
+          showAlert(reqAlert, "error", err.message);
+        } finally {
+          reqBtn.disabled = false;
+          reqBtn.textContent = "Send Reset Link";
+        }
+      });
+    }
+  }
+
+  async function initVerifyEmailPage() {
+    const statusBox = document.getElementById("verify-alert");
+    const actionsBox = document.getElementById("verify-actions");
+    if (!statusBox) return;
+
+    const params = new URLSearchParams(window.location.search);
+    const token = (params.get("token") || "").trim();
+
+    if (!token) {
+      showAlert(
+        statusBox,
+        "error",
+        "No verification token was found in this link. Please open the full link from your verification email."
+      );
+      return;
+    }
+
+    showAlert(statusBox, "info", "Verifying your email address...");
+
+    try {
+      await apiRequest("POST", "/v2/auth/email/verify", { token });
+      showAlert(statusBox, "success", "Your email address has been verified.");
+      if (actionsBox) actionsBox.classList.remove("hidden");
+    } catch (err) {
+      showAlert(statusBox, "error", err.message);
+    }
+  }
+
+  function initFeedbackPage() {
+    const form = document.getElementById("feedback-form");
+    if (!form) return;
+
+    const alertBox = document.getElementById("feedback-alert");
+    const submitBtn = document.getElementById("feedback-submit");
+    const ratingInput = document.getElementById("rating");
+    const starBtns = document.querySelectorAll(".star-btn");
+
+    starBtns.forEach((btn) => {
+      btn.addEventListener("click", function () {
+        const val = btn.getAttribute("data-rating");
+        ratingInput.value = val;
+        starBtns.forEach((b) => {
+          b.classList.toggle("selected", b.getAttribute("data-rating") === val);
+        });
+      });
+    });
+
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      hideAlert(alertBox);
+
+      const name = document.getElementById("name").value.trim();
+      const email = document.getElementById("email").value.trim();
+      const body = document.getElementById("feedbackBody").value.trim();
+      const ratingVal = parseInt(ratingInput.value, 10);
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Submitting...";
+
+      try {
+        await apiRequest(
+          "POST",
+          "/v2/site/feedback",
+          {
+            name,
+            email,
+            body,
+            rating: Number.isInteger(ratingVal) ? ratingVal : 5,
+          },
+          { auth: true }
+        );
+        showAlert(alertBox, "success", "Thank you for your feedback. Every submission is reviewed directly.");
+        form.reset();
+        ratingInput.value = "5";
+        starBtns.forEach((b) => b.classList.toggle("selected", b.getAttribute("data-rating") === "5"));
+      } catch (err) {
+        showAlert(alertBox, "error", err.message);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Submit Feedback";
+      }
+    });
+  }
+
+  async function initUnsubscribePage() {
+    const form = document.getElementById("unsubscribe-form");
+    const alertBox = document.getElementById("unsubscribe-alert");
+    const submitBtn = document.getElementById("unsubscribe-submit");
+    if (!form) return;
+
+    const params = new URLSearchParams(window.location.search);
+    const token = (params.get("token") || "").trim();
+
+    if (token) {
+      showAlert(alertBox, "info", "Updating your email preferences...");
+      try {
+        await apiRequest("POST", "/v2/site/unsubscribe", { token });
+        showAlert(alertBox, "success", "You have been unsubscribed from PCConnect marketing and announcement emails.");
+        form.classList.add("hidden");
+        return;
+      } catch (err) {
+        showAlert(alertBox, "error", err.message);
+      }
+    }
+
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      hideAlert(alertBox);
+
+      const email = document.getElementById("unsubEmail").value.trim();
+      if (!email) {
+        showAlert(alertBox, "error", "Please enter your email address.");
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Updating...";
+
+      try {
+        await apiRequest("POST", "/v2/site/unsubscribe", { email });
+        showAlert(alertBox, "success", "If that address was subscribed, it has been removed from our mailing list.");
+        form.reset();
+      } catch (err) {
+        showAlert(alertBox, "error", err.message);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Unsubscribe";
+      }
+    });
+  }
+
+  function initAccountPage() {
+    const loginView = document.getElementById("account-login-view");
+    const portalView = document.getElementById("account-portal-view");
+    if (!loginView || !portalView) return;
+
+    const loginForm = document.getElementById("account-login-form");
+    const loginAlert = document.getElementById("account-login-alert");
+    const loginBtn = document.getElementById("account-login-submit");
+    const portalAlert = document.getElementById("account-portal-alert");
+
+    async function refreshPortal() {
+      const session = loadSession();
+      if (!session || !session.accessToken) {
+        loginView.classList.remove("hidden");
+        portalView.classList.add("hidden");
+        renderHeader();
+        return;
+      }
+
+      try {
+        const [profile, devicesPage, sessionsPage] = await Promise.all([
+          apiRequest("GET", "/v2/account/profile", null, { auth: true }),
+          apiRequest("GET", "/v2/devices", null, { auth: true }),
+          apiRequest("GET", "/v2/account/sessions", null, { auth: true }),
+        ]);
+
+        loginView.classList.add("hidden");
+        portalView.classList.remove("hidden");
+        renderHeader();
+
+        document.getElementById("prof-username").textContent = profile.username;
+        document.getElementById("prof-email").textContent = profile.email;
+        document.getElementById("prof-timezone").textContent = profile.timezone;
+        const verifiedBadge = document.getElementById("prof-verified");
+        verifiedBadge.textContent = profile.isEmailVerified ? "Verified" : "Unverified";
+        verifiedBadge.className = "pill " + (profile.isEmailVerified ? "pill-online" : "pill-warn");
+
+        renderDevices(Array.isArray(devicesPage) ? devicesPage : devicesPage.items || []);
+        renderSessions((sessionsPage && sessionsPage.items) || []);
+      } catch {
+        clearSession();
+        loginView.classList.remove("hidden");
+        portalView.classList.add("hidden");
+        renderHeader();
+      }
+    }
+
+    function renderDevices(devices) {
+      const container = document.getElementById("account-devices-list");
+      container.innerHTML = "";
+      if (!devices.length) {
+        const empty = document.createElement("p");
+        empty.style.color = "var(--ink-muted)";
+        empty.textContent = "No PCs registered yet. Install PCConnect for Windows and sign in on your PC to add it automatically.";
+        container.appendChild(empty);
+        return;
+      }
+
+      devices.forEach((dev) => {
+        const row = document.createElement("div");
+        row.className = "data-row";
+
+        const left = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "data-row-title";
+        title.textContent = dev.displayName + (dev.osVersion ? " (" + dev.osVersion + ")" : "");
+
+        const meta = document.createElement("div");
+        meta.className = "data-row-meta";
+        meta.textContent =
+          (dev.isOnline ? "Online now" : "Offline") +
+          (dev.agentVersion ? " · Agent " + dev.agentVersion : "");
+
+        left.appendChild(title);
+        left.appendChild(meta);
+
+        const right = document.createElement("div");
+        right.style.display = "flex";
+        right.style.alignItems = "center";
+        right.style.gap = "10px";
+
+        const pill = document.createElement("span");
+        pill.className = "pill " + (dev.isOnline ? "pill-online" : "pill-primary");
+        pill.textContent = dev.isOnline ? "Online" : "Offline";
+
+        const revokeBtn = document.createElement("button");
+        revokeBtn.type = "button";
+        revokeBtn.className = "btn btn-danger btn-sm";
+        revokeBtn.textContent = "Remove PC";
+        revokeBtn.addEventListener("click", async function () {
+          if (!window.confirm("Remove '" + dev.displayName + "' and revoke its device credential?")) return;
+          try {
+            await apiRequest("DELETE", "/v2/devices/" + encodeURIComponent(dev.id), null, { auth: true });
+            await refreshPortal();
+          } catch (err) {
+            showAlert(portalAlert, "error", err.message);
+          }
+        });
+
+        right.appendChild(pill);
+        right.appendChild(revokeBtn);
+        row.appendChild(left);
+        row.appendChild(right);
+        container.appendChild(row);
+      });
+    }
+
+    function renderSessions(sessions) {
+      const container = document.getElementById("account-sessions-list");
+      container.innerHTML = "";
+
+      sessions.forEach((sess) => {
+        const row = document.createElement("div");
+        row.className = "data-row";
+
+        const left = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "data-row-title";
+        title.textContent =
+          sess.clientKind +
+          (sess.clientVersion ? " (" + sess.clientVersion + ")" : "") +
+          (sess.isCurrent ? " (this browser)" : "");
+
+        const meta = document.createElement("div");
+        meta.className = "data-row-meta";
+        const issued = new Date(sess.issuedAt).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        });
+        meta.textContent = "Signed in " + issued + (sess.ipFirstSeen ? " · IP " + sess.ipFirstSeen : "");
+
+        left.appendChild(title);
+        left.appendChild(meta);
+        row.appendChild(left);
+
+        if (!sess.isCurrent) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-secondary btn-sm";
+          btn.textContent = "Revoke";
+          btn.addEventListener("click", async function () {
+            try {
+              await apiRequest("DELETE", "/v2/account/sessions/" + encodeURIComponent(sess.familyId), null, {
+                auth: true,
+              });
+              await refreshPortal();
+            } catch (err) {
+              showAlert(portalAlert, "error", err.message);
+            }
+          });
+          row.appendChild(btn);
+        } else {
+          const badge = document.createElement("span");
+          badge.className = "pill pill-online";
+          badge.textContent = "Current";
+          row.appendChild(badge);
+        }
+
+        container.appendChild(row);
+      });
+    }
+
+    loginForm.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      hideAlert(loginAlert);
+
+      const login = document.getElementById("loginIdentifier").value.trim();
+      const password = document.getElementById("loginPassword").value;
+
+      loginBtn.disabled = true;
+      loginBtn.textContent = "Signing in...";
+
+      try {
+        const tokens = await apiRequest("POST", "/v2/auth/login", {
+          login,
+          password,
+          clientKind: "web",
+          clientVersion: CLIENT_VERSION,
+        });
+        saveSession(tokens);
+        loginForm.reset();
+        await refreshPortal();
+      } catch (err) {
+        showAlert(loginAlert, "error", err.message);
+      } finally {
+        loginBtn.disabled = false;
+        loginBtn.textContent = "Sign In";
+      }
+    });
+
+    const signOutBtn = document.getElementById("btn-sign-out");
+    if (signOutBtn) {
+      signOutBtn.addEventListener("click", async function () {
+        const sess = loadSession();
+        if (sess && sess.refreshToken) {
+          try {
+            await apiRequest("POST", "/v2/auth/logout", { refreshToken: sess.refreshToken });
+          } catch {}
+        }
+        clearSession();
+        await refreshPortal();
+      });
+    }
+
+    const signOutAllBtn = document.getElementById("btn-sign-out-all");
+    if (signOutAllBtn) {
+      signOutAllBtn.addEventListener("click", async function () {
+        if (!window.confirm("Sign out every phone, PC companion, and browser session on your account?")) return;
+        try {
+          await apiRequest("POST", "/v2/auth/logout-all", null, { auth: true });
+          clearSession();
+          await refreshPortal();
+        } catch (err) {
+          showAlert(portalAlert, "error", err.message);
+        }
+      });
+    }
+
+    const pwForm = document.getElementById("change-password-form");
+    if (pwForm) {
+      pwForm.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        hideAlert(portalAlert);
+
+        const currentPassword = document.getElementById("currentPassword").value;
+        const newPassword = document.getElementById("accountNewPassword").value;
+        const confirmNew = document.getElementById("accountConfirmPassword").value;
+
+        if (newPassword !== confirmNew) {
+          showAlert(portalAlert, "error", "New passwords do not match.");
+          return;
+        }
+        const policyErr = checkPasswordClientPolicy(newPassword, "", "");
+        if (policyErr) {
+          showAlert(portalAlert, "error", policyErr);
+          return;
+        }
+
+        try {
+          await apiRequest(
+            "POST",
+            "/v2/auth/password/change",
+            { currentPassword, newPassword },
+            { auth: true }
+          );
+          clearSession();
+          await refreshPortal();
+          showAlert(
+            loginAlert,
+            "success",
+            "Password changed and all sessions were signed out. Sign in with your new password."
+          );
+        } catch (err) {
+          showAlert(portalAlert, "error", err.message);
+        }
+      });
+    }
+
+    const exportBtn = document.getElementById("btn-export-data");
+    if (exportBtn) {
+      exportBtn.addEventListener("click", async function () {
+        try {
+          const data = await apiRequest("GET", "/v2/account/export", null, { auth: true });
+          const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "pcconnect-account-export.json";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+        } catch (err) {
+          showAlert(portalAlert, "error", err.message);
+        }
+      });
+    }
+
+    const deleteBtn = document.getElementById("btn-delete-account");
+    if (deleteBtn) {
+      deleteBtn.addEventListener("click", async function () {
+        const confirmed = window.prompt(
+          "This schedules permanent deletion of your PCConnect account, paired PCs, commands, and reminders after 30 days. Type DELETE to confirm:"
+        );
+        if (confirmed !== "DELETE") return;
+        try {
+          await apiRequest("DELETE", "/v2/account", null, { auth: true });
+          clearSession();
+          await refreshPortal();
+          showAlert(
+            loginAlert,
+            "info",
+            "Your account has been deactivated and scheduled for permanent erasure in 30 days."
+          );
+        } catch (err) {
+          showAlert(portalAlert, "error", err.message);
+        }
+      });
+    }
+
+    refreshPortal();
+  }
+
+  // ── Boot ─────────────────────────────────────────────────────────────────
+
+  document.addEventListener("DOMContentLoaded", function () {
+    renderHeader();
+    renderFooter();
+    initCookieConsent();
+
+    const page = document.body.getAttribute("data-page");
+    switch (page) {
+      case "signup":
+        initSignupPage();
+        break;
+      case "password-reset":
+        initPasswordResetPage();
+        break;
+      case "verify-email":
+        initVerifyEmailPage();
+        break;
+      case "feedback":
+        initFeedbackPage();
+        break;
+      case "unsubscribe":
+        initUnsubscribePage();
+        break;
+      case "account":
+        initAccountPage();
+        break;
+    }
+  });
+})();

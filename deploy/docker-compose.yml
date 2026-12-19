@@ -17,8 +17,12 @@
 name: pcconnect
 
 services:
+  # Optional standalone TLS reverse proxy. On an aaPanel VPS, host Nginx owns
+  # ports 80 and 443 and reverse-proxies API/WebSocket routes to 127.0.0.1:5080,
+  # so Caddy stays disabled unless `--profile standalone-caddy` is passed.
   caddy:
     image: caddy:2.10-alpine
+    profiles: ["standalone-caddy"]
     restart: unless-stopped
     # The only published ports in the entire stack.
     ports:
@@ -43,6 +47,9 @@ services:
       context: ..
       dockerfile: deploy/api.Dockerfile
     restart: unless-stopped
+    # Loopback-only binding for aaPanel host Nginx reverse proxy.
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-5080}:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
@@ -73,6 +80,11 @@ services:
       PCCONNECT_WEB__LEGACYSHIMRETIRED: ${LEGACY_SHIM_RETIRED:-false}
       PCCONNECT_DISCOVERY__REALTIMEURL: "wss://${PCCONNECT_DOMAIN}/rt"
       PCCONNECT_DISCOVERY__LEGACYSUNSETAT: ${LEGACY_SUNSET_AT:-}
+      PCCONNECT_RESEND__APIKEY: ${RESEND_API_KEY:-}
+      PCCONNECT_RESEND__FROM: ${RESEND_FROM:-PCConnect <pcconnect@adamdeveloping.co.uk>}
+      PCCONNECT_RESEND__REPLYTO: ${RESEND_REPLY_TO:-pcconnect@adamdeveloping.co.uk}
+      PCCONNECT_IDENTITY__PASSWORDRESETURLTEMPLATE: "https://${PCCONNECT_DOMAIN}/password-reset?token={0}"
+      PCCONNECT_IDENTITY__EMAILVERIFYURLTEMPLATE: "https://${PCCONNECT_DOMAIN}/verify-email?token={0}"
       PCCONNECT_ARGON2__MEMORYKIB: ${ARGON2_MEMORY_KIB:-19456}
       PCCONNECT_ARGON2__TIMECOST: ${ARGON2_TIME_COST:-2}
     depends_on:
@@ -92,7 +104,10 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
-    networks: [internal]
+    # Sits on `edge` as well as `internal` so the API can reach outbound HTTPS
+    # endpoints (`api.resend.com` and `api.pwnedpasswords.com`), while its port
+    # binding above remains strictly loopback (`127.0.0.1`).
+    networks: [edge, internal]
 
   worker:
     image: ${PCCONNECT_IMAGE_WORKER:-pcconnect/worker:latest}
@@ -222,7 +237,8 @@ services:
     networks: [internal]
 
 networks:
-  # Only caddy sits on both. Nothing else can be reached from outside.
+  # `api` (and optional `caddy`) use `edge` for outbound HTTPS; `postgres`,
+  # `valkey`, `worker`, `migrate`, and `backup` live exclusively on `internal`.
   edge:
   internal:
     internal: true

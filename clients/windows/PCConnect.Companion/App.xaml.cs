@@ -137,7 +137,7 @@ public partial class App : Application
 
 public sealed class CompanionOptions
 {
-    public string BaseAddress { get; set; } = "http://localhost:5080";
+    public string BaseAddress { get; set; } = "https://pcconnect.adamdeveloping.co.uk";
 
     public string Version { get; set; } = "5.0.0";
 

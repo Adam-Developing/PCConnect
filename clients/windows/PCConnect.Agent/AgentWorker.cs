@@ -14,7 +14,7 @@ public sealed class AgentOptions
     /// Build-time default, overridable at runtime — never a hardcoded absolute
     /// constant compiled into the binary (S3-08, 06 §1).
     /// </summary>
-    public string BaseAddress { get; set; } = "http://localhost:5080";
+    public string BaseAddress { get; set; } = "https://pcconnect.adamdeveloping.co.uk";
 
     public string DisplayName { get; set; } = Environment.MachineName;
 

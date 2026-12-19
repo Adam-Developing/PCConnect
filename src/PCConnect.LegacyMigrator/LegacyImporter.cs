@@ -74,7 +74,13 @@ public sealed class LegacyImporter(
 
         var report = new ImportReport();
 
-        await using var legacy = new MySqlConnection(options.LegacyConnectionString);
+        var legacyCsb = new MySqlConnectionStringBuilder(options.LegacyConnectionString)
+        {
+            AllowZeroDateTime = true,
+            ConvertZeroDateTime = true,
+        };
+
+        await using var legacy = new MySqlConnection(legacyCsb.ConnectionString);
         await legacy.OpenAsync(ct);
 
         await using var target = new NpgsqlConnection(options.TargetConnectionString);
@@ -108,15 +114,27 @@ public sealed class LegacyImporter(
         IReadOnlyDictionary<int, string> timezones, ImportReport report, CancellationToken ct)
     {
         var hasApiKey = probe.HasColumn("users", "api_key");
+        var hasApiKeysTable = probe.HasTable("apikeys")
+            && probe.HasColumn("apikeys", "username")
+            && (probe.HasColumn("apikeys", "api_key") || probe.HasColumn("apikeys", "key"));
+        var apiKeysCol = probe.HasColumn("apikeys", "api_key") ? "api_key" : "`Key`";
         var hasMailingList = probe.HasColumn("users", "MailingList");
 
+        var apiKeyExpr = (hasApiKey, hasApiKeysTable) switch
+        {
+            (true, true) => $", COALESCE(NULLIF(u.api_key, ''), (SELECT a.{apiKeysCol} FROM apikeys a WHERE a.username = u.Username AND a.{apiKeysCol} IS NOT NULL AND a.{apiKeysCol} <> '' LIMIT 1)) AS api_key",
+            (true, false) => ", u.api_key",
+            (false, true) => $", (SELECT a.{apiKeysCol} FROM apikeys a WHERE a.username = u.Username AND a.{apiKeysCol} IS NOT NULL AND a.{apiKeysCol} <> '' LIMIT 1) AS api_key",
+            (false, false) => ", NULL AS api_key",
+        };
+
         var sql = $"""
-            SELECT id, Name, Username, Email, Password, Enabled, DateTimeOfSignup
-                   {(hasApiKey ? ", api_key" : ", NULL AS api_key")}
-                   {(hasMailingList ? ", MailingList" : ", 0 AS MailingList")}
-              FROM users
-             WHERE id > @After
-             ORDER BY id
+            SELECT u.id, u.Name, u.Username, u.Email, u.Password, u.Enabled, u.DateTimeOfSignup
+                   {apiKeyExpr}
+                   {(hasMailingList ? ", u.MailingList" : ", 0 AS MailingList")}
+              FROM users u
+             WHERE u.id > @After
+             ORDER BY u.id
              LIMIT @Batch
             """;
 
@@ -253,7 +271,14 @@ public sealed class LegacyImporter(
         }
 
         // Both generations are handled: the current one keys by UserID, the
-        // older dump keys by a Username string.
+        // older dump keys by a Username string. Note: in production MySQL,
+        // `pcnames.Time` is varchar(255) (often holding "HH:mm:ss" or "0"), so it
+        // is selected as text and parsed defensively rather than bound to DateTime.
+        var hasTimeTable = probe.HasTable("time")
+            && probe.HasColumn("time", "Username")
+            && probe.HasColumn("time", "PCName")
+            && probe.HasColumn("time", "Time");
+
         var sql = probe.HasColumn("pcnames", "UserID")
             ? """
               SELECT p.PCID, p.UserID, p.PCName
@@ -262,9 +287,10 @@ public sealed class LegacyImporter(
                WHERE p.PCID > @After
                ORDER BY p.PCID
                LIMIT @Batch
-              """.Replace("{TIME}", probe.HasColumn("pcnames", "Time") ? ", p.Time AS LastSeen" : ", NULL AS LastSeen", StringComparison.Ordinal)
-            : """
-              SELECT p.PCID, u.id AS UserID, p.PCName, NULL AS LastSeen
+              """.Replace("{TIME}", probe.HasColumn("pcnames", "Time") ? ", CAST(p.Time AS CHAR) AS LastSeenRaw" : ", NULL AS LastSeenRaw", StringComparison.Ordinal)
+            : $"""
+              SELECT p.PCID, u.id AS UserID, p.PCName,
+                     {(hasTimeTable ? "(SELECT CAST(t.Time AS CHAR) FROM time t WHERE t.Username = p.Username AND t.PCName = p.PCName LIMIT 1)" : "NULL")} AS LastSeenRaw
                 FROM pcnames p
                 JOIN users u ON u.Username = p.Username
                WHERE p.PCID > @After
@@ -324,7 +350,7 @@ public sealed class LegacyImporter(
                         {
                             UserId = userId,
                             Name = name,
-                            LastSeen = ToUtc(row.LastSeen),
+                            LastSeen = ParseLegacyDeviceTime(row.LastSeenRaw),
                             LegacyId = row.PCID,
                         }, cancellationToken: ct));
 
@@ -358,7 +384,7 @@ public sealed class LegacyImporter(
                         {
                             UserId = userId,
                             Name = $"{name} ({row.PCID})",
-                            LastSeen = ToUtc(row.LastSeen),
+                            LastSeen = ParseLegacyDeviceTime(row.LastSeenRaw),
                             LegacyId = row.PCID,
                         }, cancellationToken: ct));
 
@@ -390,11 +416,51 @@ public sealed class LegacyImporter(
 
         var keyedByUserId = probe.HasColumn("reminders", "UserID");
         var hasApiKey = probe.HasColumn("users", "api_key");
-        var hasRecurrence = probe.HasColumn("reminders", "Recurrence_Frequency");
+        var hasApiKeysTable = probe.HasTable("apikeys")
+            && probe.HasColumn("apikeys", "username")
+            && (probe.HasColumn("apikeys", "api_key") || probe.HasColumn("apikeys", "key"));
+        var apiKeysCol = probe.HasColumn("apikeys", "api_key") ? "api_key" : "`Key`";
+        var hasRecurrence = probe.HasColumn("reminders", "Recurrence");
+        var hasRecurrenceFreq = probe.HasColumn("reminders", "Recurrence_Frequency");
+        var hasRecurrenceDay = probe.HasColumn("reminders", "Recurrence_Day");
+        var hasRecurrenceEnd = probe.HasColumn("reminders", "Recurrence_End_Date");
+
+        var extraKeys = new Dictionary<int, List<string>>();
+        if (hasApiKeysTable)
+        {
+            var keyRows = await legacy.QueryAsync<(int UserId, string? KeyValue)>(new CommandDefinition($"""
+                SELECT u.id AS UserId, a.{apiKeysCol} AS KeyValue
+                  FROM apikeys a
+                  JOIN users u ON u.Username = a.username
+                 WHERE a.{apiKeysCol} IS NOT NULL AND a.{apiKeysCol} <> ''
+                """, cancellationToken: ct));
+
+            foreach (var (uid, kv) in keyRows)
+            {
+                if (string.IsNullOrWhiteSpace(kv))
+                {
+                    continue;
+                }
+
+                if (!extraKeys.TryGetValue(uid, out var list))
+                {
+                    list = [];
+                    extraKeys[uid] = list;
+                }
+
+                if (!list.Contains(kv, StringComparer.Ordinal))
+                {
+                    list.Add(kv);
+                }
+            }
+        }
 
         var sql = $"""
             SELECT r.ID, {(keyedByUserId ? "r.UserID" : "u.id AS UserID")}, r.Time, r.Date, r.Reminder, r.Completed
-                   {(hasRecurrence ? ", r.Recurrence, r.Recurrence_Frequency, r.Recurrence_Day, r.Recurrence_End_Date" : ", NULL AS Recurrence, NULL AS Recurrence_Frequency, NULL AS Recurrence_Day, NULL AS Recurrence_End_Date")}
+                   {(hasRecurrence ? ", r.Recurrence" : ", NULL AS Recurrence")}
+                   {(hasRecurrenceFreq ? ", r.Recurrence_Frequency" : ", NULL AS Recurrence_Frequency")}
+                   {(hasRecurrenceDay ? ", r.Recurrence_Day" : ", NULL AS Recurrence_Day")}
+                   {(hasRecurrenceEnd ? ", r.Recurrence_End_Date" : ", NULL AS Recurrence_End_Date")}
                    {(hasApiKey ? ", u.api_key" : ", NULL AS api_key")}
               FROM reminders r
               JOIN users u ON {(keyedByUserId ? "u.id = r.UserID" : "u.Username = r.Username")}
@@ -441,14 +507,41 @@ public sealed class LegacyImporter(
                 // about to be destroyed, and re-encrypt under a per-user DEK. A
                 // row that will not decrypt is recorded rather than written as
                 // ciphertext nobody can read.
+                var candidateKeys = new List<string>();
+                if (!string.IsNullOrEmpty(row.ApiKey))
+                {
+                    candidateKeys.Add(row.ApiKey!);
+                }
+
+                if (extraKeys.TryGetValue(row.UserID, out var fallbackKeys))
+                {
+                    foreach (var fk in fallbackKeys)
+                    {
+                        if (!candidateKeys.Contains(fk, StringComparer.Ordinal))
+                        {
+                            candidateKeys.Add(fk);
+                        }
+                    }
+                }
+
+                string? decryptedBody = null;
+                foreach (var keyCandidate in candidateKeys)
+                {
+                    if (LegacyReminderCipher.TryDecrypt(keyCandidate, row.Reminder ?? string.Empty, out var candidatePlain))
+                    {
+                        decryptedBody = candidatePlain;
+                        break;
+                    }
+                }
+
                 string body;
-                if (string.IsNullOrEmpty(row.ApiKey))
+                if (candidateKeys.Count == 0)
                 {
                     body = row.Reminder ?? string.Empty;
                 }
-                else if (LegacyReminderCipher.TryDecrypt(row.ApiKey!, row.Reminder ?? string.Empty, out var plaintext))
+                else if (decryptedBody is not null)
                 {
-                    body = plaintext;
+                    body = decryptedBody;
                 }
                 else
                 {
@@ -570,11 +663,15 @@ public sealed class LegacyImporter(
             return;
         }
 
-        var rows = await legacy.QueryAsync<LegacyFeedback>(
-            new CommandDefinition("SELECT FeedbackID, Name, Email, Feedback, Rating FROM feedback", cancellationToken: ct));
+        var after = await HighWaterMarkAsync(target, "feedback", ct);
+        var rows = (await legacy.QueryAsync<LegacyFeedback>(
+            new CommandDefinition("SELECT FeedbackID, Name, Email, Feedback, Rating FROM feedback WHERE FeedbackID > @After ORDER BY FeedbackID",
+                new { After = after }, cancellationToken: ct))).ToList();
 
         foreach (var row in rows)
         {
+            after = row.FeedbackID;
+
             if (options.DryRun)
             {
                 report.Count("feedback");
@@ -586,19 +683,32 @@ public sealed class LegacyImporter(
             short? rating = short.TryParse(row.Rating, CultureInfo.InvariantCulture, out var parsed)
                 && parsed is >= 1 and <= 5 ? parsed : null;
 
+            var name = Truncate(row.Name, 255);
+            var email = Truncate(row.Email, 320);
+            var body = row.Feedback ?? string.Empty;
+
             await target.ExecuteAsync(new CommandDefinition("""
                 INSERT INTO feedback (name, email, body, rating)
-                VALUES (@Name, @Email, @Body, @Rating)
+                SELECT @Name, @Email, @Body, @Rating
+                 WHERE NOT EXISTS (
+                    SELECT 1 FROM feedback f
+                     WHERE f.name = @Name AND f.email = @Email AND f.body = @Body
+                 )
                 """,
                 new
                 {
-                    Name = Truncate(row.Name, 255),
-                    Email = Truncate(row.Email, 320),
-                    Body = row.Feedback ?? string.Empty,
+                    Name = name,
+                    Email = email,
+                    Body = body,
                     Rating = rating,
                 }, cancellationToken: ct));
 
             report.Count("feedback");
+        }
+
+        if (rows.Count > 0)
+        {
+            await SetHighWaterMarkAsync(target, "feedback", after, report, ct);
         }
     }
 
@@ -879,7 +989,39 @@ public sealed class LegacyImporter(
     }
 
     private static DateTimeOffset? ToUtc(DateTime? value) =>
-        value is null ? null : new DateTimeOffset(DateTime.SpecifyKind(value.Value, DateTimeKind.Utc));
+        value is null || value.Value == DateTime.MinValue
+            ? null
+            : new DateTimeOffset(DateTime.SpecifyKind(value.Value, DateTimeKind.Utc));
+
+    private static DateTimeOffset? ParseLegacyDeviceTime(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed == "0" || trimmed.StartsWith("0000-00-00", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // `time.php` returned a bare "HH:mm:ss" with no calendar date. Treating a
+        // clock time as today's date would lie about when an offline PC was last seen.
+        if (!trimmed.Contains('-', StringComparison.Ordinal) && !trimmed.Contains('/', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (DateTime.TryParse(trimmed, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) &&
+            parsed.Year >= 2000)
+        {
+            return new DateTimeOffset(parsed, TimeSpan.Zero);
+        }
+
+        return null;
+    }
 
     private static string Truncate(string? value, int max) =>
         value is null ? string.Empty : value.Length <= max ? value : value[..max];
@@ -908,7 +1050,7 @@ public sealed class LegacyImporter(
         public int PCID { get; init; }
         public int UserID { get; init; }
         public string? PCName { get; init; }
-        public DateTime? LastSeen { get; init; }
+        public string? LastSeenRaw { get; init; }
     }
 
     private sealed record LegacyReminder

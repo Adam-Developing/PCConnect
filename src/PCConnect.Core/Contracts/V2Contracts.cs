@@ -357,6 +357,18 @@ public sealed record HealthResponse(string Status, IReadOnlyDictionary<string, s
 
 public sealed record ServerTimeResponse(DateTimeOffset UtcNow, long UnixMilliseconds);
 
+// ── site ─────────────────────────────────────────────────────────────────────
+
+public sealed record SubmitFeedbackRequest(
+    string Name,
+    string Email,
+    string Body,
+    int? Rating = null);
+
+public sealed record UnsubscribeRequest(
+    string? Token = null,
+    string? Email = null);
+
 // ── realtime envelope (05 §3) ────────────────────────────────────────────────
 
 /// <summary>

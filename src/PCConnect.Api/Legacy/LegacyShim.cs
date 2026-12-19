@@ -62,40 +62,43 @@ public static class LegacyShim
     {
         // ── auth ─────────────────────────────────────────────────────────────
 
-        group.MapPost("/login.php", async (HttpContext http, IdentityService identity, CommandMetrics metrics, CancellationToken ct) =>
+        foreach (var loginPath in new[] { "/login.php", "/pcclient/login.php" })
         {
-            metrics.LegacyRequest("login");
-            Deprecate(http);
-
-            var form = await http.Request.ReadFormAsync(ct);
-            var username = form["loginUsername"].FirstOrDefault() ?? string.Empty;
-            var password = form["loginPassword"].FirstOrDefault() ?? string.Empty;
-
-            try
+            group.MapPost(loginPath, async (HttpContext http, IdentityService identity, CommandMetrics metrics, CancellationToken ct) =>
             {
-                // The installed clients send an unsalted SHA-256, so the request
-                // is routed down the legacy verification path. That path can
-                // authenticate but can never upgrade the stored hash (02 §6).
-                var request = Normalise.LooksLikeLegacyHash(password)
-                    ? new LoginRequest(username, null, password, ClientKinds.Legacy, "v1")
-                    : new LoginRequest(username, password, null, ClientKinds.Legacy, "v1");
+                metrics.LegacyRequest("login");
+                Deprecate(http);
 
-                var ctx = http.RequestContext();
+                var form = await http.Request.ReadFormAsync(ct);
+                var username = form["loginUsername"].FirstOrDefault() ?? string.Empty;
+                var password = form["loginPassword"].FirstOrDefault() ?? string.Empty;
 
-                // Verify without minting a session: the compatibility key below
-                // is the only credential this client gets, and an extra unused
-                // token pair would clutter the user's session list.
-                var userId = await identity.VerifyCredentialsAsync(request, ctx, ct);
-                var apiKey = await identity.IssueLegacyCompatTokenAsync(userId, ctx, ct);
+                try
+                {
+                    // The installed clients send an unsalted SHA-256, so the request
+                    // is routed down the legacy verification path. That path can
+                    // authenticate but can never upgrade the stored hash (02 §6).
+                    var request = Normalise.LooksLikeLegacyHash(password)
+                        ? new LoginRequest(username, null, password, ClientKinds.Legacy, "v1")
+                        : new LoginRequest(username, password, null, ClientKinds.Legacy, "v1");
 
-                return Text(apiKey);
-            }
-            catch (AppException)
-            {
-                // Byte-for-byte the string the VB client compares against.
-                return Text("Invalid username or password.");
-            }
-        });
+                    var ctx = http.RequestContext();
+
+                    // Verify without minting a session: the compatibility key below
+                    // is the only credential this client gets, and an extra unused
+                    // token pair would clutter the user's session list.
+                    var userId = await identity.VerifyCredentialsAsync(request, ctx, ct);
+                    var apiKey = await identity.IssueLegacyCompatTokenAsync(userId, ctx, ct);
+
+                    return Text(apiKey);
+                }
+                catch (AppException)
+                {
+                    // Byte-for-byte the string the VB client compares against.
+                    return Text("Invalid username or password.");
+                }
+            });
+        }
 
         // ── time and connectivity ────────────────────────────────────────────
 
@@ -114,23 +117,19 @@ public static class LegacyShim
                 LegacyJson);
         });
 
-        group.MapGet("/pcconnect/checkinternet.php", (HttpContext http, CommandMetrics metrics) =>
+        foreach (var checkPath in new[] { "/pcconnect/checkinternet.php", "/pcclient/checkinternet.php", "/pcconnect/checkinternet" })
         {
-            metrics.LegacyRequest("checkinternet");
-            Deprecate(http);
+            group.MapGet(checkPath, (HttpContext http, CommandMetrics metrics) =>
+            {
+                metrics.LegacyRequest("checkinternet");
+                Deprecate(http);
 
-            // `PCClient.vb:380` treats anything other than "yes" as offline and
-            // greys out its indicator. `api/api_spec.md` documents "Pong" for the
-            // never-deployed Node gateway; the installed client wins (see 04 §5).
-            return Text("yes");
-        });
-
-        group.MapGet("/pcconnect/checkinternet", (HttpContext http, CommandMetrics metrics) =>
-        {
-            metrics.LegacyRequest("checkinternet");
-            Deprecate(http);
-            return Text("yes");
-        });
+                // `PCClient.vb:380` treats anything other than "yes" as offline and
+                // greys out its indicator. `api/api_spec.md` documents "Pong" for the
+                // never-deployed Node gateway; the installed client wins (see 04 §5).
+                return Text("yes");
+            });
+        }
 
         // ── devices ──────────────────────────────────────────────────────────
 
@@ -372,7 +371,7 @@ public static class LegacyShim
         var options = http.RequestServices.GetRequiredService<IOptions<DiscoveryOptions>>().Value;
 
         http.Response.Headers["Deprecation"] = "true";
-        http.Response.Headers["Link"] = "<https://pcconnect.example/download>; rel=\"successor-version\"";
+        http.Response.Headers["Link"] = "<https://pcconnect.adamdeveloping.co.uk/download>; rel=\"successor-version\"";
 
         if (options.LegacySunsetAt is { } sunset)
         {

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Feedback — PCConnect</title>
+  <meta name="description" content="Share feature ideas, bug reports, or product feedback for PCConnect." />
+  <link rel="icon" href="/assets/logo.png" type="image/png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="stylesheet" href="/assets/site.css" />
+  <script src="/assets/site.js" defer></script>
+</head>
+<body data-page="feedback">
+  <header class="site-header" id="site-header"></header>
+
+  <main>
+    <section class="page-header">
+      <div class="container">
+        <h1>Feedback &amp; Feature Requests</h1>
+        <p>Tell us what is working well, report any issue, or suggest a capability you would like to see in a future release.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container-narrow" style="max-width:580px;">
+        <div class="form-card">
+          <div id="feedback-alert" class="alert hidden" role="alert"></div>
+
+          <form id="feedback-form" novalidate>
+            <div class="field">
+              <label for="name">Name</label>
+              <input type="text" id="name" name="name" autocomplete="name" maxlength="255" required placeholder="Your name" />
+            </div>
+
+            <div class="field">
+              <label for="email">Email Address</label>
+              <input type="email" id="email" name="email" autocomplete="email" maxlength="320" required placeholder="you@example.com" />
+            </div>
+
+            <div class="field">
+              <label>Overall Rating</label>
+              <input type="hidden" id="rating" name="rating" value="5" />
+              <div class="star-picker" role="group" aria-label="Rating out of 5">
+                <button type="button" class="star-btn" data-rating="1">1</button>
+                <button type="button" class="star-btn" data-rating="2">2</button>
+                <button type="button" class="star-btn" data-rating="3">3</button>
+                <button type="button" class="star-btn" data-rating="4">4</button>
+                <button type="button" class="star-btn selected" data-rating="5">5 &starf;</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="feedbackBody">Your Feedback</label>
+              <textarea id="feedbackBody" name="feedbackBody" rows="5" minlength="3" maxlength="4000" required placeholder="Describe your suggestion, experience, or issue..."></textarea>
+            </div>
+
+            <button type="submit" id="feedback-submit" class="btn btn-primary btn-lg" style="width:100%;">Submit Feedback</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" id="site-footer"></footer>
+</body>
+</html>

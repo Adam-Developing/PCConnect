@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Create Account — PCConnect</title>
+  <meta name="description" content="Create a free PCConnect account to control your Windows computers remotely and sync encrypted full-screen reminders." />
+  <link rel="icon" href="/assets/logo.png" type="image/png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <link rel="stylesheet" href="/assets/site.css" />
+  <script src="/assets/site.js" defer></script>
+</head>
+<body data-page="signup">
+  <header class="site-header" id="site-header"></header>
+
+  <main>
+    <section class="page-header">
+      <div class="container">
+        <h1>Create Your PCConnect Account</h1>
+        <p>One account links all of your Windows PCs and your Android phone. Existing v1 users do not need to register again.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container-narrow" style="max-width:560px;">
+        <div class="form-card">
+          <div id="signup-alert" class="alert hidden" role="alert"></div>
+
+          <form id="signup-form" novalidate>
+            <div class="field">
+              <label for="displayName">Full Name (optional)</label>
+              <input type="text" id="displayName" name="displayName" autocomplete="name" maxlength="255" placeholder="Adam Khattab" />
+            </div>
+
+            <div class="field">
+              <label for="username">Username</label>
+              <input type="text" id="username" name="username" autocomplete="username" minlength="3" maxlength="64" required placeholder="adam" />
+              <div class="field-hint">3 to 64 characters. You can sign in using either your username or email address.</div>
+            </div>
+
+            <div class="field">
+              <label for="email">Email Address</label>
+              <input type="email" id="email" name="email" autocomplete="email" maxlength="320" required placeholder="you@example.com" />
+            </div>
+
+            <div class="field">
+              <label for="password">Password</label>
+              <input type="password" id="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" required placeholder="At least 12 characters" />
+              <div class="field-hint">Minimum 12 characters. Checked anonymously against known breached-password lists.</div>
+            </div>
+
+            <div class="field">
+              <label for="confirmPassword">Confirm Password</label>
+              <input type="password" id="confirmPassword" name="confirmPassword" autocomplete="new-password" minlength="12" maxlength="256" required placeholder="Repeat your password" />
+            </div>
+
+            <div class="field-hint" style="margin-bottom:16px;">
+              Detected reminder timezone: <strong id="detected-tz">Europe/London</strong> (adjustable later in your account).
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="acceptTerms" required />
+              <span>I am at least 13 years old and I accept the <a href="/terms-conditions" target="_blank">Terms &amp; Conditions</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</span>
+            </label>
+
+            <label class="checkbox-row" style="margin-bottom:22px;">
+              <input type="checkbox" id="marketingOptIn" />
+              <span>Send me occasional product release notes and major PCConnect updates (you can unsubscribe at any time).</span>
+            </label>
+
+            <button type="submit" id="signup-submit" class="btn btn-primary btn-lg" style="width:100%;">Create Account</button>
+          </form>
+
+          <div style="margin-top:20px;padding-top:18px;border-top:1px solid var(--border);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:0.9rem;">
+            <span>Already have an account? <a href="/account">Sign in</a></span>
+            <a href="/password-reset">Forgot password?</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" id="site-footer"></footer>
+</body>
+</html>

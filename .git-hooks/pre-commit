@@ -19,7 +19,8 @@ staged="$(git diff --cached --name-only --diff-filter=ACM)"
 [ -z "$staged" ] && exit 0
 
 # 1. Files that must never be committed, whatever .gitignore says today.
-echo "$staged" | grep -qiE '(^|/)(db_config\.php|\.env$|\.env\.[^.]*$)' \
+echo "$staged" | grep -iE '(^|/)(db_config\.php|\.env$|\.env\.[^/]*$)' \
+    | grep -qviE '(\.env\.example$|\.enc$)' \
     && fail "a secrets file is staged."
 
 echo "$staged" | grep -qiE '\.(jks|keystore|pfx|p12|pem|key)$' \

@@ -842,6 +842,36 @@ paths:
       responses:
         '200':
           description: OK
+  /v2/site/feedback:
+    post:
+      tags:
+      - Site
+      summary: Submit product feedback or a feature request from the website.
+      operationId: submitFeedback
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitFeedbackRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+  /v2/site/unsubscribe:
+    post:
+      tags:
+      - Site
+      summary: Opt out of marketing emails by unsubscribe token or email address.
+      operationId: unsubscribeMailingList
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnsubscribeRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
 components:
   schemas:
     AckCommandRequest:
@@ -1149,6 +1179,39 @@ components:
           oneOf:
           - type: 'null'
           - $ref: '#/components/schemas/PasskeyAssertionRequest'
+      additionalProperties: false
+    SubmitFeedbackRequest:
+      required:
+      - name
+      - email
+      - body
+      type: object
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+        body:
+          type: string
+        rating:
+          pattern: ^-?(?:0|[1-9]\d*)$
+          type:
+          - 'null'
+          - integer
+          - string
+          format: int32
+      additionalProperties: false
+    UnsubscribeRequest:
+      type: object
+      properties:
+        token:
+          type:
+          - 'null'
+          - string
+        email:
+          type:
+          - 'null'
+          - string
       additionalProperties: false
     UpdateDeviceRequest:
       type: object

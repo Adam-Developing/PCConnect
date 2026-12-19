@@ -34,9 +34,9 @@ public sealed class IdentityOptions
 
     public int EmailVerifyTtlHours { get; set; } = 48;
 
-    public string PasswordResetUrlTemplate { get; set; } = "https://pcconnect.example/password-reset?token={0}";
+    public string PasswordResetUrlTemplate { get; set; } = "https://pcconnect.adamdeveloping.co.uk/password-reset?token={0}";
 
-    public string EmailVerifyUrlTemplate { get; set; } = "https://pcconnect.example/verify-email?token={0}";
+    public string EmailVerifyUrlTemplate { get; set; } = "https://pcconnect.adamdeveloping.co.uk/verify-email?token={0}";
 }
 
 /// <summary>
@@ -129,6 +129,23 @@ public sealed class IdentityService(
                 """,
                 new { UserId = userId, Algo = PasswordAlgorithms.Argon2id, Hash = passwordHash },
                 tx, cancellationToken: ct));
+
+            if (request.MarketingOptIn)
+            {
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    INSERT INTO mailing_list (email_normalised, user_id, unsubscribe_token, consent_source)
+                    VALUES (@Email, @UserId, @Token, 'register')
+                    ON CONFLICT (email_normalised) DO UPDATE
+                        SET user_id = EXCLUDED.user_id,
+                            unsubscribed_at = NULL
+                    """,
+                    new
+                    {
+                        Email = Normalise.Email(emailAddress),
+                        UserId = userId,
+                        Token = RandomNumberGenerator.GetBytes(32),
+                    }, tx, cancellationToken: ct));
+            }
 
             await audit.WriteInTransactionAsync(connection, tx, userId,
                 SecurityEventNames.AccountRegistered, true, ctx, null, ct);

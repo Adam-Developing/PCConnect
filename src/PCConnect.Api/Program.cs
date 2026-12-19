@@ -240,6 +240,7 @@ app.MapCommandEndpoints();
 app.MapReminderEndpoints();
 app.MapAccountEndpoints();
 app.MapMetaEndpoints();
+app.MapSiteEndpoints();
 
 var web = app.Services.GetRequiredService<IOptions<WebOptions>>().Value;
 if (web.LegacyShimRetired)

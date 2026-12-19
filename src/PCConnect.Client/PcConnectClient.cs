@@ -52,7 +52,7 @@ public sealed class PcConnectClientOptions
     /// <summary>
     /// Resolved at runtime, never a compiled-in absolute constant (S3-08, 06 §1).
     /// </summary>
-    public string BaseAddress { get; set; } = "http://localhost:5080";
+    public string BaseAddress { get; set; } = "https://pcconnect.adamdeveloping.co.uk";
 
     public string ClientKind { get; set; } = "desktop_agent";
 

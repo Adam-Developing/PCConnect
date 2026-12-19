@@ -10,7 +10,7 @@ public sealed class DiscoveryOptions
 {
     public string ApiVersion { get; set; } = "2.0.0";
 
-    public string RealtimeUrl { get; set; } = "wss://localhost:5001/rt";
+    public string RealtimeUrl { get; set; } = "wss://pcconnect.adamdeveloping.co.uk/rt";
 
     public Dictionary<string, string> MinimumSupportedClient { get; init; } = new(StringComparer.Ordinal)
     {
