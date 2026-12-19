@@ -2,6 +2,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using OpenTelemetry.Metrics;
 using PCConnect.Api.Auth;
@@ -213,6 +214,11 @@ if (app.Services.GetRequiredService<IOptions<WebOptions>>().Value.EnableHsts)
     app.UseHsts();
 }
 
+var devSiteRoot = app.Environment.IsDevelopment()
+    ? Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "..", "site"))
+    : null;
+var serveDevSite = devSiteRoot is not null && Directory.Exists(devSiteRoot);
+
 app.Use(async (context, next) =>
 {
     var headers = context.Response.Headers;
@@ -221,14 +227,65 @@ app.Use(async (context, next) =>
     headers["Permissions-Policy"] = "accelerometer=(), camera=(), geolocation=(), microphone=(), payment=()";
     headers["Cross-Origin-Resource-Policy"] = "same-site";
 
-    // An API that never renders HTML should never be allowed to load anything.
-    if (!context.Request.Path.StartsWithSegments("/openapi", StringComparison.Ordinal))
+    var isApiPath =
+        context.Request.Path.StartsWithSegments("/v2", StringComparison.Ordinal) ||
+        context.Request.Path.StartsWithSegments("/api", StringComparison.Ordinal) ||
+        context.Request.Path.StartsWithSegments("/legacy", StringComparison.Ordinal) ||
+        context.Request.Path.StartsWithSegments("/rt", StringComparison.Ordinal) ||
+        context.Request.Path.StartsWithSegments("/metrics", StringComparison.Ordinal) ||
+        context.Request.Path.StartsWithSegments("/healthz", StringComparison.Ordinal) ||
+        context.Request.Path.StartsWithSegments("/readyz", StringComparison.Ordinal);
+
+    // An API that never renders HTML should never be allowed to load anything;
+    // in local Development when previewing `site/`, allow same-origin static assets.
+    if (!context.Request.Path.StartsWithSegments("/openapi", StringComparison.Ordinal) &&
+        (!serveDevSite || isApiPath))
     {
         headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
     }
 
     await next();
 });
+
+if (serveDevSite)
+{
+    var siteProvider = new PhysicalFileProvider(devSiteRoot!);
+
+    // Mirror aaPanel Nginx clean extensionless HTML routing (`try_files $uri $uri.html`)
+    // so `http://localhost:5080` serves the revamped website on the same origin in local dev.
+    app.Use(async (context, next) =>
+    {
+        var reqPath = context.Request.Path.Value ?? "/";
+        if (!reqPath.StartsWith("/v2/", StringComparison.OrdinalIgnoreCase) &&
+            !reqPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) &&
+            !reqPath.StartsWith("/legacy/", StringComparison.OrdinalIgnoreCase) &&
+            !reqPath.StartsWith("/openapi/", StringComparison.OrdinalIgnoreCase) &&
+            !reqPath.StartsWith("/rt", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(reqPath, "/.well-known/jwks.json", StringComparison.OrdinalIgnoreCase))
+        {
+            if (reqPath == "/")
+            {
+                context.Request.Path = "/index.html";
+            }
+            else if (!Path.HasExtension(reqPath))
+            {
+                var candidate = reqPath.TrimEnd('/') + ".html";
+                if (siteProvider.GetFileInfo(candidate).Exists)
+                {
+                    context.Request.Path = candidate;
+                }
+            }
+        }
+
+        await next();
+    });
+
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = siteProvider,
+        ServeUnknownFileTypes = true,
+    });
+}
 
 app.UseCors();
 app.UseAuthentication();

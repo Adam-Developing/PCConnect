@@ -30,6 +30,8 @@ param(
     [ValidateRange(1, 65535)]
     [int]$ApiPort = 5080,
 
+    [string]$ResendApiKey = "",
+
     [switch]$DependenciesOnly
 )
 
@@ -297,6 +299,22 @@ try {
     $env:PCCONNECT_DATABASE__CONNECTIONSTRING = "Host=127.0.0.1;Port=$PostgresPort;Database=pcconnect;Username=postgres;Password=postgres"
     $env:PCCONNECT_CACHE__CONNECTIONSTRING = "127.0.0.1:$ValkeyPort"
     $env:PCCONNECT_DISCOVERY__REALTIMEURL = "ws://localhost:${ApiPort}/rt"
+    $env:PCCONNECT_IDENTITY__PASSWORDRESETURLTEMPLATE = "http://localhost:${ApiPort}/password-reset?token={0}"
+    $env:PCCONNECT_IDENTITY__EMAILVERIFYURLTEMPLATE = "http://localhost:${ApiPort}/verify-email?token={0}"
+
+    $effectiveResendKey = if (-not [string]::IsNullOrWhiteSpace($ResendApiKey)) {
+        $ResendApiKey.Trim()
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($env:RESEND_API_KEY)) {
+        $env:RESEND_API_KEY.Trim()
+    }
+    else {
+        $env:PCCONNECT_RESEND__APIKEY
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($effectiveResendKey)) {
+        $env:PCCONNECT_RESEND__APIKEY = $effectiveResendKey
+    }
 
     Write-Host "Applying database migrations..." -ForegroundColor Cyan
     Invoke-Checked "dotnet" @("src\PCConnect.DbMigrator\bin\Debug\net10.0\pcconnect-migrate.dll", "up", "--allow-destructive") "Database migration failed."
@@ -310,8 +328,15 @@ try {
         -PassThru
 
     Write-Host ""
-    Write-Host "Backend is starting at http://localhost:$ApiPort" -ForegroundColor Green
+    Write-Host "Backend & Website starting at http://localhost:$ApiPort" -ForegroundColor Green
+    Write-Host "Website:   http://localhost:$ApiPort"
     Write-Host "Discovery: http://localhost:$ApiPort/v2/meta/discovery"
+    if (-not [string]::IsNullOrWhiteSpace($env:PCCONNECT_RESEND__APIKEY)) {
+        Write-Host "Emails:    Resend API enabled (links point to http://localhost:$ApiPort)" -ForegroundColor Cyan
+    }
+    else {
+        Write-Host "Emails:    Console log fallback (pass -ResendApiKey or set `$env:RESEND_API_KEY to send real emails)" -ForegroundColor DarkYellow
+    }
     Write-Host "Press Ctrl+C to stop the API and worker. PostgreSQL and Valkey will remain running."
     Write-Host ""
 
