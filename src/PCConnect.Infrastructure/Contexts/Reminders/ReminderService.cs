@@ -340,11 +340,13 @@ public sealed class ReminderService(
 
             var now = clock.UtcNow;
 
-            var storedPastOccurrences = (await connection.QueryAsync<DateTimeOffset>(new CommandDefinition("""
+            var storedPastOccurrences = (await connection.QueryAsync<DateTime>(new CommandDefinition("""
                 SELECT occurs_at_utc FROM reminder_occurrences
                  WHERE reminder_id = @Id AND occurs_at_utc < @Now
                  ORDER BY occurs_at_utc ASC
-                """, new { row.Id, Now = now }, tx, cancellationToken: ct))).ToList();
+                """, new { row.Id, Now = now }, tx, cancellationToken: ct)))
+                .Select(static dt => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)))
+                .ToList();
 
             var expandedPastOccurrences = row.DueAtUtc < now
                 ? recurrence.Expand(row.Rrule, row.DueAtUtc, row.Timezone, row.DueAtUtc, now.AddSeconds(-1), row.RecurrenceUntil)
@@ -369,10 +371,13 @@ public sealed class ReminderService(
             if (allPastInstants.Count == 0 || !hasFuture)
             {
                 await connection.ExecuteAsync(new CommandDefinition("""
-                    DELETE FROM reminder_occurrences WHERE reminder_id = @Id AND occurs_at_utc >= @Now;
-                    UPDATE reminders SET deleted_at = now(), updated_at = now()
-                     WHERE id = @Id AND deleted_at IS NULL;
+                    DELETE FROM reminder_occurrences WHERE reminder_id = @Id AND occurs_at_utc >= @Now
                     """, new { row.Id, Now = now }, tx, cancellationToken: ct));
+
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    UPDATE reminders SET deleted_at = now(), updated_at = now()
+                     WHERE id = @Id AND deleted_at IS NULL
+                    """, new { row.Id }, tx, cancellationToken: ct));
 
                 return ("deleted", (ReminderResponse?)null);
             }
