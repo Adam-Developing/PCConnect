@@ -7,8 +7,8 @@
   <meta name="description" content="Control your Windows computer from your phone and schedule full-screen desktop reminders across every PC you own." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=4" />
-  <script src="./assets/site.js?v=4" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=5" />
+  <script src="./assets/site.js?v=5" defer></script>
 </head>
 <body data-page="home">
   <header class="site-header" id="site-header"></header>
@@ -210,147 +210,121 @@
           <p>Opening a full screen-sharing session just to shut down your PC from bed takes too many taps. PCConnect keeps the actions you actually use instant and safe.</p>
         </div>
 
-        <div class="bento-grid">
-          <!-- Bento 1: Six Remote Power Actions -->
-          <article class="bento-card bento-dark bento-span-7 reveal">
-            <div>
+        <div class="feature-grid-2x2">
+          <!-- Card 1: Six Remote Power Actions -->
+          <article class="feature-card reveal">
+            <div class="feature-card-copy">
               <h3>Six remote power actions, guarded against pocket taps</h3>
-              <p>Quick actions such as Lock and Sleep run straight away, while actions that close open programmes ask for your fingerprint or password first.</p>
+              <p>Lock and Sleep run straight away, while actions that close open programmes ask for your fingerprint or password first.</p>
             </div>
 
             <div class="power-keypad" aria-hidden="true">
               <div class="power-tile">
-                <span class="power-key-left">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                  <span>Lock</span>
-                </span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <span>Lock</span>
               </div>
 
               <div class="power-tile">
-                <span class="power-key-left">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                  <span>Sleep</span>
-                </span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                <span>Sleep</span>
               </div>
 
               <div class="power-tile is-guarded">
-                <span class="power-key-left">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
-                  <span>Hibernate</span>
-                </span>
-                <span class="power-guard-tag">Confirm</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+                <span>Hibernate</span>
+                <i class="guard-dot" title="Confirmation required"></i>
               </div>
 
               <div class="power-tile is-guarded">
-                <span class="power-key-left">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                  <span>Sign Out</span>
-                </span>
-                <span class="power-guard-tag">Confirm</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                <span>Sign Out</span>
+                <i class="guard-dot" title="Confirmation required"></i>
               </div>
 
               <div class="power-tile is-guarded">
-                <span class="power-key-left">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-                  <span>Restart</span>
-                </span>
-                <span class="power-guard-tag">Confirm</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                <span>Restart</span>
+                <i class="guard-dot" title="Confirmation required"></i>
               </div>
 
               <div class="power-tile is-guarded">
-                <span class="power-key-left">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
-                  <span>Shut Down</span>
-                </span>
-                <span class="power-guard-tag">Confirm</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#DC2626" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                <span>Shut Down</span>
+                <i class="guard-dot" title="Confirmation required"></i>
               </div>
             </div>
           </article>
 
-          <!-- Bento 2: Multi-PC Live Status -->
-          <article class="bento-card bento-span-5 reveal">
-            <div>
+          <!-- Card 2: Multi-PC Live Status -->
+          <article class="feature-card reveal">
+            <div class="feature-card-copy">
               <h3>Every PC you own, in one place</h3>
-              <p>See which computers are switched on right now. If a PC is already off, old power requests expire automatically so nothing surprises you hours later.</p>
+              <p>See which computers are switched on right now. If a PC is already off, old power requests expire automatically so nothing runs hours later.</p>
             </div>
 
             <div class="mini-pc-stack" aria-hidden="true">
               <div class="mini-pc-row">
-                <div>
-                  <div class="mini-pc-name">Office Desktop</div>
-                  <div class="mini-pc-sub">Windows 11 &middot; Active right now</div>
+                <div class="mini-pc-info">
+                  <span class="mini-pc-name">Office Desktop</span>
+                  <span class="mini-pc-sub">Windows 11</span>
                 </div>
                 <span class="pill pill-online"><span class="pill-dot"></span>Online</span>
               </div>
               <div class="mini-pc-row">
-                <div>
-                  <div class="mini-pc-name">Living Room PC</div>
-                  <div class="mini-pc-sub">Windows 11 &middot; Active right now</div>
+                <div class="mini-pc-info">
+                  <span class="mini-pc-name">Study Laptop</span>
+                  <span class="mini-pc-sub">Old actions auto-expire</span>
                 </div>
-                <span class="pill pill-online"><span class="pill-dot"></span>Online</span>
-              </div>
-              <div class="mini-pc-row">
-                <div>
-                  <div class="mini-pc-name">Study Laptop</div>
-                  <div class="mini-pc-sub">Switched off &middot; Old actions auto-expire</div>
-                </div>
-                <span class="pill pill-primary" style="background:var(--track);color:var(--ink-muted);">Offline</span>
+                <span class="pill" style="background:var(--track);color:var(--ink-muted);">Offline</span>
               </div>
             </div>
           </article>
 
-          <!-- Bento 3: Zero-Code Sign-In Setup -->
-          <article class="bento-card bento-span-5 reveal">
-            <div>
+          <!-- Card 3: Zero-Code Sign-In Setup -->
+          <article class="feature-card reveal">
+            <div class="feature-card-copy">
               <h3>Sign in once. No pairing codes.</h3>
               <p>Install PCConnect on Windows and sign in with your account. Your computer appears on your phone straight away without network tweaks or codes.</p>
             </div>
 
             <div class="pair-flow" aria-hidden="true">
-              <div class="pair-node">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2" style="margin:0 auto;"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-                <strong>Windows PC</strong>
-                <span>Sign in once</span>
+              <div class="pair-chip">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <span>Windows PC</span>
               </div>
               <span class="pair-arrow">&rarr;</span>
-              <div class="pair-node">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0891B2" stroke-width="2" style="margin:0 auto;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                <strong>Your Account</strong>
-                <span>Links instantly</span>
+              <div class="pair-chip">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0891B2" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <span>One Account</span>
               </div>
               <span class="pair-arrow">&rarr;</span>
-              <div class="pair-node">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2" style="margin:0 auto;"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-                <strong>Android</strong>
-                <span>Ready to control</span>
+              <div class="pair-chip">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                <span>Android App</span>
               </div>
             </div>
           </article>
 
-          <!-- Bento 4: Full-Screen Reminders & Flexible Schedules -->
-          <article class="bento-card bento-span-7 reveal">
-            <div>
+          <!-- Card 4: Full-Screen Reminders & Flexible Schedules -->
+          <article class="feature-card reveal">
+            <div class="feature-card-copy">
               <h3>Full-screen reminders &amp; repeating schedules</h3>
-              <p>Alerts fill your monitor in customisable colours so important tasks are never missed. Repeat tasks hourly, daily, weekly, monthly, or yearly on selected PCs or every computer.</p>
+              <p>Alerts fill your monitor in customisable colours so important tasks are never missed. Repeat tasks daily, weekly, or monthly on one PC or all of them.</p>
             </div>
 
             <div class="schedule-visual" aria-hidden="true">
-              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-                <div class="weekday-strip">
-                  <span class="day-chip on">M</span>
-                  <span class="day-chip on">T</span>
-                  <span class="day-chip on">W</span>
-                  <span class="day-chip on">T</span>
-                  <span class="day-chip on">F</span>
-                  <span class="day-chip">S</span>
-                  <span class="day-chip">S</span>
-                </div>
-                <span class="pill pill-primary">Every weekday &middot; 17:30</span>
+              <div class="weekday-strip">
+                <span class="day-chip on">M</span>
+                <span class="day-chip on">T</span>
+                <span class="day-chip on">W</span>
+                <span class="day-chip on">T</span>
+                <span class="day-chip on">F</span>
+                <span class="day-chip">S</span>
+                <span class="day-chip">S</span>
               </div>
               <div class="target-chip-row">
-                <span style="font-size:0.82rem;font-weight:600;color:var(--ink-muted);">Show on:</span>
+                <span class="pill pill-primary">17:30</span>
                 <span class="pill pill-online">Office Desktop</span>
-                <span class="pill" style="background:#FFFFFF;border:1px solid var(--border);color:var(--ink-soft);">Or All PCs</span>
               </div>
             </div>
           </article>
