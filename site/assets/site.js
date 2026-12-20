@@ -172,8 +172,8 @@
 
     const actionsHtml = session
       ? `<a href="${siteHref("/account")}" class="btn btn-primary btn-sm">My Account</a>`
-      : `<a href="${siteHref("/account")}" class="btn btn-secondary btn-sm">Sign In</a>
-         <a href="${siteHref("/sign-up")}" class="btn btn-primary btn-sm">Sign Up</a>`;
+      : `<a href="${siteHref("/account")}" class="btn btn-nav-ghost btn-sm">Sign In</a>
+         <a href="${siteHref("/sign-up")}" class="btn btn-primary btn-sm">Get Started</a>`;
 
     mount.innerHTML = `
       <div class="container nav-bar">
@@ -1046,6 +1046,182 @@
     });
   }
 
+  // ── Interactive Homepage Showcase & Scroll Reveal ───────────────────────
+
+  function initScrollReveal() {
+    const items = document.querySelectorAll(".reveal");
+    if (!items.length) return;
+
+    if (!("IntersectionObserver" in window)) {
+      items.forEach((el) => el.classList.add("is-visible"));
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("is-visible");
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.08, rootMargin: "0px 0px -30px 0px" }
+    );
+
+    items.forEach((el) => observer.observe(el));
+  }
+
+  function initHomeInteractive() {
+    // 1. Hero Dual-Device Stage Switcher
+    const stageTabs = document.querySelectorAll("[data-stage-target]");
+    const stagePanes = document.querySelectorAll("[data-stage-pane]");
+    stageTabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        const target = tab.getAttribute("data-stage-target");
+        stageTabs.forEach(function (t) {
+          const active = t === tab;
+          t.classList.toggle("active", active);
+          t.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        stagePanes.forEach(function (pane) {
+          pane.classList.toggle("active", pane.getAttribute("data-stage-pane") === target);
+        });
+      });
+    });
+
+    // 2. Interactive 6-Action Power Keypad inside Bento
+    const powerKeys = document.querySelectorAll("[data-power-desc]");
+    const powerReadout = document.getElementById("power-readout-text");
+    if (powerKeys.length && powerReadout) {
+      powerKeys.forEach(function (key) {
+        key.addEventListener("click", function () {
+          powerKeys.forEach((k) => k.classList.remove("is-active"));
+          key.classList.add("is-active");
+          powerReadout.textContent = key.getAttribute("data-power-desc") || "";
+        });
+      });
+    }
+
+    // 3. Interactive Full-Screen Reminder Colour & Takeover Playground
+    const previewCard = document.getElementById("playground-card");
+    const previewTitle = document.getElementById("playground-title");
+    const swatchBtns = document.querySelectorAll("[data-rem-bg]");
+    const msgBtns = document.querySelectorAll("[data-rem-msg]");
+    const launchBtn = document.getElementById("btn-demo-fullscreen");
+
+    let activeBg = "#0B1120";
+    let activeFg = "#F8FAFC";
+    let activeEyebrow = "#22D3EE";
+
+    if (previewCard) {
+      swatchBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          swatchBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeBg = btn.getAttribute("data-rem-bg") || "#0B1120";
+          activeFg = btn.getAttribute("data-rem-fg") || "#F8FAFC";
+          activeEyebrow = btn.getAttribute("data-rem-accent") || "#22D3EE";
+          previewCard.style.backgroundColor = activeBg;
+          previewCard.style.color = activeFg;
+          const eb = previewCard.querySelector(".monitor-eyebrow");
+          if (eb) eb.style.color = activeEyebrow;
+        });
+      });
+
+      msgBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          msgBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          if (previewTitle) {
+            previewTitle.textContent = btn.getAttribute("data-rem-msg") || "";
+          }
+        });
+      });
+    }
+
+    if (launchBtn && previewTitle) {
+      launchBtn.addEventListener("click", function () {
+        const overlay = document.createElement("div");
+        overlay.className = "demo-takeover";
+        overlay.setAttribute("role", "dialog");
+        overlay.setAttribute("aria-modal", "true");
+        overlay.setAttribute("aria-label", "Sample full-screen PCConnect reminder");
+
+        const card = document.createElement("div");
+        card.className = "demo-takeover-card";
+        card.style.backgroundColor = activeBg;
+        card.style.color = activeFg;
+
+        const eyebrow = document.createElement("div");
+        eyebrow.className = "monitor-eyebrow";
+        eyebrow.style.color = activeEyebrow;
+        const leftEb = document.createElement("span");
+        leftEb.textContent = "REMINDER · OFFICE DESKTOP";
+        const rightEb = document.createElement("span");
+        rightEb.style.opacity = "0.7";
+        rightEb.textContent = "Press Esc to complete";
+        eyebrow.appendChild(leftEb);
+        eyebrow.appendChild(rightEb);
+
+        const heading = document.createElement("h3");
+        heading.style.color = activeFg;
+        heading.style.fontSize = "clamp(1.6rem, 3vw, 2.25rem)";
+        heading.style.lineHeight = "1.2";
+        heading.style.margin = "10px 0 10px";
+        heading.textContent = previewTitle.textContent;
+
+        const timeLine = document.createElement("div");
+        timeLine.className = "monitor-time";
+        timeLine.textContent = "Today at 17:30 · Interactive preview";
+
+        const actions = document.createElement("div");
+        actions.className = "monitor-actions";
+
+        const doneBtn = document.createElement("button");
+        doneBtn.type = "button";
+        doneBtn.className = "btn btn-primary";
+        doneBtn.textContent = "Completed";
+
+        const snoozeBtn = document.createElement("button");
+        snoozeBtn.type = "button";
+        snoozeBtn.className = "btn";
+        snoozeBtn.style.background = "transparent";
+        snoozeBtn.style.color = activeFg;
+        snoozeBtn.style.borderColor = "currentColor";
+        snoozeBtn.textContent = "Snooze for 10 mins";
+
+        function dismissDemo() {
+          overlay.remove();
+          document.removeEventListener("keydown", onEsc);
+          launchBtn.focus();
+        }
+
+        function onEsc(ev) {
+          if (ev.key === "Escape") dismissDemo();
+        }
+
+        doneBtn.addEventListener("click", dismissDemo);
+        snoozeBtn.addEventListener("click", dismissDemo);
+        overlay.addEventListener("click", function (ev) {
+          if (ev.target === overlay) dismissDemo();
+        });
+
+        actions.appendChild(doneBtn);
+        actions.appendChild(snoozeBtn);
+        card.appendChild(eyebrow);
+        card.appendChild(heading);
+        card.appendChild(timeLine);
+        card.appendChild(actions);
+        overlay.appendChild(card);
+
+        document.body.appendChild(overlay);
+        document.addEventListener("keydown", onEsc);
+        doneBtn.focus();
+      });
+    }
+  }
+
   // ── Boot ─────────────────────────────────────────────────────────────────
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -1053,6 +1229,8 @@
     renderFooter();
     initCookieConsent();
     initLightbox();
+    initScrollReveal();
+    initHomeInteractive();
 
     const page = document.body.getAttribute("data-page");
     switch (page) {

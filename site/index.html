@@ -14,138 +14,491 @@
   <header class="site-header" id="site-header"></header>
 
   <main>
+    <!-- ── Atmospheric Hero + Dual-Device Product Stage ─────────────────── -->
     <section class="hero">
       <div class="container">
-        <div class="hero-content">
+        <div class="hero-centered">
           <div class="hero-eyebrow">
+            <span class="pulse-dot" aria-hidden="true"></span>
             <span>For Windows 10, Windows 11 &amp; Android</span>
           </div>
-          <h1>Control your PC from anywhere and set reminders you cannot miss.</h1>
+
+          <h1>
+            Control your PC from anywhere.<br />
+            Set <span class="text-gradient">reminders you cannot miss.</span>
+          </h1>
+
           <p class="lead">
-            Lock, put to sleep, hibernate, restart, sign out, or shut down your computer from your phone. Schedule full-screen reminders that appear straight across your monitor when due.
+            Lock, put to sleep, hibernate, restart, sign out, or shut down your computer from your phone. Schedule full-screen alerts that fill your monitor until you are ready to act.
           </p>
+
           <div class="hero-cta">
-            <a href="./sign-up" class="btn btn-primary btn-lg">Create Free Account</a>
-            <a href="./download" class="btn btn-hero-secondary btn-lg">Download Apps</a>
+            <a href="./sign-up" class="btn btn-primary btn-lg">
+              <span>Create Free Account</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </a>
+            <a href="./download" class="btn btn-hero-secondary btn-lg">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download for Windows &amp; Android</span>
+            </a>
           </div>
+
           <div class="hero-facts">
-            <span>Works from anywhere</span>
-            <span>&middot;</span>
-            <span>Fingerprint &amp; password protection</span>
-            <span>&middot;</span>
-            <span>Full-screen desktop reminders</span>
+            <span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              Works from anywhere
+            </span>
+            <span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              Fingerprint &amp; password protection
+            </span>
+            <span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              Free for all your PCs
+            </span>
+          </div>
+        </div>
+
+        <!-- Interactive Live Product Stage -->
+        <div class="hero-stage-wrap">
+          <div class="stage-tabs" role="tablist" aria-label="Product views">
+            <button type="button" class="stage-tab active" role="tab" aria-selected="true" data-stage-target="power">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+              <span>Remote Power Controls</span>
+            </button>
+            <button type="button" class="stage-tab" role="tab" aria-selected="false" data-stage-target="reminder">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span>Full-Screen Reminder Alert</span>
+            </button>
+            <button type="button" class="stage-tab" role="tab" aria-selected="false" data-stage-target="calendar">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              <span>Calendar &amp; Repeating Tasks</span>
+            </button>
+          </div>
+
+          <div class="stage-viewport">
+            <!-- Pane 1: Remote Power Controls -->
+            <div class="stage-pane active" data-stage-pane="power">
+              <div class="stage-composition">
+                <div class="stage-desktop-bezel">
+                  <div class="stage-desktop-topbar">
+                    <span class="window-dots"><i></i><i></i><i></i></span>
+                    <span>PCConnect on Windows 11 &middot; Office Desktop</span>
+                    <span style="color:#4ADE80;">&bull; Online</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="shot-zoom-btn"
+                    style="width:100%;"
+                    data-zoom-src="./assets/screenshots/windows-companion.png"
+                    data-zoom-title="PCConnect on Windows"
+                    data-zoom-caption="View online status, tasks for today, and your full weekly reminder schedule in one clean desktop window."
+                    aria-label="Enlarge Windows app screenshot"
+                  >
+                    <img src="./assets/screenshots/windows-companion.png" alt="PCConnect Windows desktop app" />
+                  </button>
+                </div>
+
+                <div class="stage-phone-bezel">
+                  <button
+                    type="button"
+                    class="shot-zoom-btn"
+                    data-zoom-src="./assets/screenshots/android-device-detail.png"
+                    data-zoom-title="Six Remote Power Controls on Android"
+                    data-zoom-caption="Trigger Lock, Sleep, Hibernate, Sign Out, Restart, or Shut Down directly from your phone."
+                    aria-label="Enlarge Android power controls screenshot"
+                  >
+                    <img src="./assets/screenshots/android-device-detail.png" alt="PCConnect Android power controls" />
+                  </button>
+                </div>
+              </div>
+              <div class="stage-caption-bar">
+                Check live PC status from your phone and run six power actions with one tap. Click either screen to inspect full size.
+              </div>
+            </div>
+
+            <!-- Pane 2: Full-Screen Reminder Alert -->
+            <div class="stage-pane" data-stage-pane="reminder">
+              <div class="stage-composition">
+                <div class="stage-desktop-bezel">
+                  <div class="stage-desktop-topbar">
+                    <span class="window-dots"><i></i><i></i><i></i></span>
+                    <span>Full-Screen Reminder Overlay &middot; Office Desktop</span>
+                    <span style="color:#38BDF8;">Due Now</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="shot-zoom-btn"
+                    style="width:100%;"
+                    data-zoom-src="./assets/screenshots/windows-reminder.png"
+                    data-zoom-title="Full-Screen Reminder on Windows"
+                    data-zoom-caption="Appears across your entire monitor when due so important reminders are completed or snoozed instead of overlooked."
+                    aria-label="Enlarge Windows full-screen reminder screenshot"
+                  >
+                    <img src="./assets/screenshots/windows-reminder.png" alt="PCConnect full-screen reminder alert on Windows" />
+                  </button>
+                </div>
+
+                <div class="stage-phone-bezel">
+                  <button
+                    type="button"
+                    class="shot-zoom-btn"
+                    data-zoom-src="./assets/screenshots/android-reminder-editor.png"
+                    data-zoom-title="Schedule Reminders from Your Phone"
+                    data-zoom-caption="Create one-off or repeating reminders on Android and choose which computers display them."
+                    aria-label="Enlarge Android reminder editor screenshot"
+                  >
+                    <img src="./assets/screenshots/android-reminder-editor.png" alt="PCConnect Android reminder schedule sheet" />
+                  </button>
+                </div>
+              </div>
+              <div class="stage-caption-bar">
+                Schedule a reminder on your phone and have it fill your PC screen at the exact moment you need it.
+              </div>
+            </div>
+
+            <!-- Pane 3: Calendar & Repeating Tasks -->
+            <div class="stage-pane" data-stage-pane="calendar">
+              <div class="stage-composition">
+                <div class="stage-desktop-bezel">
+                  <div class="stage-desktop-topbar">
+                    <span class="window-dots"><i></i><i></i><i></i></span>
+                    <span>Monthly Calendar &amp; Editor &middot; Windows</span>
+                    <span style="color:#4ADE80;">&bull; Synced</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="shot-zoom-btn"
+                    style="width:100%;"
+                    data-zoom-src="./assets/screenshots/windows-reminders.png"
+                    data-zoom-title="Desktop Calendar &amp; Reminder Editor"
+                    data-zoom-caption="Browse upcoming days on a monthly calendar and manage one-off or repeating tasks from your computer."
+                    aria-label="Enlarge Windows calendar screenshot"
+                  >
+                    <img src="./assets/screenshots/windows-reminders.png" alt="PCConnect Windows calendar and reminders" />
+                  </button>
+                </div>
+
+                <div class="stage-phone-bezel">
+                  <button
+                    type="button"
+                    class="shot-zoom-btn"
+                    data-zoom-src="./assets/screenshots/android-reminders.png"
+                    data-zoom-title="Reminders List &amp; Calendar on Android"
+                    data-zoom-caption="Track tasks for today, active repeating schedules, and completed items from anywhere."
+                    aria-label="Enlarge Android reminders screenshot"
+                  >
+                    <img src="./assets/screenshots/android-reminders.png" alt="PCConnect Android reminders list" />
+                  </button>
+                </div>
+              </div>
+              <div class="stage-caption-bar">
+                Every task stays in step across your phone and every Windows PC linked to your account.
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
+    <!-- ── Asymmetric Bento Feature Showcase ────────────────────────────── -->
     <section class="section">
       <div class="container">
-        <div class="section-head">
-          <h2>Everything you need to manage your PC away from your desk</h2>
-          <p>Built to stay simple in daily use, whether you are shutting down from another room or keeping important tasks front and centre.</p>
+        <div class="section-head-center reveal">
+          <span class="section-eyebrow">Designed for Daily Use</span>
+          <h2>Practical control without the clutter of remote desktop tools</h2>
+          <p>Opening a full screen-sharing session just to shut down your PC from bed takes too many taps. PCConnect keeps the actions you actually use instant and safe.</p>
         </div>
 
-        <div class="grid-3">
-          <article class="card">
-            <div class="card-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+        <div class="bento-grid">
+          <!-- Bento 1: Wide Dark Interactive Power Keypad -->
+          <article class="bento-card bento-dark bento-span-7 reveal">
+            <div>
+              <span class="pill pill-primary" style="background:rgba(59,130,246,0.2);color:#93C5FD;margin-bottom:14px;">Interactive Preview &middot; Tap an Action</span>
+              <h3>Six remote power actions, guarded against pocket taps</h3>
+              <p>Quick actions run immediately, while actions that close open programmes ask for your fingerprint or password first.</p>
             </div>
-            <h3>Six Remote Power Controls</h3>
-            <p>Lock, put to sleep, hibernate, sign out, restart, or shut down any paired Windows computer directly from your phone.</p>
+
+            <div>
+              <div class="power-keypad" role="group" aria-label="Interactive power command preview">
+                <button
+                  type="button"
+                  class="power-key is-active"
+                  data-power-desc="Lock: Locks your Windows screen straight away so nobody can touch your open work while you step away."
+                >
+                  <span class="power-key-left">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    <span>Lock</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  class="power-key"
+                  data-power-desc="Sleep: Puts your PC into low-power sleep within seconds while keeping all of your open windows ready."
+                >
+                  <span class="power-key-left">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                    <span>Sleep</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  class="power-key is-guarded"
+                  data-power-desc="Hibernate: Protected by confirmation. Saves your session to disk and powers the computer completely down."
+                >
+                  <span class="power-key-left">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+                    <span>Hibernate</span>
+                  </span>
+                  <span class="power-guard-tag">Confirm</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="power-key is-guarded"
+                  data-power-desc="Sign Out: Protected by confirmation. Signs out of your active Windows user account cleanly."
+                >
+                  <span class="power-key-left">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                    <span>Sign Out</span>
+                  </span>
+                  <span class="power-guard-tag">Confirm</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="power-key is-guarded"
+                  data-power-desc="Restart: Protected by fingerprint or password confirmation before rebooting your Windows computer."
+                >
+                  <span class="power-key-left">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                    <span>Restart</span>
+                  </span>
+                  <span class="power-guard-tag">Confirm</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="power-key is-guarded"
+                  data-power-desc="Shut Down: Protected by fingerprint or password confirmation so you never switch off your PC by mistake."
+                >
+                  <span class="power-key-left">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                    <span>Shut Down</span>
+                  </span>
+                  <span class="power-guard-tag">Confirm</span>
+                </button>
+              </div>
+
+              <div class="power-readout" aria-live="polite">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2.2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <span id="power-readout-text">Lock: Locks your Windows screen straight away so nobody can touch your open work while you step away.</span>
+              </div>
+            </div>
           </article>
 
-          <article class="card">
-            <div class="card-icon danger">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <!-- Bento 2: Multi-PC Live Status -->
+          <article class="bento-card bento-span-5 reveal">
+            <div>
+              <h3>Every PC you own, in one place</h3>
+              <p>See which computers are switched on right now. If a PC is already off, old power requests expire automatically so nothing surprises you hours later.</p>
             </div>
-            <h3>Accidental Shutdown Protection</h3>
-            <p>Confirm actions such as Shut Down or Restart with your fingerprint or password, and choose which actions each PC accepts.</p>
+
+            <div class="mini-pc-stack" aria-hidden="true">
+              <div class="mini-pc-row">
+                <div>
+                  <div class="mini-pc-name">Office Desktop</div>
+                  <div class="mini-pc-sub">Windows 11 &middot; Active right now</div>
+                </div>
+                <span class="pill pill-online"><span class="pill-dot"></span>Online</span>
+              </div>
+              <div class="mini-pc-row">
+                <div>
+                  <div class="mini-pc-name">Living Room PC</div>
+                  <div class="mini-pc-sub">Windows 11 &middot; Active right now</div>
+                </div>
+                <span class="pill pill-online"><span class="pill-dot"></span>Online</span>
+              </div>
+              <div class="mini-pc-row">
+                <div>
+                  <div class="mini-pc-name">Study Laptop</div>
+                  <div class="mini-pc-sub">Switched off &middot; Old actions auto-expire</div>
+                </div>
+                <span class="pill pill-primary" style="background:var(--track);color:var(--ink-muted);">Offline</span>
+              </div>
+            </div>
           </article>
 
-          <article class="card">
-            <div class="card-icon accent">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <!-- Bento 3: Zero-Code Sign-In Setup -->
+          <article class="bento-card bento-span-5 reveal">
+            <div>
+              <h3>Sign in once. No pairing codes.</h3>
+              <p>Install PCConnect on Windows and sign in with your account. Your computer appears on your phone straight away without network tweaks or codes.</p>
             </div>
-            <h3>Full-Screen Desktop Reminders</h3>
-            <p>Reminders fill your monitor until you complete or snooze them, with customisable text and background colours that are easy on your eyes.</p>
+
+            <div class="pair-flow" aria-hidden="true">
+              <div class="pair-node">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2" style="margin:0 auto;"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <strong>Windows PC</strong>
+                <span>Sign in once</span>
+              </div>
+              <span class="pair-arrow">&rarr;</span>
+              <div class="pair-node">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0891B2" stroke-width="2" style="margin:0 auto;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <strong>Your Account</strong>
+                <span>Links instantly</span>
+              </div>
+              <span class="pair-arrow">&rarr;</span>
+              <div class="pair-node">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2" style="margin:0 auto;"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                <strong>Android</strong>
+                <span>Ready to control</span>
+              </div>
+            </div>
           </article>
 
-          <article class="card">
-            <div class="card-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <!-- Bento 4: Flexible Repeating Schedules & Per-PC Targeting -->
+          <article class="bento-card bento-span-7 reveal">
+            <div>
+              <h3>Schedules targeted to the screen that matters</h3>
+              <p>Set one-off reminders or repeat tasks hourly, daily, weekly, monthly, or yearly. Show a work reminder only on your office PC, or broadcast personal tasks to every computer.</p>
             </div>
-            <h3>Simple Sign-In Setup</h3>
-            <p>Install PCConnect on Windows and sign in once. Your computer joins your account automatically with no pairing codes to type.</p>
-          </article>
 
-          <article class="card">
-            <div class="card-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <div class="schedule-visual" aria-hidden="true">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                <div class="weekday-strip">
+                  <span class="day-chip on">M</span>
+                  <span class="day-chip on">T</span>
+                  <span class="day-chip on">W</span>
+                  <span class="day-chip on">T</span>
+                  <span class="day-chip on">F</span>
+                  <span class="day-chip">S</span>
+                  <span class="day-chip">S</span>
+                </div>
+                <span class="pill pill-primary">Every weekday &middot; 17:30</span>
+              </div>
+              <div class="target-chip-row">
+                <span style="font-size:0.82rem;font-weight:600;color:var(--ink-muted);">Show on:</span>
+                <span class="pill pill-online">Office Desktop</span>
+                <span class="pill" style="background:#FFFFFF;border:1px solid var(--border);color:var(--ink-soft);">Or All PCs</span>
+              </div>
             </div>
-            <h3>Manage Every PC You Own</h3>
-            <p>Add your home desktop, office PC, and laptop to a single account and see at a glance which computers are switched on.</p>
-          </article>
-
-          <article class="card">
-            <div class="card-icon accent">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-            </div>
-            <h3>One-Off or Repeating Schedules</h3>
-            <p>Set a single reminder for a specific date or repeat tasks hourly, daily, weekly, monthly, or yearly in your local time.</p>
           </article>
         </div>
       </div>
     </section>
 
+    <!-- ── Interactive Full-Screen Reminder Playground ──────────────────── -->
+    <section class="section section-dark">
+      <div class="container">
+        <div class="playground-grid reveal">
+          <div>
+            <span class="section-eyebrow">Interactive Demo</span>
+            <h2>Experience a reminder that refuses to be buried</h2>
+            <p style="color:#CBD5E1;margin-bottom:22px;">
+              Small corner pop-ups vanish while you are typing and sit forgotten in a notification tray. PCConnect gently dims your screen with customisable colours that stay comfortable on your eyes.
+            </p>
+
+            <div style="font-size:0.84rem;font-weight:700;color:#93C5FD;text-transform:uppercase;letter-spacing:0.06em;">1. Pick a screen colour theme</div>
+            <div class="swatch-row" role="group" aria-label="Reminder colour themes">
+              <button type="button" class="theme-swatch-btn active" data-rem-bg="#0B1120" data-rem-fg="#F8FAFC" data-rem-accent="#22D3EE">
+                <span class="swatch-dot" style="background:#0B1120;"></span>
+                <span>Midnight</span>
+              </button>
+              <button type="button" class="theme-swatch-btn" data-rem-bg="#172554" data-rem-fg="#EFF6FF" data-rem-accent="#67E8F9">
+                <span class="swatch-dot" style="background:#1E3A8A;"></span>
+                <span>Deep Navy</span>
+              </button>
+              <button type="button" class="theme-swatch-btn" data-rem-bg="#EFF6FF" data-rem-fg="#0F172A" data-rem-accent="#2563EB">
+                <span class="swatch-dot" style="background:#DBEAFE;"></span>
+                <span>Soft Daylight</span>
+              </button>
+              <button type="button" class="theme-swatch-btn" data-rem-bg="#FFFFFF" data-rem-fg="#0F172A" data-rem-accent="#0284C7">
+                <span class="swatch-dot" style="background:#FFFFFF;"></span>
+                <span>Crisp Light</span>
+              </button>
+            </div>
+
+            <div style="font-size:0.84rem;font-weight:700;color:#93C5FD;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:10px;">2. Choose a sample task</div>
+            <div class="preset-msg-row">
+              <button type="button" class="preset-msg-btn active" data-rem-msg="Submit project report before leaving the desk">Submit project report</button>
+              <button type="button" class="preset-msg-btn" data-rem-msg="Stand up and stretch away from the screen">Stand up and stretch</button>
+              <button type="button" class="preset-msg-btn" data-rem-msg="Back up external drive before logging off">Back up external drive</button>
+            </div>
+
+            <button type="button" id="btn-demo-fullscreen" class="btn btn-primary btn-lg">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              <span>Test Full-Screen Alert on My Screen</span>
+            </button>
+          </div>
+
+          <div class="monitor-mock">
+            <div class="monitor-overlay-card" id="playground-card">
+              <div class="monitor-eyebrow">
+                <span>REMINDER &middot; OFFICE DESKTOP</span>
+                <span style="opacity:0.65;">Esc to complete</span>
+              </div>
+              <div class="monitor-title" id="playground-title">Submit project report before leaving the desk</div>
+              <div class="monitor-time">Today at 17:30</div>
+              <div class="monitor-actions">
+                <span class="btn btn-primary btn-sm" style="pointer-events:none;">&#10003; Completed</span>
+                <span class="monitor-fake-snooze">Snooze for 10 mins &#9662;</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Three-Step Setup Journey ─────────────────────────────────────── -->
     <section class="section section-alt">
       <div class="container">
-        <div class="section-head">
-          <h2>Up and running in three steps</h2>
-          <p>One free account connects your phone and every Windows computer you own.</p>
+        <div class="section-head-center reveal">
+          <span class="section-eyebrow">Two-Minute Setup</span>
+          <h2>Up and running in three simple steps</h2>
+          <p>One free account connects your Android phone and every Windows computer you own.</p>
         </div>
 
-        <ol class="step-list">
-          <li class="step-item">
-            <span class="step-num">1</span>
-            <div>
-              <h3>Create or sign in to your account</h3>
-              <p>Register on the website in under a minute, or sign in with your existing PCConnect username or email address.</p>
-            </div>
-          </li>
-          <li class="step-item">
-            <span class="step-num">2</span>
-            <div>
-              <h3>Install PCConnect on your Windows computer</h3>
-              <p>Run the Windows installer and sign in once. Your computer appears on your account automatically and starts quietly whenever Windows starts.</p>
-            </div>
-          </li>
-          <li class="step-item">
-            <span class="step-num">3</span>
-            <div>
-              <h3>Install the Android app and take control</h3>
-              <p>Open PCConnect on your Android phone to see which computers are online, control power, and schedule reminders for one PC or all of them.</p>
-            </div>
-          </li>
-        </ol>
+        <div class="journey-grid reveal">
+          <article class="journey-card">
+            <div class="journey-num">01</div>
+            <h3>Create your free account</h3>
+            <p>Register on the website in under a minute, or sign in with your existing PCConnect username or email address.</p>
+          </article>
 
-        <div style="margin-top:28px;display:flex;flex-wrap:wrap;gap:12px;">
-          <a href="./download" class="btn btn-primary">Download for Windows &amp; Android</a>
-          <a href="./how-to-install" class="btn btn-secondary">Read the Installation Guide</a>
+          <article class="journey-card">
+            <div class="journey-num">02</div>
+            <h3>Sign in on Windows</h3>
+            <p>Run the Windows installer and sign in once. Your PC joins your account automatically and starts quietly with Windows.</p>
+          </article>
+
+          <article class="journey-card">
+            <div class="journey-num">03</div>
+            <h3>Control from Android</h3>
+            <p>Open PCConnect on your phone to view live PC status, trigger power actions, and schedule full-screen reminders.</p>
+          </article>
+        </div>
+
+        <div style="margin-top:34px;display:flex;justify-content:center;flex-wrap:wrap;gap:14px;" class="reveal">
+          <a href="./download" class="btn btn-primary btn-lg">Download for Windows &amp; Android</a>
+          <a href="./how-to-install" class="btn btn-secondary btn-lg">Step-by-Step Setup Guide</a>
         </div>
       </div>
     </section>
 
+    <!-- ── Closing Callout Banner ───────────────────────────────────────── -->
     <section class="section">
       <div class="container">
-        <div class="card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px;padding:32px;">
-          <div style="max-width:620px;">
-            <h3 style="font-size:1.35rem;margin-bottom:6px;">Have a feature idea or feedback?</h3>
-            <p>Every suggestion helps shape future updates to the Windows and Android apps.</p>
+        <div class="cta-banner reveal">
+          <div style="max-width:600px;">
+            <h3>Ready to take control of your PCs?</h3>
+            <p>Download PCConnect for free today, or send a feature suggestion to help shape what we build next.</p>
           </div>
           <div style="display:flex;gap:12px;flex-wrap:wrap;">
-            <a href="./feedback" class="btn btn-primary">Submit Feedback</a>
-            <a href="./screenshots" class="btn btn-secondary">View Screenshots</a>
+            <a href="./sign-up" class="btn btn-primary btn-lg">Get Started Free</a>
+            <a href="./feedback" class="btn btn-hero-secondary btn-lg">Share Feedback</a>
           </div>
         </div>
       </div>
