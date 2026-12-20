@@ -40,4 +40,6 @@ regexes = [
   # Test fixtures say what they are.
   '''(ci|test)-only-not-a-secret''',
   '''test-only-not-a-secret''',
+  # Public client-side hCaptcha widget site key UUID (embedded in HTML, not a secret).
+  '''^e394db26-9189-4b0e-b3bd-a5469cd36174$''',
 ]
