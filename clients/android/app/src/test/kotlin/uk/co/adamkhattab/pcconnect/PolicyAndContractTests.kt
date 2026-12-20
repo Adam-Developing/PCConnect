@@ -473,9 +473,9 @@ class RecurrenceDescriptionTest {
 
     @Test
     fun `desktop command preferences apply per PC and take priority over mobile settings`() {
-        val adamPc = Device(
-            id = "pc-adam",
-            displayName = "ADAM-PC",
+        val officePc = Device(
+            id = "pc-office",
+            displayName = "OFFICE-PC",
             platform = "windows",
             osVersion = "Windows 11",
             agentVersion = "2.0.0",
@@ -485,7 +485,7 @@ class RecurrenceDescriptionTest {
             allowedCommands = listOf("lock", "sleep", "restart", "shutdown"),
             passwordRequiredCommands = listOf("restart", "shutdown"),
         )
-        val laptopPc = adamPc.copy(
+        val laptopPc = officePc.copy(
             id = "pc-laptop",
             displayName = "LAPTOP",
             allowedCommands = emptyList(),
@@ -496,21 +496,21 @@ class RecurrenceDescriptionTest {
         val mobileProtected = setOf("hibernate", "lock")
 
         // 1. Available commands strictly follow each desktop's own allowedCommands
-        assertEquals(listOf("lock", "sleep", "restart", "shutdown"), CommandPolicy.availableCommands(adamPc))
+        assertEquals(listOf("lock", "sleep", "restart", "shutdown"), CommandPolicy.availableCommands(officePc))
         assertEquals(CommandTypes.ALL, CommandPolicy.availableCommands(laptopPc))
-        assertFalse(CommandPolicy.isCommandAllowed(adamPc, "hibernate"))
+        assertFalse(CommandPolicy.isCommandAllowed(officePc, "hibernate"))
         assertTrue(CommandPolicy.isCommandAllowed(laptopPc, "hibernate"))
 
         // 2. Desktop-disabled command cannot be protected or sent even if mobile protects it
-        assertFalse(CommandPolicy.isCommandProtected(adamPc, "hibernate", mobileProtected))
+        assertFalse(CommandPolicy.isCommandProtected(officePc, "hibernate", mobileProtected))
 
-        // 3. Desktop-protected command stays protected on ADAM-PC even when mobile turned restart OFF
-        assertTrue(CommandPolicy.isCommandProtected(adamPc, "restart", mobileProtected))
-        // And ADAM-PC's restart requirement does NOT leak onto LAPTOP
+        // 3. Desktop-protected command stays protected on OFFICE-PC even when mobile turned restart OFF
+        assertTrue(CommandPolicy.isCommandProtected(officePc, "restart", mobileProtected))
+        // And OFFICE-PC's restart requirement does NOT leak onto LAPTOP
         assertFalse(CommandPolicy.isCommandProtected(laptopPc, "restart", mobileProtected))
 
         // 4. Mobile can still add phone-side confirmation for an allowed, desktop-unprotected command
-        assertTrue(CommandPolicy.isCommandProtected(adamPc, "lock", mobileProtected))
-        assertFalse(CommandPolicy.isCommandProtected(adamPc, "sleep", mobileProtected))
+        assertTrue(CommandPolicy.isCommandProtected(officePc, "lock", mobileProtected))
+        assertFalse(CommandPolicy.isCommandProtected(officePc, "sleep", mobileProtected))
     }
 }

@@ -12,7 +12,7 @@ namespace PCConnect.Infrastructure.Contexts.Site;
 /// Public website operations backed by the v2 PostgreSQL schema
 /// (<c>0005_site_and_ops.sql</c>): feedback submissions and mailing-list opt-out.
 /// </summary>
-public sealed class SiteService(Db db, RateLimiter limiter)
+public sealed class SiteService(Db db, RateLimiter limiter, ICaptchaVerifier captcha)
 {
     public async Task SubmitFeedbackAsync(
         SubmitFeedbackRequest request,
@@ -21,15 +21,23 @@ public sealed class SiteService(Db db, RateLimiter limiter)
         CancellationToken ct = default)
     {
         await limiter.ConsumeAsync(RateBudgets.SiteFormPerIp, ctx.IpAddress ?? "unknown", ct);
+        await captcha.VerifyOrThrowAsync(request.CaptchaToken, ctx.IpAddress, ct);
 
-        var name = (request.Name ?? string.Empty).Trim();
+        var firstName = (request.FirstName ?? string.Empty).Trim();
+        var lastName = (request.LastName ?? string.Empty).Trim();
         var email = (request.Email ?? string.Empty).Trim();
         var body = (request.Body ?? string.Empty).Trim();
 
-        if (name.Length is 0 or > 255)
+        if (firstName.Length is 0 or > 128)
         {
-            throw AppException.Validation("Please provide your name (up to 255 characters).",
-                new ErrorDetail("name", "length"));
+            throw AppException.Validation("Please provide your first name (up to 128 characters).",
+                new ErrorDetail("firstName", "length"));
+        }
+
+        if (lastName.Length > 128)
+        {
+            throw AppException.Validation("Last name must be 128 characters or fewer.",
+                new ErrorDetail("lastName", "length"));
         }
 
         if (email.Length == 0 || email.Length > 320 || !Normalise.LooksLikeEmail(email))
@@ -52,13 +60,14 @@ public sealed class SiteService(Db db, RateLimiter limiter)
 
         await using var connection = await db.OpenAsync(ct);
         await connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO feedback (user_id, name, email, body, rating, submitted_ip)
-            VALUES (@UserId, @Name, @Email, @Body, @Rating, @Ip::inet)
+            INSERT INTO feedback (user_id, first_name, last_name, email, body, rating, submitted_ip)
+            VALUES (@UserId, @FirstName, @LastName, @Email, @Body, @Rating, @Ip::inet)
             """,
             new
             {
                 UserId = userId,
-                Name = name,
+                FirstName = firstName,
+                LastName = lastName,
                 Email = email,
                 Body = body,
                 Rating = (short?)request.Rating,
@@ -84,6 +93,13 @@ public sealed class SiteService(Db db, RateLimiter limiter)
         {
             throw AppException.Validation("Provide either an unsubscribe token or an email address.",
                 new ErrorDetail("email", "required"));
+        }
+
+        // One-click unsubscribe links carry a 32-byte cryptographic token; manual
+        // email form submissions require hCaptcha when configured.
+        if (rawToken.Length == 0)
+        {
+            await captcha.VerifyOrThrowAsync(request.CaptchaToken, ctx.IpAddress, ct);
         }
 
         await using var connection = await db.OpenAsync(ct);

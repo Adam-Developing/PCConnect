@@ -7,8 +7,9 @@
   <meta name="description" content="Create a free PCConnect account to control your Windows computers remotely and schedule full-screen desktop reminders." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=6" />
-  <script src="./assets/site.js?v=6" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=8" />
+  <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
+  <script src="./assets/site.js?v=8" defer></script>
 </head>
 <body data-page="signup">
   <header class="site-header" id="site-header"></header>
@@ -33,21 +34,28 @@
           <form id="signup-form" novalidate>
             <div class="field-grid-2">
               <div class="field">
-                <label for="displayName">Full Name (optional)</label>
-                <input type="text" id="displayName" name="displayName" autocomplete="name" maxlength="255" placeholder="Adam Khattab" />
+                <label for="firstName">First Name (optional)</label>
+                <input type="text" id="firstName" name="firstName" autocomplete="given-name" maxlength="128" placeholder="First name" />
               </div>
 
               <div class="field">
-                <label for="username">Username</label>
-                <input type="text" id="username" name="username" autocomplete="username" minlength="3" maxlength="64" required placeholder="adam" />
+                <label for="lastName">Last Name (optional)</label>
+                <input type="text" id="lastName" name="lastName" autocomplete="family-name" maxlength="128" placeholder="Last name" />
               </div>
             </div>
 
-            <div class="field">
-              <label for="email">Email Address</label>
-              <input type="email" id="email" name="email" autocomplete="email" maxlength="320" required placeholder="you@example.com" />
-              <div class="field-hint">You can sign in using either your username or your email address.</div>
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="username">Username</label>
+                <input type="text" id="username" name="username" autocomplete="username" minlength="3" maxlength="64" required placeholder="Username" />
+              </div>
+
+              <div class="field">
+                <label for="email">Email Address</label>
+                <input type="email" id="email" name="email" autocomplete="email" maxlength="320" required placeholder="you@example.com" />
+              </div>
             </div>
+            <div class="field-hint" style="margin-top:-6px;margin-bottom:14px;">You can sign in using either your username or your email address.</div>
 
             <div class="field-grid-2">
               <div class="field">
@@ -61,20 +69,19 @@
               </div>
             </div>
 
-            <div class="stat-tile" style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:0.84rem;">
-              <span style="color:var(--ink-soft);">Detected reminder timezone</span>
-              <strong id="detected-tz" style="color:var(--ink);">Europe/London</strong>
-            </div>
-
             <label class="checkbox-row">
               <input type="checkbox" id="acceptTerms" required />
               <span>I am at least 13 years old and I accept the <a href="./terms-conditions" target="_blank">Terms &amp; Conditions</a> and <a href="./privacy" target="_blank">Privacy Policy</a>.</span>
             </label>
 
-            <label class="checkbox-row" style="margin-bottom:20px;">
+            <label class="checkbox-row" style="margin-bottom:18px;">
               <input type="checkbox" id="marketingOptIn" />
               <span>Send me occasional product updates and new feature announcements (you can unsubscribe at any time).</span>
             </label>
+
+            <div style="margin-bottom:18px;display:flex;justify-content:center;">
+              <div class="h-captcha" data-sitekey="e394db26-9189-4b0e-b3bd-a5469cd36174"></div>
+            </div>
 
             <button type="submit" id="signup-submit" class="btn btn-primary btn-lg" style="width:100%;">Create Account</button>
           </form>

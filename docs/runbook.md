@@ -45,8 +45,8 @@ CI builds and pushes images tagged with the commit SHA. A deploy is a change to 
 
 ```bash
 # 1. Pin the images. Never deploy :latest — you cannot roll back to a tag that moved.
-sed -i "s|^PCCONNECT_IMAGE_API=.*|PCCONNECT_IMAGE_API=ghcr.io/adamkhattab/pcconnect-api:$SHA|" .env
-sed -i "s|^PCCONNECT_IMAGE_WORKER=.*|PCCONNECT_IMAGE_WORKER=ghcr.io/adamkhattab/pcconnect-worker:$SHA|" .env
+sed -i "s|^PCCONNECT_IMAGE_API=.*|PCCONNECT_IMAGE_API=ghcr.io/pcconnect/pcconnect-api:$SHA|" .env
+sed -i "s|^PCCONNECT_IMAGE_WORKER=.*|PCCONNECT_IMAGE_WORKER=ghcr.io/pcconnect/pcconnect-worker:$SHA|" .env
 
 # 2. Take a backup first. The nightly one may be 23 hours old. The backup
 #    container dumps once at start-up, so restarting it is how you ask for one.
@@ -92,8 +92,8 @@ This is the common case and it is fast, because migrations are expand-only: the 
 still understands the current schema.
 
 ```bash
-sed -i "s|^PCCONNECT_IMAGE_API=.*|PCCONNECT_IMAGE_API=ghcr.io/adamkhattab/pcconnect-api:$PREVIOUS_SHA|" .env
-sed -i "s|^PCCONNECT_IMAGE_WORKER=.*|PCCONNECT_IMAGE_WORKER=ghcr.io/adamkhattab/pcconnect-worker:$PREVIOUS_SHA|" .env
+sed -i "s|^PCCONNECT_IMAGE_API=.*|PCCONNECT_IMAGE_API=ghcr.io/pcconnect/pcconnect-api:$PREVIOUS_SHA|" .env
+sed -i "s|^PCCONNECT_IMAGE_WORKER=.*|PCCONNECT_IMAGE_WORKER=ghcr.io/pcconnect/pcconnect-worker:$PREVIOUS_SHA|" .env
 docker compose up -d api worker
 ```
 

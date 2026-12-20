@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -25,6 +26,8 @@ public partial class App : Application
 {
     private IHost? _host;
     private CancellationTokenSource? _sessionServerCts;
+    private Process? _localAgentProcess;
+    private IntPtr _agentJobHandle;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -72,6 +75,7 @@ public partial class App : Application
         await _host.StartAsync();
 
         StartSessionCommandServer();
+        await EnsureLocalAgentRunningAsync();
 
         _host.Services.GetRequiredService<RemindersViewModel>().Initialise();
 
@@ -121,14 +125,201 @@ public partial class App : Application
         _ = Task.Run(() => server.RunAsync(_sessionServerCts.Token));
     }
 
-    protected override async void OnExit(ExitEventArgs e)
+    /// <summary>
+    /// When running as a standalone/portable test build without the Windows
+    /// service installed, automatically launches a sibling PCConnect.Agent.exe
+    /// in the background and binds it to a Win32 Job Object so it always exits
+    /// whenever PCConnect.Companion exits.
+    /// </summary>
+    private async Task EnsureLocalAgentRunningAsync()
+    {
+        var pipe = _host!.Services.GetRequiredService<ProvisioningPipeClient>();
+        try
+        {
+            using var probeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+            var existing = await pipe.WhoAmIAsync(probeCts.Token);
+            if (existing.IsRunning)
+            {
+                AttachExistingSessionAgentsToJob();
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // No Windows service or external agent is listening on the pipe yet.
+        }
+
+        var nestedAgent = Path.Combine(AppContext.BaseDirectory, "agent", "PCConnect.Agent.exe");
+        var flatAgent = Path.Combine(AppContext.BaseDirectory, "PCConnect.Agent.exe");
+        var siblingAgent = File.Exists(nestedAgent) ? nestedAgent : flatAgent;
+        if (!File.Exists(siblingAgent))
+        {
+            return;
+        }
+
+        var options = _host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<CompanionOptions>>().Value;
+        var logger = _host.Services.GetRequiredService<ILoggerFactory>().CreateLogger<App>();
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = siblingAgent,
+                WorkingDirectory = Path.GetDirectoryName(siblingAgent) ?? AppContext.BaseDirectory,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            psi.Environment["PCCONNECT_AGENT_AGENT__BASEADDRESS"] = options.BaseAddress;
+
+            _localAgentProcess = Process.Start(psi);
+            if (_localAgentProcess is not null)
+            {
+                BindProcessToKillOnCloseJob(_localAgentProcess);
+            }
+
+            for (var attempt = 0; attempt < 8; attempt++)
+            {
+                await Task.Delay(200);
+                try
+                {
+                    using var waitCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+                    if ((await pipe.WhoAmIAsync(waitCts.Token)).IsRunning)
+                    {
+                        break;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Agent still initialising
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not start sibling PCConnect.Agent.exe");
+        }
+    }
+
+    private void BindProcessToKillOnCloseJob(Process process)
+    {
+        try
+        {
+            if (_agentJobHandle == IntPtr.Zero)
+            {
+                _agentJobHandle = ChildProcessJob.CreateKillOnCloseJob();
+            }
+
+            if (_agentJobHandle != IntPtr.Zero)
+            {
+                ChildProcessJob.AssignProcess(_agentJobHandle, process.Handle);
+            }
+        }
+        catch
+        {
+            // Best-effort job binding; explicit OnExit cleanup still runs.
+        }
+    }
+
+    private void AttachExistingSessionAgentsToJob()
+    {
+        var currentSessionId = Process.GetCurrentProcess().SessionId;
+        foreach (var proc in Process.GetProcessesByName("PCConnect.Agent"))
+        {
+            using (proc)
+            {
+                try
+                {
+                    // Never touch a Session 0 Windows Service; only bind user-session test agents.
+                    if (proc.SessionId == currentSessionId && currentSessionId != 0)
+                    {
+                        BindProcessToKillOnCloseJob(proc);
+                    }
+                }
+                catch
+                {
+                    // Ignore inaccessible processes
+                }
+            }
+        }
+    }
+
+    private void StopLocalAgents()
+    {
+        if (_localAgentProcess is { } agentProc)
+        {
+            try
+            {
+                if (!agentProc.HasExited)
+                {
+                    agentProc.Kill(entireProcessTree: true);
+                    agentProc.WaitForExit(1500);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup on shutdown
+            }
+            finally
+            {
+                agentProc.Dispose();
+                _localAgentProcess = null;
+            }
+        }
+
+        // Also stop any user-session PCConnect.Agent processes (never Session 0 Windows services).
+        var currentSessionId = Process.GetCurrentProcess().SessionId;
+        if (currentSessionId != 0)
+        {
+            foreach (var proc in Process.GetProcessesByName("PCConnect.Agent"))
+            {
+                using (proc)
+                {
+                    try
+                    {
+                        if (proc.SessionId == currentSessionId && !proc.HasExited)
+                        {
+                            proc.Kill(entireProcessTree: true);
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore processes already exiting or owned by another user/service
+                    }
+                }
+            }
+        }
+
+        if (_agentJobHandle != IntPtr.Zero)
+        {
+            ChildProcessJob.Close(_agentJobHandle);
+            _agentJobHandle = IntPtr.Zero;
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
     {
         _sessionServerCts?.Cancel();
 
+        // Terminate the local user-session agent synchronously BEFORE stopping the host,
+        // because WPF does not await async void OnExit methods.
+        StopLocalAgents();
+
         if (_host is not null)
         {
-            await _host.StopAsync(TimeSpan.FromSeconds(3));
-            _host.Dispose();
+            try
+            {
+                _host.Services.GetService<TrayIcon>()?.Dispose();
+                Task.Run(() => _host.StopAsync(TimeSpan.FromSeconds(2))).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // Best-effort host shutdown
+            }
+            finally
+            {
+                _host.Dispose();
+                _host = null;
+            }
         }
 
         base.OnExit(e);
@@ -166,4 +357,110 @@ internal static class SessionActions
     public static bool LockWorkstation() => LockWorkStation();
 
     public static bool SignOut() => ExitWindowsEx(EwxLogoff | EwxForceIfHung, 0);
+}
+
+/// <summary>
+/// Win32 Job Object configured with <c>JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE</c> so
+/// any companion-managed local agent process is guaranteed by the OS kernel to
+/// terminate immediately when PCConnect.Companion exits (gracefully or abruptly).
+/// </summary>
+internal static class ChildProcessJob
+{
+    private const int JobObjectExtendedLimitInformationClass = 9;
+    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectBasicLimitInformation
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectExtendedLimitInformation
+    {
+        public JobObjectBasicLimitInformation BasicLimitInformation;
+        public IoCounters IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetInformationJobObject(
+        IntPtr hJob,
+        int jobObjectInfoClass,
+        ref JobObjectExtendedLimitInformation lpJobObjectInfo,
+        uint cbJobObjectInfoLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    public static IntPtr CreateKillOnCloseJob()
+    {
+        var job = CreateJobObjectW(IntPtr.Zero, null);
+        if (job == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        var info = new JobObjectExtendedLimitInformation
+        {
+            BasicLimitInformation = new JobObjectBasicLimitInformation
+            {
+                LimitFlags = JobObjectLimitKillOnJobClose,
+            },
+        };
+
+        if (!SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformationClass,
+                ref info,
+                (uint)Marshal.SizeOf<JobObjectExtendedLimitInformation>()))
+        {
+            CloseHandle(job);
+            return IntPtr.Zero;
+        }
+
+        return job;
+    }
+
+    public static bool AssignProcess(IntPtr jobHandle, IntPtr processHandle) =>
+        jobHandle != IntPtr.Zero && processHandle != IntPtr.Zero && AssignProcessToJobObject(jobHandle, processHandle);
+
+    public static void Close(IntPtr jobHandle)
+    {
+        if (jobHandle != IntPtr.Zero)
+        {
+            CloseHandle(jobHandle);
+        }
+    }
 }

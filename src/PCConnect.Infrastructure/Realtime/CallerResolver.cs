@@ -51,10 +51,10 @@ public sealed class CallerResolver(Db db, ICacheStore cache)
         await using var connection = await db.OpenAsync(ct);
 
         var user = await connection.QuerySingleOrDefaultAsync<UserLookup>(new CommandDefinition(
-            "SELECT id, status, deleted_at AS DeletedAt FROM users WHERE public_id = @PublicId",
+            "SELECT id, status FROM users WHERE public_id = @PublicId AND deleted_at IS NULL",
             new { PublicId = userPublicId }, cancellationToken: ct));
 
-        if (user is null || user.DeletedAt is not null || user.Status == UserStatuses.Suspended)
+        if (user is null || user.Status == UserStatuses.Suspended)
         {
             throw AppException.Unauthorized(ErrorCodes.AuthTokenInvalid, "That session is no longer valid.");
         }
@@ -69,20 +69,18 @@ public sealed class CallerResolver(Db db, ICacheStore cache)
                 throw AppException.Unauthorized(ErrorCodes.AuthTokenInvalid, "That token is not valid.");
             }
 
-            // The device must still exist, still be active, and still belong to
-            // the subject. A revoked device presenting an unexpired token is
-            // rejected here rather than at its next command.
-            var device = await connection.QuerySingleOrDefaultAsync<DeviceLookup>(new CommandDefinition("""
-                SELECT id, status FROM devices WHERE public_id = @PublicId AND user_id = @UserId
+            // Answered by covering partial index `ix_devices_active_auth` via Index-Only Scan.
+            var resolvedDeviceId = await connection.ExecuteScalarAsync<long?>(new CommandDefinition("""
+                SELECT id FROM devices WHERE public_id = @PublicId AND user_id = @UserId AND status = 'active'
                 """, new { PublicId = parsedDeviceId, UserId = user.Id }, cancellationToken: ct));
 
-            if (device is null || device.Status != "active")
+            if (resolvedDeviceId is null)
             {
                 throw AppException.Unauthorized(ErrorCodes.DeviceRevoked,
                     "This device is no longer paired with the account.");
             }
 
-            deviceId = device.Id;
+            deviceId = resolvedDeviceId.Value;
             devicePublicId = parsedDeviceId;
         }
 

@@ -160,7 +160,7 @@ public sealed class ReminderCrudTests : IDisposable
         var targetThisPc = new TargetToggle
         {
             DeviceId = "dev-1",
-            Name = "ADAM-PC",
+            Name = "OFFICE-PC",
             IsOnline = false,
             IsThisPc = true
         };

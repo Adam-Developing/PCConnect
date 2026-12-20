@@ -57,8 +57,7 @@ public static class OpenApiConfiguration
 
                 document.Tags = new HashSet<OpenApiTag>(
                 [
-                    new OpenApiTag { Name = "Auth", Description = "Passwords, tokens, passkeys and step-up confirmation." },
-                    new OpenApiTag { Name = "Passkeys", Description = "WebAuthn registration and assertion." },
+                    new OpenApiTag { Name = "Auth", Description = "Passwords, tokens and step-up confirmation." },
                     new OpenApiTag { Name = "Step-up", Description = "Confirming a command protected by the target PC's settings." },
                     new OpenApiTag { Name = "Devices", Description = "Account provisioning, presence and the device registry." },
                     new OpenApiTag { Name = "Commands", Description = "Issue, deliver, acknowledge, expire." },

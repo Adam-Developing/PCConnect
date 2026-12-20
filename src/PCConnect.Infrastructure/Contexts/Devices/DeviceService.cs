@@ -84,6 +84,8 @@ public sealed class DeviceService(
                 INSERT INTO device_credentials (device_id, secret_hash) VALUES (@DeviceId, @Hash)
                 """, new { DeviceId = deviceId, Hash = hasher.Hash(secret) }, tx, cancellationToken: ct));
 
+            await SeedDefaultCommandPoliciesAsync(connection, tx, deviceId, ct);
+
             await connection.ExecuteAsync(new CommandDefinition("""
                 INSERT INTO device_provisionings
                     (ticket_hash, device_id, expires_at, secret_wrapped, secret_kek_id)
@@ -300,36 +302,51 @@ public sealed class DeviceService(
                 }
             }
 
-            var allowedCommands = request.AllowedCommands ?? DbJson.StringArray(row.AllowedCommands);
-            var passwordRequiredCommands = request.PasswordRequiredCommands
-                ?? DbJson.StringArray(row.PasswordRequiredCommands);
+            IReadOnlyList<string> allowedCommands = request.AllowedCommands ?? row.AllowedCommands;
+            IReadOnlyList<string> passwordRequiredCommands = request.PasswordRequiredCommands
+                ?? row.PasswordRequiredCommands;
 
-            // A disabled command cannot ask for a password because it can never
-            // be issued. An empty allow-list retains the API's legacy meaning of
-            // "all commands".
-            if (allowedCommands.Count > 0)
-            {
-                passwordRequiredCommands = passwordRequiredCommands
-                    .Where(allowedCommands.Contains)
-                    .ToList();
-            }
+            var effectiveAllowed = (allowedCommands.Count == 0
+                    ? (IEnumerable<string>)CommandTypes.All
+                    : allowedCommands)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+
+            var effectivePasswordRequired = passwordRequiredCommands
+                .Where(c => effectiveAllowed.Contains(c, StringComparer.Ordinal))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
 
             try
             {
                 await connection.ExecuteAsync(new CommandDefinition("""
                     UPDATE devices
                        SET display_name = @DisplayName,
-                           allowed_commands = @Allowed::jsonb,
-                           password_required_commands = @PasswordRequired::jsonb,
                            updated_at = now()
                      WHERE id = @Id
                     """,
                     new
                     {
                         DisplayName = displayName,
-                        Allowed = DbJson.Serialise(allowedCommands),
-                        PasswordRequired = DbJson.Serialise(passwordRequiredCommands),
                         row.Id,
+                    }, tx, cancellationToken: ct));
+
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    INSERT INTO device_command_policies (device_id, command_type, is_allowed, requires_password)
+                    SELECT @DeviceId,
+                           ct.code,
+                           (ct.code = ANY(@Allowed)),
+                           (ct.code = ANY(@PasswordRequired))
+                      FROM command_types ct
+                    ON CONFLICT (device_id, command_type) DO UPDATE
+                       SET is_allowed = EXCLUDED.is_allowed,
+                           requires_password = EXCLUDED.requires_password
+                    """,
+                    new
+                    {
+                        DeviceId = row.Id,
+                        Allowed = effectiveAllowed,
+                        PasswordRequired = effectivePasswordRequired,
                     }, tx, cancellationToken: ct));
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
@@ -456,6 +473,8 @@ public sealed class DeviceService(
                 new { DeviceId = deviceId, Hash = hasher.Hash(Base64Url(RandomNumberGenerator.GetBytes(32))) },
                 tx, cancellationToken: ct));
 
+            await SeedDefaultCommandPoliciesAsync(txConnection, tx, deviceId, ct);
+
             await audit.WriteInTransactionAsync(txConnection, tx, caller.UserId,
                 SecurityEventNames.LegacyAutoPair, true, ctx, new { displayName = name }, ct);
 
@@ -533,10 +552,32 @@ public sealed class DeviceService(
     internal const string DeviceSelectSql = """
         SELECT d.id AS Id, d.public_id AS PublicId, d.user_id AS UserId, d.display_name AS DisplayName,
                d.platform, d.os_version AS OsVersion, d.agent_version AS AgentVersion, d.status,
-               d.last_seen_at AS LastSeenAt, d.paired_at AS PairedAt, d.allowed_commands AS AllowedCommands,
-               d.password_required_commands AS PasswordRequiredCommands
+               d.last_seen_at AS LastSeenAt, d.paired_at AS PairedAt,
+               COALESCE(ARRAY(
+                   SELECT p.command_type
+                     FROM device_command_policies p
+                     JOIN command_types ct ON ct.code = p.command_type
+                    WHERE p.device_id = d.id AND p.is_allowed
+                    ORDER BY ct.sort_order
+               ), ARRAY[]::text[]) AS AllowedCommands,
+               COALESCE(ARRAY(
+                   SELECT p.command_type
+                     FROM device_command_policies p
+                     JOIN command_types ct ON ct.code = p.command_type
+                    WHERE p.device_id = d.id AND p.requires_password
+                    ORDER BY ct.sort_order
+               ), ARRAY[]::text[]) AS PasswordRequiredCommands
           FROM devices d
         """;
+
+    private static Task SeedDefaultCommandPoliciesAsync(
+        NpgsqlConnection connection, NpgsqlTransaction tx, long deviceId, CancellationToken ct) =>
+        connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO device_command_policies (device_id, command_type, is_allowed, requires_password)
+            SELECT @DeviceId, ct.code, true, (ct.risk_tier = 'destructive')
+              FROM command_types ct
+            ON CONFLICT (device_id, command_type) DO NOTHING
+            """, new { DeviceId = deviceId }, tx, cancellationToken: ct));
 
     /// <summary>
     /// The ownership check, in one place. A plain equality on an authenticated
@@ -563,8 +604,8 @@ public sealed class DeviceService(
         isOnline,
         row.LastSeenAt,
         row.PairedAt,
-        DbJson.StringArray(row.AllowedCommands),
-        DbJson.StringArray(row.PasswordRequiredCommands));
+        row.AllowedCommands,
+        row.PasswordRequiredCommands);
 
     private async Task<string> DeduplicateNameAsync(
         NpgsqlConnection connection, NpgsqlTransaction tx, long userId, string displayName, CancellationToken ct)
@@ -645,8 +686,8 @@ public sealed class DeviceService(
         public string Status { get; init; } = "active";
         public DateTimeOffset? LastSeenAt { get; init; }
         public DateTimeOffset PairedAt { get; init; }
-        public string AllowedCommands { get; init; } = "[]";
-        public string PasswordRequiredCommands { get; init; } = "[]";
+        public string[] AllowedCommands { get; init; } = [];
+        public string[] PasswordRequiredCommands { get; init; } = [];
     }
 
     private sealed record ProvisioningRow

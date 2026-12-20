@@ -296,6 +296,62 @@ public partial class ShellViewModel(
     }
 
     [RelayCommand]
+    private void OpenSignUp()
+    {
+        var baseUrl = api.Options.BaseAddress.TrimEnd('/');
+        var signUpUrl = $"{baseUrl}/v2/site/sign-up";
+
+        if (!Uri.TryCreate(signUpUrl, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            StatusMessage = "Could not open the sign-up page.";
+            return;
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not open browser for sign-up URL");
+            StatusMessage = "Could not open your web browser.";
+        }
+    }
+
+    [RelayCommand]
+    private void OpenPasswordReset()
+    {
+        var baseUrl = api.Options.BaseAddress.TrimEnd('/');
+        var resetUrl = $"{baseUrl}/v2/site/password-reset";
+
+        if (!Uri.TryCreate(resetUrl, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            StatusMessage = "Could not open the password reset page.";
+            return;
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not open browser for password reset URL");
+            StatusMessage = "Could not open your web browser.";
+        }
+    }
+
+    [RelayCommand]
     private async Task SignOutAsync()
     {
         await api.LogoutAsync();

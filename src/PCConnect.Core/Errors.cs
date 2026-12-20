@@ -28,12 +28,7 @@ public static class ErrorCodes
     public const string AuthLegacyHashRejected = "auth.legacy_hash_rejected";
     public const string AuthChallengeInvalid = "auth.challenge_invalid";
     public const string AuthEmailUnverified = "auth.email_unverified";
-
-    // passkeys
-    public const string PasskeyChallengeInvalid = "passkey.challenge_invalid";
-    public const string PasskeyVerificationFailed = "passkey.verification_failed";
-    public const string PasskeyUnknownCredential = "passkey.unknown_credential";
-    public const string PasskeyCounterRegressed = "passkey.counter_regressed";
+    public const string AuthCaptchaFailed = "auth.captcha_failed";
 
     // accounts
     public const string AccountExists = "account.already_exists";

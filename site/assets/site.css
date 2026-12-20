@@ -1352,6 +1352,47 @@ code, pre, .mono {
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.14);
 }
 
+.pw-field-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.field .pw-field-wrap input[type="password"],
+.field .pw-field-wrap input[type="text"] {
+  padding-right: 44px;
+}
+
+.pw-toggle-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.pw-toggle-btn:hover {
+  color: var(--ink);
+  background: var(--track);
+}
+
+.pw-toggle-btn:focus-visible {
+  outline: 2px solid rgba(37, 99, 235, 0.45);
+  outline-offset: 1px;
+}
+
 .field-hint {
   margin-top: 5px;
   font-size: 0.82rem;

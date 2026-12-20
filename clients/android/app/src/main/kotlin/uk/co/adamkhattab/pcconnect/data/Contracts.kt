@@ -49,9 +49,11 @@ data class RegisterRequest(
     val username: String,
     val email: String,
     val password: String,
-    val displayName: String? = null,
+    val firstName: String? = null,
+    val lastName: String? = null,
     val timezone: String? = null,
     val marketingOptIn: Boolean = false,
+    val captchaToken: String? = null,
 )
 
 @Serializable
@@ -236,13 +238,17 @@ data class Profile(
     val username: String,
     val email: String,
     val isEmailVerified: Boolean,
-    val displayName: String,
+    val firstName: String = "",
+    val lastName: String = "",
     val timezone: String,
     val locale: String,
     val status: String,
     val marketingOptIn: Boolean,
     val createdAt: String,
-)
+) {
+    val fullName: String
+        get() = listOf(firstName.trim(), lastName.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+}
 
 @Serializable
 data class Discovery(

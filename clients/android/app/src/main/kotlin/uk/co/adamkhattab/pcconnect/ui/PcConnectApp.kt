@@ -119,9 +119,8 @@ fun PcConnectApp(
         if (!isSignedIn) {
             SignInScreen(
                 state = state,
+                baseUrl = viewModel.baseUrl,
                 onSignIn = viewModel::signIn,
-                onRegister = viewModel::register,
-                onForgotPassword = viewModel::forgotPassword,
                 modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars),
             )
         } else {

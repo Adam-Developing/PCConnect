@@ -94,7 +94,7 @@ public sealed class Migrator(string connectionString, Action<string>? log = null
         return VerificationCheck.Parse(reader.ReadToEnd());
     }
 
-    public async Task<int> UpAsync(bool allowDestructive, CancellationToken ct = default)
+    public async Task<int> UpAsync(bool allowDestructive, IReadOnlySet<string>? onlyVersions = null, CancellationToken ct = default)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
@@ -109,15 +109,16 @@ public sealed class Migrator(string connectionString, Action<string>? log = null
             {
                 if (!string.Equals(record.Checksum, migration.Checksum, StringComparison.Ordinal))
                 {
-                    // An applied migration whose text has changed means the
-                    // database and the repository disagree about history. Editing
-                    // an applied migration is how a staging environment silently
-                    // stops matching production.
                     throw new InvalidOperationException(
                         $"Migration {migration.Version} has been modified after it was applied " +
                         $"(recorded {record.Checksum}, file {migration.Checksum}). Add a new migration instead.");
                 }
 
+                continue;
+            }
+
+            if (onlyVersions is { Count: > 0 } && !onlyVersions.Contains(migration.Version))
+            {
                 continue;
             }
 

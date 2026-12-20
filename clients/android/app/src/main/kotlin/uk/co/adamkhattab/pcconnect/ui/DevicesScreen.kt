@@ -74,7 +74,7 @@ fun DevicesScreen(
             ) { isEmpty ->
         if (isEmpty) {
             NoDevicesYet(
-                username = state.profile?.username ?: state.profile?.displayName ?: "your account",
+                username = state.profile?.username ?: state.profile?.fullName?.ifBlank { null } ?: "your account",
                 onShareDownloadLink = onShareDownloadLink,
                 modifier = Modifier.fillMaxSize(),
             )

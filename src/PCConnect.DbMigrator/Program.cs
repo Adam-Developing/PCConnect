@@ -14,6 +14,11 @@ using PCConnect.DbMigrator;
 
 var command = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
 var allowDestructive = args.Contains("--allow-destructive", StringComparer.Ordinal);
+var onlyIndex = Array.IndexOf(args, "--only");
+IReadOnlySet<string>? onlyVersions = onlyIndex >= 0 && onlyIndex + 1 < args.Length
+    ? args[onlyIndex + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .ToHashSet(StringComparer.Ordinal)
+    : null;
 
 var connectionString =
     Environment.GetEnvironmentVariable("PCCONNECT_DATABASE__CONNECTIONSTRING")
@@ -33,7 +38,7 @@ try
     {
         case "up":
         {
-            var applied = await migrator.UpAsync(allowDestructive);
+            var applied = await migrator.UpAsync(allowDestructive, onlyVersions);
             Console.WriteLine(applied == 0 ? "Already up to date." : $"Applied {applied} migration(s).");
             return 0;
         }

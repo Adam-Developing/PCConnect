@@ -49,8 +49,8 @@ public static class DependencyInjection
         services.Configure<JwtOptions>(configuration.GetSection("Jwt"));
         services.Configure<EnvelopeOptions>(configuration.GetSection("Kek"));
         services.Configure<IdentityOptions>(configuration.GetSection("Identity"));
-        services.Configure<WebAuthnOptions>(configuration.GetSection("WebAuthn"));
         services.Configure<ResendOptions>(configuration.GetSection("Resend"));
+        services.Configure<HCaptchaOptions>(configuration.GetSection("HCaptcha"));
 
         // Configuration is validated at boot, not at first use: a missing key
         // must stop the process rather than surface as a 500 on the request that
@@ -121,7 +121,6 @@ public static class DependencyInjection
         services.AddScoped<Realtime.CallerResolver>();
         services.AddScoped<SecurityEventLog>();
         services.AddScoped<IdentityService>();
-        services.AddScoped<WebAuthnService>();
         services.AddScoped<StepUpService>();
         services.AddScoped<DeviceService>();
         services.AddScoped<CommandService>();
@@ -132,6 +131,12 @@ public static class DependencyInjection
         {
             client.BaseAddress = new Uri("https://api.pwnedpasswords.com/");
             client.Timeout = TimeSpan.FromSeconds(3);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("PCConnect/2.0");
+        });
+
+        services.AddHttpClient<ICaptchaVerifier, HCaptchaVerifier>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(8);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("PCConnect/2.0");
         });
 

@@ -7,8 +7,8 @@
   <meta name="description" content="Sign in to manage your PCConnect profile, paired PCs, signed-in devices, password, data download, and account deletion." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=6" />
-  <script src="./assets/site.js?v=6" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=8" />
+  <script src="./assets/site.js?v=8" defer></script>
 </head>
 <body data-page="account">
   <header class="site-header" id="site-header"></header>
@@ -72,7 +72,10 @@
                 <span class="section-eyebrow" style="margin-bottom:6px;">Account Overview</span>
                 <h2 style="margin:0;font-size:1.2rem;">Profile</h2>
               </div>
-              <button type="button" id="btn-sign-out" class="btn btn-secondary btn-sm">Sign Out</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" id="btn-edit-profile" class="btn btn-secondary btn-sm">Edit Name</button>
+                <button type="button" id="btn-sign-out" class="btn btn-secondary btn-sm">Sign Out</button>
+              </div>
             </div>
             <div class="grid-3">
               <div class="stat-tile">
@@ -84,13 +87,31 @@
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <span class="data-row-title" id="prof-email">-</span>
                   <span class="pill" id="prof-verified">-</span>
+                  <button type="button" id="btn-resend-verify" class="btn btn-secondary btn-sm hidden" style="padding:3px 9px;font-size:0.76rem;">Resend Email</button>
                 </div>
               </div>
               <div class="stat-tile">
-                <div class="data-row-meta">Timezone</div>
-                <div class="data-row-title" id="prof-timezone">-</div>
+                <div class="data-row-meta">Name</div>
+                <div class="data-row-title" id="prof-name">-</div>
               </div>
             </div>
+
+            <form id="edit-profile-form" class="hidden" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);">
+              <div class="field-grid-2">
+                <div class="field" style="margin-bottom:12px;">
+                  <label for="profileFirstName">First Name</label>
+                  <input type="text" id="profileFirstName" autocomplete="given-name" maxlength="128" placeholder="First name" />
+                </div>
+                <div class="field" style="margin-bottom:12px;">
+                  <label for="profileLastName">Last Name</label>
+                  <input type="text" id="profileLastName" autocomplete="family-name" maxlength="128" placeholder="Last name" />
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="submit" id="btn-save-profile" class="btn btn-primary btn-sm">Save Name</button>
+                <button type="button" id="btn-cancel-profile" class="btn btn-secondary btn-sm">Cancel</button>
+              </div>
+            </form>
           </div>
 
           <div class="grid-2">

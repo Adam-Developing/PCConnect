@@ -33,7 +33,6 @@ public sealed class DiscoveryOptions
         "reminders.rrule",
         "reminders.targets",
         "devices.provisioning",
-        "auth.passkeys",
         "realtime.signalr",
     ];
 }

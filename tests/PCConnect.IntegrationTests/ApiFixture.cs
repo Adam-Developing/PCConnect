@@ -93,7 +93,8 @@ public sealed class ApiFixture : WebApplicationFactory<ApiEntryPoint>, IAsyncLif
             $"user{suffix}",
             $"user{suffix}@example.test",
             password ?? "correct-horse-battery-staple",
-            "Test User",
+            "Test",
+            "User",
             "Europe/London");
 
         var client = CreateClient(FreshIp());

@@ -237,7 +237,6 @@ public class AuthorisationMatrixTests(ApiFixture fixture)
     [InlineData("GET", "/v2/account/sessions")]
     [InlineData("GET", "/v2/account/export")]
     [InlineData("POST", "/v2/auth/step-up/start")]
-    [InlineData("POST", "/v2/auth/passkeys/register/start")]
     public async Task Protected_endpoints_reject_an_anonymous_caller(string method, string path)
     {
         var response = await fixture.CreateClient().SendAsync(new HttpRequestMessage(new HttpMethod(method), path));

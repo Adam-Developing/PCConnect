@@ -70,14 +70,14 @@ public sealed class CommandService(
                 connection, null, caller.UserId, devicePublicId, ct);
         }
 
-        var allowedByDevice = DbJson.StringArray(devicePolicy.AllowedCommands);
-        if (allowedByDevice.Count > 0 && !allowedByDevice.Contains(commandType, StringComparer.Ordinal))
+        var allowedByDevice = devicePolicy.AllowedCommands;
+        if (allowedByDevice.Length > 0 && !allowedByDevice.Contains(commandType, StringComparer.Ordinal))
         {
             throw AppException.Forbidden(ErrorCodes.CommandTypeNotAllowed,
                 $"'{commandType}' is disabled for this device.");
         }
 
-        var passwordRequired = DbJson.StringArray(devicePolicy.PasswordRequiredCommands)
+        var passwordRequired = devicePolicy.PasswordRequiredCommands
             .Contains(commandType, StringComparer.Ordinal);
 
         // 5. RATE — before the step-up round trip, so a flood costs an attacker a
@@ -141,8 +141,8 @@ public sealed class CommandService(
 
             // 4. POLICY — the per-device allow-list, intersected server-side. The
             // agent enforces its own list independently (check 6).
-            var allowed = DbJson.StringArray(device.AllowedCommands);
-            if (allowed.Count > 0 && !allowed.Contains(commandType, StringComparer.Ordinal))
+            var allowed = device.AllowedCommands;
+            if (allowed.Length > 0 && !allowed.Contains(commandType, StringComparer.Ordinal))
             {
                 throw AppException.Forbidden(ErrorCodes.CommandTypeNotAllowed,
                     $"'{commandType}' is disabled for this device.");
@@ -157,10 +157,10 @@ public sealed class CommandService(
                 commandId = await connection.ExecuteScalarAsync<long>(new CommandDefinition("""
                     INSERT INTO commands
                         (public_id, device_id, issued_by_user_id, issued_by_client, command_type, params,
-                         risk_tier, password_required, step_up_verified_at, step_up_method, status, issued_at, expires_at)
+                         password_required, step_up_verified_at, step_up_method, status, issued_at, expires_at)
                     VALUES
                         (@PublicId, @DeviceId, @UserId, @Client, @Type, @Params::jsonb,
-                         @RiskTier, @PasswordRequired, @StepUpAt, @StepUpMethod, 'issued', @IssuedAt, @ExpiresAt)
+                         @PasswordRequired, @StepUpAt, @StepUpMethod, 'issued', @IssuedAt, @ExpiresAt)
                     RETURNING id
                     """,
                     new
@@ -171,7 +171,6 @@ public sealed class CommandService(
                         Client = ClientToIssuer(caller.ClientKind),
                         Type = commandType,
                         Params = request.Params is null ? null : DbJson.Serialise(request.Params),
-                        RiskTier = riskTier,
                         PasswordRequired = passwordRequired,
                         StepUpAt = stepUpVerifiedAt,
                         StepUpMethod = stepUpMethod,
@@ -335,12 +334,13 @@ public sealed class CommandService(
                 )
                 SELECT c.id AS Id, c.public_id AS PublicId, d.public_id AS DevicePublicId,
                        c.issued_by_user_id AS IssuedByUserId, c.command_type AS CommandType, c.params AS Params,
-                       c.risk_tier AS RiskTier, c.status, c.issued_at AS IssuedAt, c.expires_at AS ExpiresAt,
+                       ct.risk_tier AS RiskTier, c.status, c.issued_at AS IssuedAt, c.expires_at AS ExpiresAt,
                        c.delivered_at AS DeliveredAt, c.acked_at AS AckedAt,
                        c.result_code AS ResultCode, c.result_message AS ResultMessage
                   FROM commands c
                   JOIN claimed ON claimed.id = c.id
                   JOIN devices d ON d.id = c.device_id
+                  JOIN command_types ct ON ct.code = c.command_type
                 """, new { DeviceId = deviceId, Now = now }, tx, cancellationToken: ct))).ToList();
 
             foreach (var row in rows)
@@ -409,12 +409,13 @@ public sealed class CommandService(
                 )
                 SELECT c.id AS Id, c.public_id AS PublicId, d.public_id AS DevicePublicId,
                        c.issued_by_user_id AS IssuedByUserId, c.command_type AS CommandType, c.params AS Params,
-                       c.risk_tier AS RiskTier, c.status, c.issued_at AS IssuedAt, c.expires_at AS ExpiresAt,
+                       ct.risk_tier AS RiskTier, c.status, c.issued_at AS IssuedAt, c.expires_at AS ExpiresAt,
                        c.delivered_at AS DeliveredAt, c.acked_at AS AckedAt,
                        c.result_code AS ResultCode, c.result_message AS ResultMessage
                   FROM commands c
                   JOIN confirmed ON confirmed.id = c.id
                   JOIN devices d ON d.id = c.device_id
+                  JOIN command_types ct ON ct.code = c.command_type
                 """, new { PublicId = commandId, DeviceId = deviceId }, tx, cancellationToken: ct));
 
             if (row is not null)
@@ -597,11 +598,12 @@ public sealed class CommandService(
     internal const string CommandSelectSql = """
         SELECT c.id AS Id, c.public_id AS PublicId, d.public_id AS DevicePublicId,
                c.issued_by_user_id AS IssuedByUserId, c.command_type AS CommandType, c.params AS Params,
-               c.risk_tier AS RiskTier, c.status, c.issued_at AS IssuedAt, c.expires_at AS ExpiresAt,
+               ct.risk_tier AS RiskTier, c.status, c.issued_at AS IssuedAt, c.expires_at AS ExpiresAt,
                c.delivered_at AS DeliveredAt, c.acked_at AS AckedAt,
                c.result_code AS ResultCode, c.result_message AS ResultMessage
           FROM commands c
           JOIN devices d ON d.id = c.device_id
+          JOIN command_types ct ON ct.code = c.command_type
         """;
 
     private static Task WriteEventAsync(

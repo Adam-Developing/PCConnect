@@ -113,7 +113,7 @@ public sealed class ShellWeekTests : IDisposable
         var today = DateTime.Today;
         devices.Items.Add(new DeviceItem(new DeviceResponse(
             Id: "pc-1",
-            DisplayName: "ADAM-PC",
+            DisplayName: "OFFICE-PC",
             Platform: "windows",
             OsVersion: "Windows 11",
             AgentVersion: "2.0.0",
@@ -160,7 +160,7 @@ public sealed class ShellWeekTests : IDisposable
         shell.ActiveEventDetail.ShouldNotBeNull();
         shell.ActiveEventDetail!.Title.ShouldBe("One-time task");
         shell.ActiveEventDetail.IsRecurring.ShouldBeFalse();
-        shell.ActiveEventDetail.Targets.ShouldBe("ADAM-PC");
+        shell.ActiveEventDetail.Targets.ShouldBe("OFFICE-PC");
 
         var recurringItem = shell.TodayColumn.Items.Single(i => i.Id == "rem-rec");
         shell.ShowEventDetail(recurringItem);
@@ -192,7 +192,7 @@ public sealed class ShellWeekTests : IDisposable
     {
         var desktopA = new DeviceItem(new DeviceResponse(
             Id: "pc-a",
-            DisplayName: "ADAM-PC",
+            DisplayName: "OFFICE-PC",
             Platform: "windows",
             OsVersion: "Windows 11",
             AgentVersion: "2.0.0",

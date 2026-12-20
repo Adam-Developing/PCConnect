@@ -11,6 +11,12 @@ public partial class AccountViewModel(
     ILogger<AccountViewModel> logger) : ObservableObject
 {
     [ObservableProperty]
+    private string _firstName = string.Empty;
+
+    [ObservableProperty]
+    private string _lastName = string.Empty;
+
+    [ObservableProperty]
     private string _displayName = string.Empty;
 
     [ObservableProperty]
@@ -56,7 +62,10 @@ public partial class AccountViewModel(
 
     private void Apply(ProfileResponse profile)
     {
-        DisplayName = profile.DisplayName;
+        FirstName = profile.FirstName;
+        LastName = profile.LastName;
+        var fullName = $"{profile.FirstName} {profile.LastName}".Trim();
+        DisplayName = fullName.Length > 0 ? fullName : profile.Username;
         OnPropertyChanged(nameof(Initials));
         Email = profile.Email;
         Timezone = profile.Timezone;

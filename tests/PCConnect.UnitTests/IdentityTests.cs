@@ -26,7 +26,7 @@ public class PasswordPolicyTests
 
     [Fact]
     public void Refuses_a_password_containing_the_username() =>
-        Should.Throw<AppException>(() => PasswordPolicy.Validate("adamkhattab2026!", "adamkhattab"));
+        Should.Throw<AppException>(() => PasswordPolicy.Validate("sampleuser2026!", "sampleuser"));
 
     [Fact]
     public void Refuses_a_password_containing_the_email() =>
@@ -180,7 +180,7 @@ public class ScopeTests
 public class NormaliseTests
 {
     [Theory]
-    [InlineData("Adam@Example.COM", "adam@example.com")]
+    [InlineData("Alex@Example.COM", "alex@example.com")]
     [InlineData("  spaced@example.com  ", "spaced@example.com")]
     public void Lowercases_and_trims_email(string input, string expected) =>
         Normalise.Email(input).ShouldBe(expected);

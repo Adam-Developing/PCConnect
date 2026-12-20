@@ -7,8 +7,9 @@
   <meta name="description" content="Unsubscribe from optional PCConnect product update emails." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=6" />
-  <script src="./assets/site.js?v=6" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=8" />
+  <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
+  <script src="./assets/site.js?v=8" defer></script>
 </head>
 <body data-page="unsubscribe">
   <header class="site-header" id="site-header"></header>
@@ -33,6 +34,10 @@
             <div class="field">
               <label for="unsubEmail">Email Address</label>
               <input type="email" id="unsubEmail" autocomplete="email" required placeholder="you@example.com" />
+            </div>
+
+            <div style="margin-bottom:18px;display:flex;justify-content:center;">
+              <div class="h-captcha" data-sitekey="e394db26-9189-4b0e-b3bd-a5469cd36174"></div>
             </div>
 
             <button type="submit" id="unsubscribe-submit" class="btn btn-primary btn-lg" style="width:100%;">Unsubscribe</button>

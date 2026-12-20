@@ -94,8 +94,8 @@ $env:TARGET_PG_CS    = "Host=127.0.0.1;Port=15432;Database=pcconnect;Username=pc
 $env:PCCONNECT_KEK__CURRENTKEKID = "k1"
 $env:PCCONNECT_KEK__KEYS__k1     = "<KEK_KEY_K1 from deploy/.env>"
 
-.\tools\migrate-legacy-db.ps1 -SshHost steak-burger-chips-ssh.adamkhattab.co.uk -DryRun
-.\tools\migrate-legacy-db.ps1 -SshHost steak-burger-chips-ssh.adamkhattab.co.uk -Execute
+.\tools\migrate-legacy-db.ps1 -SshHost <vps-host> -DryRun
+.\tools\migrate-legacy-db.ps1 -SshHost <vps-host> -Execute
 ```
 
 After running `--execute`, review any quarantined rows with:

@@ -1,7 +1,5 @@
-using Microsoft.AspNetCore.Mvc;
 using PCConnect.Api.Auth;
 using PCConnect.Api.Http;
-using PCConnect.Core;
 using PCConnect.Core.Contracts;
 using PCConnect.Infrastructure.Contexts.Identity;
 
@@ -71,7 +69,7 @@ public static class AuthEndpoints
         group.MapPost("/password/forgot", async (
             ForgotPasswordRequest request, IdentityService identity, HttpContext http, CancellationToken ct) =>
         {
-            await identity.ForgotPasswordAsync(request.Email, http.RequestContext(), ct);
+            await identity.ForgotPasswordAsync(request.Email, request.CaptchaToken, http.RequestContext(), ct);
             // Always 202: whether the account exists is not something this
             // endpoint is willing to tell an anonymous caller.
             return Results.Accepted();
@@ -97,81 +95,21 @@ public static class AuthEndpoints
             .AllowAnonymous()
             .WithName("verifyEmail");
 
-        MapPasskeys(group);
+        group.MapPost("/email/resend-verification", async (
+            IdentityService identity, HttpContext http, CancellationToken ct) =>
+        {
+            var caller = await http.CallerAsync(ct);
+            caller.Require(Core.Domain.Scopes.AccountManage);
+            await identity.ResendEmailVerificationAsync(caller.UserId, http.RequestContext(), ct);
+            return Results.Accepted();
+        })
+            .RequireAuthorization()
+            .WithName("resendVerificationEmail")
+            .WithSummary("Send a fresh email verification link if the account email is not yet verified.");
+
         MapStepUp(group);
 
         return app;
-    }
-
-    private static void MapPasskeys(RouteGroupBuilder group)
-    {
-        var passkeys = group.MapGroup("/passkeys").WithTags("Passkeys");
-
-        passkeys.MapGet("", async (WebAuthnService webAuthn, HttpContext http, CancellationToken ct) =>
-        {
-            var caller = await http.CallerAsync(ct);
-            return Results.Ok(await webAuthn.ListAsync(caller.UserId, ct));
-        })
-            .RequireAuthorization()
-            .WithName("listPasskeys");
-
-        passkeys.MapPost("/register/start", async (WebAuthnService webAuthn, HttpContext http, CancellationToken ct) =>
-        {
-            var caller = await http.CallerAsync(ct);
-            caller.Require(Core.Domain.Scopes.AccountManage);
-            return Results.Ok(await webAuthn.BeginRegistrationAsync(caller.UserId, ct));
-        })
-            .RequireAuthorization()
-            .WithName("beginPasskeyRegistration");
-
-        passkeys.MapPost("/register/finish", async (
-            PasskeyRegistrationRequest request, WebAuthnService webAuthn, HttpContext http, CancellationToken ct) =>
-        {
-            var caller = await http.CallerAsync(ct);
-            caller.Require(Core.Domain.Scopes.AccountManage);
-            return Results.Ok(await webAuthn.CompleteRegistrationAsync(caller.UserId, request, http.RequestContext(), ct));
-        })
-            .RequireAuthorization()
-            .WithName("completePasskeyRegistration");
-
-        passkeys.MapDelete("/{passkeyId:guid}", async (
-            Guid passkeyId, WebAuthnService webAuthn, HttpContext http, CancellationToken ct) =>
-        {
-            var caller = await http.CallerAsync(ct);
-            caller.Require(Core.Domain.Scopes.AccountManage);
-            await webAuthn.RevokeAsync(caller.UserId, passkeyId, http.RequestContext(), ct);
-            return Results.NoContent();
-        })
-            .RequireAuthorization()
-            .WithName("revokePasskey");
-
-        // Passwordless sign-in. The account is identified by the credential, so
-        // the caller does not have to reveal a username to an anonymous endpoint.
-        passkeys.MapPost("/assert/start", async (
-            [FromQuery] string? login, WebAuthnService webAuthn, IdentityService identity, CancellationToken ct) =>
-        {
-            _ = identity;
-            _ = login;
-            return Results.Ok(await webAuthn.BeginAssertionAsync(null, "authentication", ct));
-        })
-            .AllowAnonymous()
-            .WithName("beginPasskeyAssertion");
-
-        passkeys.MapPost("/assert/finish", async (
-            PasskeyAssertionRequest request,
-            WebAuthnService webAuthn,
-            IdentityService identity,
-            HttpContext http,
-            CancellationToken ct) =>
-        {
-            var ctx = http.RequestContext();
-            var result = await webAuthn.CompleteAssertionAsync(request, "authentication", null, ctx, ct);
-            var tokens = await identity.IssueSessionForVerifiedUserAsync(
-                result.UserId, request.ClientKind, request.ClientVersion, ctx, ct);
-            return Results.Ok(tokens);
-        })
-            .AllowAnonymous()
-            .WithName("completePasskeyAssertion");
     }
 
     private static void MapStepUp(RouteGroupBuilder group)
@@ -195,6 +133,6 @@ public static class AuthEndpoints
         })
             .RequireAuthorization()
             .WithName("verifyStepUp")
-            .WithSummary("Exchange a passkey assertion or password for a single-use confirmation token.");
+            .WithSummary("Exchange a password or biometric confirmation for a single-use confirmation token.");
     }
 }

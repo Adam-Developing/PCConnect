@@ -244,7 +244,7 @@
           </div>
         </div>
         <div class="footer-bottom">
-          <span>&copy; ${year} PCConnect. Built by <a href="https://adamdeveloping.co.uk" target="_blank" rel="noopener">Adam Developing</a>.</span>
+          <span>&copy; ${year} PCConnect. All rights reserved.</span>
         </div>
       </div>
     `;
@@ -337,6 +337,72 @@
     }
   }
 
+  function readCaptchaToken(form) {
+    const captchaField = form ? form.querySelector('[name="h-captcha-response"]') : null;
+    return (
+      window.hcaptcha && typeof window.hcaptcha.getResponse === "function"
+        ? window.hcaptcha.getResponse()
+        : captchaField
+        ? captchaField.value
+        : ""
+    ).trim();
+  }
+
+  function resetCaptcha() {
+    if (window.hcaptcha && typeof window.hcaptcha.reset === "function") {
+      try {
+        window.hcaptcha.reset();
+      } catch {
+        // Ignore widget reset error when not yet rendered
+      }
+    }
+  }
+
+  function initPasswordToggles() {
+    const eyeSvg =
+      '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const eyeOffSvg =
+      '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+    document.querySelectorAll('input[type="password"]').forEach(function (input) {
+      if (input.parentElement && input.parentElement.classList.contains("pw-field-wrap")) {
+        return;
+      }
+
+      const wrap = document.createElement("div");
+      wrap.className = "pw-field-wrap";
+      input.parentNode.insertBefore(wrap, input);
+      wrap.appendChild(input);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pw-toggle-btn";
+      btn.setAttribute("aria-label", "Show password");
+      btn.setAttribute("aria-pressed", "false");
+      btn.innerHTML = eyeSvg;
+
+      function setRevealed(revealed) {
+        input.type = revealed ? "text" : "password";
+        btn.setAttribute("aria-label", revealed ? "Hide password" : "Show password");
+        btn.setAttribute("aria-pressed", revealed ? "true" : "false");
+        btn.innerHTML = revealed ? eyeOffSvg : eyeSvg;
+      }
+
+      btn.addEventListener("click", function () {
+        setRevealed(input.type === "password");
+        input.focus();
+      });
+
+      if (input.form) {
+        input.form.addEventListener("reset", function () {
+          setRevealed(false);
+        });
+      }
+
+      wrap.appendChild(btn);
+    });
+  }
+
   function checkPasswordClientPolicy(password, username, email) {
     if (!password || password.length < 12) {
       return "Password must be at least 12 characters long.";
@@ -365,20 +431,23 @@
 
     const alertBox = document.getElementById("signup-alert");
     const submitBtn = document.getElementById("signup-submit");
-    const tzField = document.getElementById("detected-tz");
-    if (tzField) tzField.textContent = detectTimezone();
 
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
       hideAlert(alertBox);
 
-      const displayName = document.getElementById("displayName").value.trim();
+      const firstNameEl = document.getElementById("firstName");
+      const lastNameEl = document.getElementById("lastName");
+      const firstName = firstNameEl ? firstNameEl.value.trim() : "";
+      const lastName = lastNameEl ? lastNameEl.value.trim() : "";
       const username = document.getElementById("username").value.trim();
       const email = document.getElementById("email").value.trim();
       const password = document.getElementById("password").value;
       const confirmPassword = document.getElementById("confirmPassword").value;
       const acceptTerms = document.getElementById("acceptTerms").checked;
       const marketingOptIn = document.getElementById("marketingOptIn").checked;
+
+      const captchaToken = readCaptchaToken(form);
 
       if (username.length < 3 || username.length > 64) {
         showAlert(alertBox, "error", "Username must be between 3 and 64 characters.");
@@ -397,6 +466,10 @@
         showAlert(alertBox, "error", "Please accept the Terms and Conditions and Privacy Policy.");
         return;
       }
+      if (!captchaToken) {
+        showAlert(alertBox, "error", "Please complete the hCaptcha verification.");
+        return;
+      }
 
       submitBtn.disabled = true;
       submitBtn.textContent = "Creating account...";
@@ -406,13 +479,16 @@
           username,
           email,
           password,
-          displayName: displayName || username,
+          firstName,
+          lastName,
           timezone: detectTimezone(),
           marketingOptIn,
+          captchaToken,
         });
         saveSession(tokens);
         window.location.href = siteHref("/sign-up-success");
       } catch (err) {
+        resetCaptcha();
         showAlert(alertBox, "error", err.message);
         submitBtn.disabled = false;
         submitBtn.textContent = "Create Account";
@@ -493,12 +569,17 @@
           showAlert(reqAlert, "error", "Please enter your email address.");
           return;
         }
+        const captchaToken = readCaptchaToken(reqForm);
+        if (!captchaToken) {
+          showAlert(reqAlert, "error", "Please complete the hCaptcha verification.");
+          return;
+        }
 
         reqBtn.disabled = true;
         reqBtn.textContent = "Sending link...";
 
         try {
-          await apiRequest("POST", "/v2/auth/password/forgot", { email });
+          await apiRequest("POST", "/v2/auth/password/forgot", { email, captchaToken });
           showAlert(
             reqAlert,
             "success",
@@ -508,6 +589,7 @@
         } catch (err) {
           showAlert(reqAlert, "error", err.message);
         } finally {
+          resetCaptcha();
           reqBtn.disabled = false;
           reqBtn.textContent = "Send Reset Link";
         }
@@ -566,10 +648,19 @@
       e.preventDefault();
       hideAlert(alertBox);
 
-      const name = document.getElementById("name").value.trim();
+      const firstNameEl = document.getElementById("firstName");
+      const lastNameEl = document.getElementById("lastName");
+      const firstName = firstNameEl ? firstNameEl.value.trim() : "";
+      const lastName = lastNameEl ? lastNameEl.value.trim() : "";
       const email = document.getElementById("email").value.trim();
       const body = document.getElementById("feedbackBody").value.trim();
       const ratingVal = parseInt(ratingInput.value, 10);
+      const captchaToken = readCaptchaToken(form);
+
+      if (!captchaToken) {
+        showAlert(alertBox, "error", "Please complete the hCaptcha verification.");
+        return;
+      }
 
       submitBtn.disabled = true;
       submitBtn.textContent = "Submitting...";
@@ -579,10 +670,12 @@
           "POST",
           "/v2/site/feedback",
           {
-            name,
+            firstName,
+            lastName,
             email,
             body,
             rating: Number.isInteger(ratingVal) ? ratingVal : 5,
+            captchaToken,
           },
           { auth: true }
         );
@@ -593,6 +686,7 @@
       } catch (err) {
         showAlert(alertBox, "error", err.message);
       } finally {
+        resetCaptcha();
         submitBtn.disabled = false;
         submitBtn.textContent = "Submit Feedback";
       }
@@ -629,17 +723,23 @@
         showAlert(alertBox, "error", "Please enter your email address.");
         return;
       }
+      const captchaToken = readCaptchaToken(form);
+      if (!captchaToken) {
+        showAlert(alertBox, "error", "Please complete the hCaptcha verification.");
+        return;
+      }
 
       submitBtn.disabled = true;
       submitBtn.textContent = "Updating...";
 
       try {
-        await apiRequest("POST", "/v2/site/unsubscribe", { email });
+        await apiRequest("POST", "/v2/site/unsubscribe", { email, captchaToken });
         showAlert(alertBox, "success", "If that address was subscribed, it has been removed from our mailing list.");
         form.reset();
       } catch (err) {
         showAlert(alertBox, "error", err.message);
       } finally {
+        resetCaptcha();
         submitBtn.disabled = false;
         submitBtn.textContent = "Unsubscribe";
       }
@@ -655,6 +755,12 @@
     const loginAlert = document.getElementById("account-login-alert");
     const loginBtn = document.getElementById("account-login-submit");
     const portalAlert = document.getElementById("account-portal-alert");
+    const resendVerifyBtn = document.getElementById("btn-resend-verify");
+    const editProfileBtn = document.getElementById("btn-edit-profile");
+    const editProfileForm = document.getElementById("edit-profile-form");
+    const cancelProfileBtn = document.getElementById("btn-cancel-profile");
+    const saveProfileBtn = document.getElementById("btn-save-profile");
+    let currentProfile = null;
 
     async function refreshPortal() {
       const session = loadSession();
@@ -672,16 +778,24 @@
           apiRequest("GET", "/v2/account/sessions", null, { auth: true }),
         ]);
 
+        currentProfile = profile;
         loginView.classList.add("hidden");
         portalView.classList.remove("hidden");
         renderHeader();
 
         document.getElementById("prof-username").textContent = profile.username;
         document.getElementById("prof-email").textContent = profile.email;
-        document.getElementById("prof-timezone").textContent = profile.timezone;
+        const nameEl = document.getElementById("prof-name");
+        if (nameEl) {
+          const fullName = [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim();
+          nameEl.textContent = fullName || "-";
+        }
         const verifiedBadge = document.getElementById("prof-verified");
         verifiedBadge.textContent = profile.isEmailVerified ? "Verified" : "Unverified";
         verifiedBadge.className = "pill " + (profile.isEmailVerified ? "pill-online" : "pill-warn");
+        if (resendVerifyBtn) {
+          resendVerifyBtn.classList.toggle("hidden", Boolean(profile.isEmailVerified));
+        }
 
         renderDevices(Array.isArray(devicesPage) ? devicesPage : devicesPage.items || []);
         renderSessions((sessionsPage && sessionsPage.items) || []);
@@ -841,6 +955,82 @@
         loginBtn.textContent = "Sign In";
       }
     });
+
+    if (resendVerifyBtn) {
+      resendVerifyBtn.addEventListener("click", async function () {
+        hideAlert(portalAlert);
+        resendVerifyBtn.disabled = true;
+        resendVerifyBtn.textContent = "Sending...";
+        try {
+          await apiRequest("POST", "/v2/auth/email/resend-verification", null, { auth: true });
+          showAlert(
+            portalAlert,
+            "success",
+            "Verification email sent. Please check your inbox and spam folder."
+          );
+        } catch (err) {
+          showAlert(portalAlert, "error", err.message);
+        } finally {
+          resendVerifyBtn.disabled = false;
+          resendVerifyBtn.textContent = "Resend Email";
+        }
+      });
+    }
+
+    if (editProfileBtn && editProfileForm) {
+      editProfileBtn.addEventListener("click", function () {
+        hideAlert(portalAlert);
+        const firstEl = document.getElementById("profileFirstName");
+        const lastEl = document.getElementById("profileLastName");
+        if (firstEl) firstEl.value = (currentProfile && currentProfile.firstName) || "";
+        if (lastEl) lastEl.value = (currentProfile && currentProfile.lastName) || "";
+        editProfileForm.classList.remove("hidden");
+        if (firstEl) firstEl.focus();
+      });
+
+      if (cancelProfileBtn) {
+        cancelProfileBtn.addEventListener("click", function () {
+          editProfileForm.classList.add("hidden");
+        });
+      }
+
+      editProfileForm.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        hideAlert(portalAlert);
+
+        const firstName = (document.getElementById("profileFirstName").value || "").trim();
+        const lastName = (document.getElementById("profileLastName").value || "").trim();
+
+        if (saveProfileBtn) {
+          saveProfileBtn.disabled = true;
+          saveProfileBtn.textContent = "Saving...";
+        }
+
+        try {
+          const updated = await apiRequest(
+            "PATCH",
+            "/v2/account/profile",
+            { firstName, lastName },
+            { auth: true }
+          );
+          currentProfile = updated;
+          const nameEl = document.getElementById("prof-name");
+          if (nameEl) {
+            const fullName = [updated.firstName, updated.lastName].filter(Boolean).join(" ").trim();
+            nameEl.textContent = fullName || "-";
+          }
+          editProfileForm.classList.add("hidden");
+          showAlert(portalAlert, "success", "Your name has been updated.");
+        } catch (err) {
+          showAlert(portalAlert, "error", err.message);
+        } finally {
+          if (saveProfileBtn) {
+            saveProfileBtn.disabled = false;
+            saveProfileBtn.textContent = "Save Name";
+          }
+        }
+      });
+    }
 
     const signOutBtn = document.getElementById("btn-sign-out");
     if (signOutBtn) {
@@ -1097,6 +1287,7 @@
     renderHeader();
     renderFooter();
     initCookieConsent();
+    initPasswordToggles();
     initLightbox();
     initScrollReveal();
     initHomeInteractive();

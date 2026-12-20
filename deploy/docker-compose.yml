@@ -68,12 +68,6 @@ services:
       PCCONNECT_KEK__CURRENTKEKID: ${KEK_CURRENT_ID:?set KEK_CURRENT_ID}
       PCCONNECT_KEK__KEYS__k1: ${KEK_KEY_K1:-}
       PCCONNECT_KEK__KEYS__k2: ${KEK_KEY_K2:-}
-      PCCONNECT_WEBAUTHN__RELYINGPARTYID: ${PCCONNECT_DOMAIN}
-      PCCONNECT_WEBAUTHN__ALLOWEDORIGINS__0: "https://${PCCONNECT_DOMAIN}"
-      # The Android app's origin. Not a URL: it is the signing certificate's
-      # hash, and the check is exact (ADR-0013 §3). Leave empty until the
-      # app is signed and /.well-known/assetlinks.json is served.
-      PCCONNECT_WEBAUTHN__ALLOWEDORIGINS__1: ${ANDROID_APK_KEY_HASH:-}
       PCCONNECT_WEB__CORSALLOWEDORIGINS__0: "https://${PCCONNECT_DOMAIN}"
       PCCONNECT_WEB__ENABLEHSTS: "true"
       PCCONNECT_WEB__ENABLELEGACYSHIM: ${ENABLE_LEGACY_SHIM:-true}
@@ -83,6 +77,8 @@ services:
       PCCONNECT_RESEND__APIKEY: ${RESEND_API_KEY:-}
       PCCONNECT_RESEND__FROM: ${RESEND_FROM:-PCConnect <pcconnect@adamdeveloping.co.uk>}
       PCCONNECT_RESEND__REPLYTO: ${RESEND_REPLY_TO:-pcconnect@adamdeveloping.co.uk}
+      PCCONNECT_HCAPTCHA__SITEKEY: ${HCAPTCHA_SITE_KEY:-}
+      PCCONNECT_HCAPTCHA__SECRETKEY: ${HCAPTCHA_SECRET_KEY:-}
       PCCONNECT_IDENTITY__PASSWORDRESETURLTEMPLATE: "https://${PCCONNECT_DOMAIN}${SITE_PATH_PREFIX:-}/password-reset?token={0}"
       PCCONNECT_IDENTITY__EMAILVERIFYURLTEMPLATE: "https://${PCCONNECT_DOMAIN}${SITE_PATH_PREFIX:-}/verify-email?token={0}"
       PCCONNECT_ARGON2__MEMORYKIB: ${ARGON2_MEMORY_KIB:-19456}

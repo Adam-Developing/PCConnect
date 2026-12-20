@@ -131,3 +131,12 @@ public interface IBreachedPasswordChecker
 {
     Task<bool> IsBreachedAsync(string password, CancellationToken ct = default);
 }
+
+/// <summary>
+/// Verifies an anti-bot challenge token (hCaptcha) on public sign-up when configured.
+/// When no secret key is configured (local dev/tests), verification succeeds as a no-op.
+/// </summary>
+public interface ICaptchaVerifier
+{
+    Task VerifyOrThrowAsync(string? token, string? remoteIp, CancellationToken ct = default);
+}

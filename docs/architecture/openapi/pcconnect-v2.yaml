@@ -221,75 +221,12 @@ paths:
       responses:
         '200':
           description: OK
-  /v2/auth/passkeys:
-    get:
-      tags:
-      - Passkeys
-      operationId: listPasskeys
-      responses:
-        '200':
-          description: OK
-  /v2/auth/passkeys/register/start:
+  /v2/auth/email/resend-verification:
     post:
       tags:
-      - Passkeys
-      operationId: beginPasskeyRegistration
-      responses:
-        '200':
-          description: OK
-  /v2/auth/passkeys/register/finish:
-    post:
-      tags:
-      - Passkeys
-      operationId: completePasskeyRegistration
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PasskeyRegistrationRequest'
-        required: true
-      responses:
-        '200':
-          description: OK
-  /v2/auth/passkeys/{passkeyId}:
-    delete:
-      tags:
-      - Passkeys
-      operationId: revokePasskey
-      parameters:
-      - name: passkeyId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      responses:
-        '200':
-          description: OK
-  /v2/auth/passkeys/assert/start:
-    post:
-      tags:
-      - Passkeys
-      operationId: beginPasskeyAssertion
-      parameters:
-      - name: login
-        in: query
-        schema:
-          type: string
-      responses:
-        '200':
-          description: OK
-  /v2/auth/passkeys/assert/finish:
-    post:
-      tags:
-      - Passkeys
-      operationId: completePasskeyAssertion
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PasskeyAssertionRequest'
-        required: true
+      - Auth
+      summary: Send a fresh email verification link if the account email is not yet verified.
+      operationId: resendVerificationEmail
       responses:
         '200':
           description: OK
@@ -306,7 +243,7 @@ paths:
     post:
       tags:
       - Step-up
-      summary: Exchange a passkey assertion or password for a single-use confirmation token.
+      summary: Exchange a password or biometric confirmation for a single-use confirmation token.
       operationId: verifyStepUp
       requestBody:
         content:
@@ -990,6 +927,10 @@ components:
       properties:
         email:
           type: string
+        captchaToken:
+          type:
+          - 'null'
+          - string
       additionalProperties: false
     HeartbeatRequest:
       type: object
@@ -1060,63 +1001,6 @@ components:
         refreshToken:
           type: string
       additionalProperties: false
-    PasskeyAssertionRequest:
-      required:
-      - challengeId
-      - credentialId
-      - clientDataJson
-      - authenticatorData
-      - signature
-      type: object
-      properties:
-        challengeId:
-          type: string
-        credentialId:
-          type: string
-        clientDataJson:
-          type: string
-        authenticatorData:
-          type: string
-        signature:
-          type: string
-        userHandle:
-          type:
-          - 'null'
-          - string
-        clientKind:
-          type: string
-          default: mobile
-        clientVersion:
-          type: string
-          default: ''
-      additionalProperties: false
-    PasskeyRegistrationRequest:
-      required:
-      - challengeId
-      - credentialId
-      - clientDataJson
-      - attestationObject
-      type: object
-      properties:
-        challengeId:
-          type: string
-        credentialId:
-          type: string
-        clientDataJson:
-          type: string
-        attestationObject:
-          type: string
-        transports:
-          type:
-          - 'null'
-          - array
-          items:
-            type: string
-        displayName:
-          type:
-          - 'null'
-          - string
-      additionalProperties: false
     RefreshRequest:
       required:
       - refreshToken
@@ -1138,7 +1022,11 @@ components:
           type: string
         password:
           type: string
-        displayName:
+        firstName:
+          type:
+          - 'null'
+          - string
+        lastName:
           type:
           - 'null'
           - string
@@ -1149,6 +1037,10 @@ components:
         marketingOptIn:
           type: boolean
           default: false
+        captchaToken:
+          type:
+          - 'null'
+          - string
       additionalProperties: false
     ResetPasswordRequest:
       required:
@@ -1175,19 +1067,18 @@ components:
           type:
           - 'null'
           - string
-        passkey:
-          oneOf:
-          - type: 'null'
-          - $ref: '#/components/schemas/PasskeyAssertionRequest'
       additionalProperties: false
     SubmitFeedbackRequest:
       required:
-      - name
+      - firstName
+      - lastName
       - email
       - body
       type: object
       properties:
-        name:
+        firstName:
+          type: string
+        lastName:
           type: string
         email:
           type: string
@@ -1200,6 +1091,10 @@ components:
           - integer
           - string
           format: int32
+        captchaToken:
+          type:
+          - 'null'
+          - string
       additionalProperties: false
     UnsubscribeRequest:
       type: object
@@ -1209,6 +1104,10 @@ components:
           - 'null'
           - string
         email:
+          type:
+          - 'null'
+          - string
+        captchaToken:
           type:
           - 'null'
           - string
@@ -1236,7 +1135,11 @@ components:
     UpdateProfileRequest:
       type: object
       properties:
-        displayName:
+        firstName:
+          type:
+          - 'null'
+          - string
+        lastName:
           type:
           - 'null'
           - string
@@ -1330,9 +1233,7 @@ security:
 - bearer: []
 tags:
 - name: Auth
-  description: Passwords, tokens, passkeys and step-up confirmation.
-- name: Passkeys
-  description: WebAuthn registration and assertion.
+  description: Passwords, tokens and step-up confirmation.
 - name: Step-up
   description: Confirming a command protected by the target PC's settings.
 - name: Devices

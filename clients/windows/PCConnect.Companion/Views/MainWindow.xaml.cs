@@ -543,7 +543,58 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _isPasswordRevealed;
+
     private void OnSignInClick(object sender, RoutedEventArgs e) => SignIn();
+
+    private void OnTogglePasswordRevealClick(object sender, RoutedEventArgs e)
+    {
+        SetPasswordRevealed(!_isPasswordRevealed, focusField: true);
+    }
+
+    private void SetPasswordRevealed(bool revealed, bool focusField)
+    {
+        if (_isPasswordRevealed == revealed)
+        {
+            return;
+        }
+
+        _isPasswordRevealed = revealed;
+        if (revealed)
+        {
+            PasswordRevealBox.Text = PasswordBox.Password;
+            PasswordBox.Visibility = Visibility.Collapsed;
+            PasswordRevealBox.Visibility = Visibility.Visible;
+            if (TryFindResource("Icon.VisibilityOff") is System.Windows.Media.Geometry hideGlyph)
+            {
+                PasswordRevealIcon.Data = hideGlyph;
+            }
+
+            PasswordRevealButton.ToolTip = "Hide password";
+            if (focusField)
+            {
+                PasswordRevealBox.Focus();
+                PasswordRevealBox.CaretIndex = PasswordRevealBox.Text.Length;
+            }
+        }
+        else
+        {
+            PasswordBox.Password = PasswordRevealBox.Text;
+            PasswordRevealBox.Clear();
+            PasswordRevealBox.Visibility = Visibility.Collapsed;
+            PasswordBox.Visibility = Visibility.Visible;
+            if (TryFindResource("Icon.Visibility") is System.Windows.Media.Geometry showGlyph)
+            {
+                PasswordRevealIcon.Data = showGlyph;
+            }
+
+            PasswordRevealButton.ToolTip = "Show password";
+            if (focusField)
+            {
+                PasswordBox.Focus();
+            }
+        }
+    }
 
     private void OnPasswordKeyDown(object sender, KeyEventArgs e)
     {
@@ -555,12 +606,18 @@ public partial class MainWindow : Window
 
     private void SignIn()
     {
-        if (DataContext is ShellViewModel shell && shell.SignInCommand.CanExecute(PasswordBox.Password))
+        var currentPassword = _isPasswordRevealed ? PasswordRevealBox.Text : PasswordBox.Password;
+        if (DataContext is ShellViewModel shell && shell.SignInCommand.CanExecute(currentPassword))
         {
             // The password is handed straight to the command and never stored on
             // the view model, so it does not survive in memory after sign-in.
-            shell.SignInCommand.Execute(PasswordBox.Password);
+            shell.SignInCommand.Execute(currentPassword);
             PasswordBox.Clear();
+            PasswordRevealBox.Clear();
+            if (_isPasswordRevealed)
+            {
+                SetPasswordRevealed(false, focusField: false);
+            }
         }
     }
 
@@ -876,8 +933,16 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
-        // Closing the window leaves PCConnect running in the tray, which is what
-        // the v1 client did and what people expect of it.
+        // When not signed in yet, closing the login window exits PCConnect completely
+        // rather than leaving an unauthenticated session and agent running in the tray.
+        if (DataContext is ShellViewModel { IsSignedIn: false })
+        {
+            Application.Current?.Shutdown();
+            return;
+        }
+
+        // When signed in, closing the window leaves PCConnect running in the tray so
+        // reminders and remote lock/power actions continue working until Exit is clicked.
         e.Cancel = true;
         Hide();
     }

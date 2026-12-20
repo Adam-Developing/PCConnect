@@ -7,8 +7,9 @@
   <meta name="description" content="Share feature ideas, issue reports, or product feedback for PCConnect." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=6" />
-  <script src="./assets/site.js?v=6" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=8" />
+  <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
+  <script src="./assets/site.js?v=8" defer></script>
 </head>
 <body data-page="feedback">
   <header class="site-header" id="site-header"></header>
@@ -32,14 +33,19 @@
           <form id="feedback-form" novalidate>
             <div class="field-grid-2">
               <div class="field">
-                <label for="name">Name</label>
-                <input type="text" id="name" name="name" autocomplete="name" maxlength="255" required placeholder="Your name" />
+                <label for="firstName">First Name</label>
+                <input type="text" id="firstName" name="firstName" autocomplete="given-name" maxlength="128" required placeholder="First name" />
               </div>
 
               <div class="field">
-                <label for="email">Email Address</label>
-                <input type="email" id="email" name="email" autocomplete="email" maxlength="320" required placeholder="you@example.com" />
+                <label for="lastName">Last Name (optional)</label>
+                <input type="text" id="lastName" name="lastName" autocomplete="family-name" maxlength="128" placeholder="Last name" />
               </div>
+            </div>
+
+            <div class="field">
+              <label for="email">Email Address</label>
+              <input type="email" id="email" name="email" autocomplete="email" maxlength="320" required placeholder="you@example.com" />
             </div>
 
             <div class="field">
@@ -57,6 +63,10 @@
             <div class="field">
               <label for="feedbackBody">Your Feedback</label>
               <textarea id="feedbackBody" name="feedbackBody" rows="4" minlength="3" maxlength="4000" required placeholder="Share your suggestion, experience, or issue..."></textarea>
+            </div>
+
+            <div style="margin-bottom:18px;display:flex;justify-content:center;">
+              <div class="h-captcha" data-sitekey="e394db26-9189-4b0e-b3bd-a5469cd36174"></div>
             </div>
 
             <button type="submit" id="feedback-submit" class="btn btn-primary btn-lg" style="width:100%;">Submit Feedback</button>

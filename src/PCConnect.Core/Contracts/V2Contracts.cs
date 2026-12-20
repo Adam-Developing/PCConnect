@@ -35,9 +35,11 @@ public sealed record RegisterRequest(
     string Username,
     string Email,
     string Password,
-    string? DisplayName = null,
+    string? FirstName = null,
+    string? LastName = null,
     string? Timezone = null,
-    bool MarketingOptIn = false);
+    bool MarketingOptIn = false,
+    string? CaptchaToken = null);
 
 /// <summary>
 /// <paramref name="Password"/> is the plaintext, over TLS. <paramref name="LegacyPasswordHash"/>
@@ -66,90 +68,26 @@ public sealed record LogoutRequest(string RefreshToken);
 
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
-public sealed record ForgotPasswordRequest(string Email);
+public sealed record ForgotPasswordRequest(string Email, string? CaptchaToken = null);
 
 public sealed record ResetPasswordRequest(string Token, string NewPassword);
 
 public sealed record VerifyEmailRequest(string Token);
 
-// ── passkeys (WebAuthn) ──────────────────────────────────────────────────────
-
-public sealed record PasskeyRegistrationOptions(
-    string ChallengeId,
-    string Challenge,
-    RelyingParty Rp,
-    PasskeyUser User,
-    IReadOnlyList<PublicKeyCredentialParameter> PubKeyCredParams,
-    IReadOnlyList<PublicKeyCredentialDescriptor> ExcludeCredentials,
-    AuthenticatorSelection AuthenticatorSelection,
-    int TimeoutMilliseconds,
-    string Attestation);
-
-public sealed record RelyingParty(string Id, string Name);
-
-public sealed record PasskeyUser(string Id, string Name, string DisplayName);
-
-public sealed record PublicKeyCredentialParameter(string Type, int Alg);
-
-public sealed record PublicKeyCredentialDescriptor(string Type, string Id, IReadOnlyList<string>? Transports = null);
-
-public sealed record AuthenticatorSelection(
-    string? AuthenticatorAttachment,
-    string ResidentKey,
-    bool RequireResidentKey,
-    string UserVerification);
-
-public sealed record PasskeyRegistrationRequest(
-    string ChallengeId,
-    string CredentialId,
-    string ClientDataJson,
-    string AttestationObject,
-    IReadOnlyList<string>? Transports = null,
-    string? DisplayName = null);
-
-public sealed record PasskeyAssertionOptions(
-    string ChallengeId,
-    string Challenge,
-    string RpId,
-    IReadOnlyList<PublicKeyCredentialDescriptor> AllowCredentials,
-    int TimeoutMilliseconds,
-    string UserVerification);
-
-public sealed record PasskeyAssertionRequest(
-    string ChallengeId,
-    string CredentialId,
-    string ClientDataJson,
-    string AuthenticatorData,
-    string Signature,
-    string? UserHandle = null,
-    string ClientKind = "mobile",
-    string ClientVersion = "");
-
-public sealed record PasskeySummary(
-    string Id,
-    string DisplayName,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset? LastUsedAt,
-    bool IsBackedUp);
-
 // ── step-up ──────────────────────────────────────────────────────────────────
 
 /// <summary>
-/// Step-up is required before a destructive command (ADR-0011). The response
-/// says which methods this account can satisfy it with, so the client does not
-/// have to guess whether a passkey prompt or a password prompt is appropriate.
+/// Step-up is required before a protected command (ADR-0011).
 /// </summary>
 public sealed record StepUpChallengeResponse(
     string ChallengeId,
     IReadOnlyList<string> Methods,
-    PasskeyAssertionOptions? Passkey,
     int ExpiresInSeconds);
 
 public sealed record StepUpVerifyRequest(
     string ChallengeId,
     string Method,
-    string? Password = null,
-    PasskeyAssertionRequest? Passkey = null);
+    string? Password = null);
 
 public sealed record StepUpTokenResponse(string StepUpToken, int ExpiresInSeconds, string Method);
 
@@ -310,7 +248,8 @@ public sealed record ProfileResponse(
     string Username,
     string Email,
     bool IsEmailVerified,
-    string DisplayName,
+    string FirstName,
+    string LastName,
     string Timezone,
     string Locale,
     string Status,
@@ -318,7 +257,8 @@ public sealed record ProfileResponse(
     DateTimeOffset CreatedAt);
 
 public sealed record UpdateProfileRequest(
-    string? DisplayName = null,
+    string? FirstName = null,
+    string? LastName = null,
     string? Timezone = null,
     string? Locale = null,
     bool? MarketingOptIn = null);
@@ -360,14 +300,17 @@ public sealed record ServerTimeResponse(DateTimeOffset UtcNow, long UnixMillisec
 // ── site ─────────────────────────────────────────────────────────────────────
 
 public sealed record SubmitFeedbackRequest(
-    string Name,
+    string FirstName,
+    string LastName,
     string Email,
     string Body,
-    int? Rating = null);
+    int? Rating = null,
+    string? CaptchaToken = null);
 
 public sealed record UnsubscribeRequest(
     string? Token = null,
-    string? Email = null);
+    string? Email = null,
+    string? CaptchaToken = null);
 
 // ── realtime envelope (05 §3) ────────────────────────────────────────────────
 

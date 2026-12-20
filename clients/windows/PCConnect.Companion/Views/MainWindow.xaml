@@ -270,12 +270,39 @@
             <TextBlock Text="Username or email" Style="{StaticResource FieldLabel}" Margin="0,22,0,5" />
             <TextBox Text="{Binding Login, UpdateSourceTrigger=PropertyChanged}" />
 
-            <TextBlock Text="Password" Style="{StaticResource FieldLabel}" Margin="0,12,0,5" />
-            <PasswordBox x:Name="PasswordBox" KeyDown="OnPasswordKeyDown" />
+            <DockPanel Margin="0,12,0,3" LastChildFill="False">
+              <TextBlock Text="Password" Style="{StaticResource FieldLabel}" Margin="0" VerticalAlignment="Center" />
+              <Button DockPanel.Dock="Right" Content="Forgot password?"
+                      Command="{Binding OpenPasswordResetCommand}"
+                      Style="{StaticResource LinkButton}"
+                      FontSize="12" Padding="4,2"
+                      VerticalAlignment="Center"
+                      ToolTip="Open the PCConnect password reset page in your browser" />
+            </DockPanel>
+            <Grid>
+              <PasswordBox x:Name="PasswordBox" Padding="10,0,36,0" KeyDown="OnPasswordKeyDown" />
+              <TextBox x:Name="PasswordRevealBox" Padding="10,0,36,0" Visibility="Collapsed" KeyDown="OnPasswordKeyDown" />
+              <Button x:Name="PasswordRevealButton"
+                      Click="OnTogglePasswordRevealClick"
+                      Style="{StaticResource LinkButton}"
+                      Width="30" Height="28" Padding="0" Margin="0,0,3,0"
+                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                      Focusable="False"
+                      ToolTip="Show password">
+                <Path x:Name="PasswordRevealIcon"
+                      Data="{StaticResource Icon.Visibility}"
+                      Fill="{StaticResource InkFaint}"
+                      Width="17" Height="17" Stretch="Uniform" />
+              </Button>
+            </Grid>
 
             <Button Content="Sign in" Click="OnSignInClick" Style="{StaticResource PrimaryButton}"
                     Height="40" Margin="0,18,0,0"
                     IsEnabled="{Binding IsBusy, Converter={StaticResource NotBool}}" />
+
+            <Button Content="Sign up" Command="{Binding OpenSignUpCommand}"
+                    Height="40" Margin="0,10,0,0"
+                    ToolTip="Open the PCConnect sign-up website in your browser" />
 
             <TextBlock Text="{Binding StatusMessage}" Foreground="{StaticResource DangerInk}"
                        FontSize="12.5" Margin="0,10,0,0" TextWrapping="Wrap"

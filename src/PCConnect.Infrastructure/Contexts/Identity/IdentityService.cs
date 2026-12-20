@@ -51,6 +51,7 @@ public sealed class IdentityService(
     RateLimiter limiter,
     SecurityEventLog audit,
     IBreachedPasswordChecker breachedPasswords,
+    ICaptchaVerifier captcha,
     IEmailSender email,
     IOptions<IdentityOptions> options,
     ILogger<IdentityService> logger)
@@ -71,6 +72,22 @@ public sealed class IdentityService(
     {
         var username = request.Username?.Trim() ?? string.Empty;
         var emailAddress = request.Email?.Trim() ?? string.Empty;
+        var firstName = (request.FirstName ?? string.Empty).Trim();
+        var lastName = (request.LastName ?? string.Empty).Trim();
+
+        await captcha.VerifyOrThrowAsync(request.CaptchaToken, ctx.IpAddress, ct);
+
+        if (firstName.Length > 128)
+        {
+            throw AppException.Validation("First name must be 128 characters or fewer.",
+                new ErrorDetail("firstName", "length"));
+        }
+
+        if (lastName.Length > 128)
+        {
+            throw AppException.Validation("Last name must be 128 characters or fewer.",
+                new ErrorDetail("lastName", "length"));
+        }
 
         if (username.Length is < 3 or > 64)
         {
@@ -97,9 +114,9 @@ public sealed class IdentityService(
             {
                 userId = await connection.ExecuteScalarAsync<long>(new CommandDefinition("""
                     INSERT INTO users (email, email_normalised, username, username_normalised,
-                                       display_name, timezone, status, is_marketing_opt_in)
+                                       first_name, last_name, timezone, status, is_marketing_opt_in)
                     VALUES (@Email, @EmailNormalised, @Username, @UsernameNormalised,
-                            @DisplayName, @Timezone, @Status, @Marketing)
+                            @FirstName, @LastName, @Timezone, @Status, @Marketing)
                     RETURNING id
                     """,
                     new
@@ -108,7 +125,8 @@ public sealed class IdentityService(
                         EmailNormalised = Normalise.Email(emailAddress),
                         Username = username,
                         UsernameNormalised = Normalise.Username(username),
-                        DisplayName = string.IsNullOrWhiteSpace(request.DisplayName) ? username : request.DisplayName!.Trim(),
+                        FirstName = firstName,
+                        LastName = lastName,
                         Timezone = timezone,
                         Status = _options.RequireVerifiedEmailToLogIn ? UserStatuses.PendingVerification : UserStatuses.Active,
                         Marketing = request.MarketingOptIn,
@@ -627,9 +645,10 @@ public sealed class IdentityService(
     /// Always succeeds from the caller's point of view, whether or not the
     /// account exists, and takes a similar amount of time either way (03 §6).
     /// </summary>
-    public async Task ForgotPasswordAsync(string emailAddress, RequestContext ctx, CancellationToken ct = default)
+    public async Task ForgotPasswordAsync(string emailAddress, string? captchaToken, RequestContext ctx, CancellationToken ct = default)
     {
         await limiter.ConsumeAsync(RateBudgets.PasswordResetPerIp, ctx.IpAddress ?? "unknown", ct);
+        await captcha.VerifyOrThrowAsync(captchaToken, ctx.IpAddress, ct);
 
         var normalised = Normalise.Email(emailAddress ?? string.Empty);
         await limiter.ConsumeAsync(RateBudgets.PasswordResetPerAccount, normalised, ct);
@@ -748,6 +767,23 @@ public sealed class IdentityService(
         await email.SendAsync(emailAddress, "Verify your PCConnect email address",
             "Confirm your email address:\n\n" +
             string.Format(System.Globalization.CultureInfo.InvariantCulture, _options.EmailVerifyUrlTemplate, token), ct);
+    }
+
+    public async Task ResendEmailVerificationAsync(long userId, RequestContext ctx, CancellationToken ct = default)
+    {
+        await limiter.ConsumeAsync(RateBudgets.PasswordResetPerIp, ctx.IpAddress ?? "unknown", ct);
+        await limiter.ConsumeAsync(RateBudgets.PasswordResetPerAccount, userId.ToString(System.Globalization.CultureInfo.InvariantCulture), ct);
+
+        await using var connection = await db.OpenAsync(ct);
+        var user = await LoadUserAsync(connection, null, userId, ct)
+            ?? throw AppException.NotFound(ErrorCodes.AccountNotFound, "No such account.");
+
+        if (user.IsEmailVerified)
+        {
+            return;
+        }
+
+        await IssueEmailVerificationAsync(user.Id, user.Email, ctx, ct);
     }
 
     public async Task VerifyEmailAsync(string token, RequestContext ctx, CancellationToken ct = default)
@@ -1013,10 +1049,24 @@ public sealed class IdentityService(
                 $"'{request.Timezone}' is not a known IANA timezone.");
         }
 
+        var firstName = request.FirstName?.Trim();
+        var lastName = request.LastName?.Trim();
+        if (firstName is { Length: > 128 })
+        {
+            throw AppException.Validation("First name must be 128 characters or fewer.",
+                new ErrorDetail("firstName", "length"));
+        }
+        if (lastName is { Length: > 128 })
+        {
+            throw AppException.Validation("Last name must be 128 characters or fewer.",
+                new ErrorDetail("lastName", "length"));
+        }
+
         await using var connection = await db.OpenAsync(ct);
         await connection.ExecuteAsync(new CommandDefinition("""
             UPDATE users
-               SET display_name = COALESCE(@DisplayName, display_name),
+               SET first_name = COALESCE(@FirstName, first_name),
+                   last_name = COALESCE(@LastName, last_name),
                    timezone = COALESCE(@Timezone, timezone),
                    locale = COALESCE(@Locale, locale),
                    is_marketing_opt_in = COALESCE(@Marketing, is_marketing_opt_in),
@@ -1025,7 +1075,8 @@ public sealed class IdentityService(
             """,
             new
             {
-                request.DisplayName,
+                FirstName = firstName,
+                LastName = lastName,
                 request.Timezone,
                 request.Locale,
                 Marketing = request.MarketingOptIn,
@@ -1070,7 +1121,8 @@ public sealed class IdentityService(
 
     internal const string UserSelectSql = """
         SELECT u.id AS Id, u.public_id AS PublicId, u.email AS Email, u.email_normalised AS EmailNormalised,
-               u.is_email_verified AS IsEmailVerified, u.username AS Username, u.display_name AS DisplayName,
+               u.is_email_verified AS IsEmailVerified, u.username AS Username,
+               u.first_name AS FirstName, u.last_name AS LastName,
                u.timezone AS Timezone, u.locale AS Locale, u.status AS Status,
                u.is_marketing_opt_in AS IsMarketingOptIn, u.created_at AS CreatedAt, u.deleted_at AS DeletedAt,
                c.algo AS Algo, c.password_hash AS PasswordHash, c.locked_until AS LockedUntil,
@@ -1098,7 +1150,8 @@ public sealed class IdentityService(
         user.Username,
         user.Email,
         user.IsEmailVerified,
-        user.DisplayName,
+        user.FirstName,
+        user.LastName,
         user.Timezone,
         user.Locale,
         user.Status,
@@ -1171,7 +1224,16 @@ public sealed class IdentityService(
         public string EmailNormalised { get; init; } = string.Empty;
         public bool IsEmailVerified { get; init; }
         public string Username { get; init; } = string.Empty;
-        public string DisplayName { get; init; } = string.Empty;
+        public string FirstName { get; init; } = string.Empty;
+        public string LastName { get; init; } = string.Empty;
+        public string FullNameOrUsername
+        {
+            get
+            {
+                var combined = $"{FirstName} {LastName}".Trim();
+                return combined.Length > 0 ? combined : Username;
+            }
+        }
         public string Timezone { get; init; } = "Etc/UTC";
         public string Locale { get; init; } = "en-GB";
         public string Status { get; init; } = UserStatuses.Active;

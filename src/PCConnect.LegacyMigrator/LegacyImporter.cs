@@ -185,14 +185,18 @@ public sealed class LegacyImporter(
 
                 try
                 {
+                    var (firstName, lastName) = SplitPersonName(row.Name);
+
                     var userId = await target.ExecuteScalarAsync<long>(new CommandDefinition("""
                         INSERT INTO users (email, email_normalised, username, username_normalised,
-                                           display_name, timezone, status, is_marketing_opt_in,
+                                           first_name, last_name, timezone, status, is_marketing_opt_in,
                                            created_at, legacy_user_id)
                         VALUES (@Email, @EmailNormalised, @Username, @UsernameNormalised,
-                                @DisplayName, @Timezone, @Status, @Marketing, @CreatedAt, @LegacyId)
+                                @FirstName, @LastName, @Timezone, @Status, @Marketing, @CreatedAt, @LegacyId)
                         ON CONFLICT (legacy_user_id) WHERE legacy_user_id IS NOT NULL DO UPDATE
-                            SET display_name = EXCLUDED.display_name, updated_at = now()
+                            SET first_name = EXCLUDED.first_name,
+                                last_name = EXCLUDED.last_name,
+                                updated_at = now()
                         RETURNING id
                         """,
                         new
@@ -201,7 +205,8 @@ public sealed class LegacyImporter(
                             EmailNormalised = Normalise.Email(email),
                             Username = username,
                             UsernameNormalised = Normalise.Username(username),
-                            DisplayName = (row.Name ?? username).Trim(),
+                            FirstName = firstName,
+                            LastName = lastName,
                             Timezone = timezones.GetValueOrDefault(row.Id, options.DefaultTimezone),
                             Status = row.Enabled == 0 ? UserStatuses.Suspended : UserStatuses.Active,
                             Marketing = row.MailingList != 0,
@@ -371,16 +376,24 @@ public sealed class LegacyImporter(
                             Hash = hasher.Hash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))),
                         }, cancellationToken: ct));
 
+                    await target.ExecuteAsync(new CommandDefinition("""
+                        INSERT INTO device_command_policies (device_id, command_type, is_allowed, requires_password)
+                        SELECT @DeviceId, ct.code, true, (ct.risk_tier = 'destructive')
+                          FROM command_types ct
+                        ON CONFLICT (device_id, command_type) DO NOTHING
+                        """, new { DeviceId = deviceId }, cancellationToken: ct));
+
                     report.Count("devices");
                 }
                 catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
                 {
                     // v1 allowed two PCs with the same name under one account;
                     // v2's unique index does not. Disambiguated rather than lost.
-                    await target.ExecuteAsync(new CommandDefinition("""
+                    var disambiguatedId = await target.ExecuteScalarAsync<long?>(new CommandDefinition("""
                         INSERT INTO devices (user_id, display_name, platform, last_seen_at, legacy_pcid)
                         VALUES (@UserId, @Name, 'windows', @LastSeen, @LegacyId)
-                        ON CONFLICT (legacy_pcid) WHERE legacy_pcid IS NOT NULL DO NOTHING
+                        ON CONFLICT (legacy_pcid) WHERE legacy_pcid IS NOT NULL DO UPDATE SET updated_at = now()
+                        RETURNING id
                         """,
                         new
                         {
@@ -389,6 +402,27 @@ public sealed class LegacyImporter(
                             LastSeen = ParseLegacyDeviceTime(row.LastSeenRaw),
                             LegacyId = row.PCID,
                         }, cancellationToken: ct));
+
+                    if (disambiguatedId is { } did)
+                    {
+                        await target.ExecuteAsync(new CommandDefinition("""
+                            INSERT INTO device_credentials (device_id, secret_hash)
+                            VALUES (@DeviceId, @Hash)
+                            ON CONFLICT (device_id) DO NOTHING
+                            """,
+                            new
+                            {
+                                DeviceId = did,
+                                Hash = hasher.Hash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))),
+                            }, cancellationToken: ct));
+
+                        await target.ExecuteAsync(new CommandDefinition("""
+                            INSERT INTO device_command_policies (device_id, command_type, is_allowed, requires_password)
+                            SELECT @DeviceId, ct.code, true, (ct.risk_tier = 'destructive')
+                              FROM command_types ct
+                            ON CONFLICT (device_id, command_type) DO NOTHING
+                            """, new { DeviceId = did }, cancellationToken: ct));
+                    }
 
                     await RecordExceptionAsync(target, "devices", row.PCID, "duplicate_name_disambiguated",
                         new { name }, ct);
@@ -685,21 +719,22 @@ public sealed class LegacyImporter(
             short? rating = short.TryParse(row.Rating, CultureInfo.InvariantCulture, out var parsed)
                 && parsed is >= 1 and <= 5 ? parsed : null;
 
-            var name = Truncate(row.Name, 255);
+            var (firstName, lastName) = SplitPersonName(row.Name);
             var email = Truncate(row.Email, 320);
             var body = row.Feedback ?? string.Empty;
 
             await target.ExecuteAsync(new CommandDefinition("""
-                INSERT INTO feedback (name, email, body, rating)
-                SELECT @Name, @Email, @Body, @Rating
+                INSERT INTO feedback (first_name, last_name, email, body, rating)
+                SELECT @FirstName, @LastName, @Email, @Body, @Rating
                  WHERE NOT EXISTS (
                     SELECT 1 FROM feedback f
-                     WHERE f.name = @Name AND f.email = @Email AND f.body = @Body
+                     WHERE f.first_name = @FirstName AND f.last_name = @LastName AND f.email = @Email AND f.body = @Body
                  )
                 """,
                 new
                 {
-                    Name = name,
+                    FirstName = firstName,
+                    LastName = lastName,
                     Email = email,
                     Body = body,
                     Rating = rating,
@@ -1027,6 +1062,25 @@ public sealed class LegacyImporter(
 
     private static string Truncate(string? value, int max) =>
         value is null ? string.Empty : value.Length <= max ? value : value[..max];
+
+    private static (string FirstName, string LastName) SplitPersonName(string? raw)
+    {
+        var trimmed = (raw ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        var space = trimmed.IndexOf(' ', StringComparison.Ordinal);
+        if (space < 0)
+        {
+            return (Truncate(trimmed, 128), string.Empty);
+        }
+
+        var first = Truncate(trimmed[..space].Trim(), 128);
+        var last = Truncate(trimmed[(space + 1)..].Trim(), 128);
+        return (first, last);
+    }
 
     /// <summary>Enough to identify a row in a log without reproducing the address.</summary>
     private static string Redact(string email) =>
