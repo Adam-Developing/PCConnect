@@ -908,7 +908,7 @@ code, pre, .mono {
   font-size: 0.98rem;
 }
 
-/* Interactive 6-command keypad inside Bento Card 1 */
+/* Static 6-action summary grid inside Bento Card 1 */
 .power-keypad {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -921,39 +921,18 @@ code, pre, .mono {
   }
 }
 
-.power-key {
-  appearance: none;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+.power-tile {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 13px;
-  padding: 14px 12px;
+  padding: 13px 12px;
   color: #F8FAFC;
-  font-family: var(--sans);
   font-size: 0.9rem;
   font-weight: 600;
-  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  transition: all 0.16s ease;
-}
-
-.power-key:hover {
-  background: rgba(255, 255, 255, 0.12);
-  transform: translateY(-1px);
-}
-
-.power-key.is-active {
-  background: rgba(37, 99, 235, 0.28);
-  border-color: #60A5FA;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
-}
-
-.power-key.is-guarded.is-active {
-  background: rgba(239, 68, 68, 0.22);
-  border-color: #F87171;
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
 }
 
 .power-key-left {
@@ -962,7 +941,7 @@ code, pre, .mono {
   gap: 9px;
 }
 
-.power-key.is-guarded .power-key-left svg {
+.power-tile.is-guarded .power-key-left svg {
   color: #FCA5A5;
 }
 
@@ -973,20 +952,6 @@ code, pre, .mono {
   background: rgba(248, 113, 113, 0.16);
   color: #FECACA;
   font-weight: 600;
-}
-
-.power-readout {
-  margin-top: 12px;
-  padding: 12px 15px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.75);
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  font-size: 0.88rem;
-  color: #E2E8F0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 48px;
 }
 
 /* Visual device stack inside Bento Card 2 */
@@ -1099,173 +1064,6 @@ code, pre, .mono {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-}
-
-/* ── Interactive Full-Screen Reminder Playground ────────────────────────── */
-
-.playground-grid {
-  display: grid;
-  grid-template-columns: 0.95fr 1.05fr;
-  gap: 36px;
-  align-items: center;
-}
-
-@media (max-width: 920px) {
-  .playground-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.swatch-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 14px 0 22px;
-}
-
-.theme-swatch-btn {
-  appearance: none;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: var(--radius-pill);
-  padding: 7px 14px 7px 9px;
-  color: #E2E8F0;
-  font-family: var(--sans);
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  transition: all 0.16s ease;
-}
-
-.theme-swatch-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.theme-swatch-btn.active {
-  border-color: #60A5FA;
-  background: rgba(37, 99, 235, 0.26);
-  color: #FFFFFF;
-}
-
-.swatch-dot {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  display: inline-block;
-}
-
-.preset-msg-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 24px;
-}
-
-.preset-msg-btn {
-  appearance: none;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #CBD5E1;
-  border-radius: 10px;
-  padding: 7px 12px;
-  font-family: var(--sans);
-  font-size: 0.82rem;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.preset-msg-btn:hover,
-.preset-msg-btn.active {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(147, 197, 253, 0.45);
-  color: #FFFFFF;
-}
-
-.monitor-mock {
-  background: linear-gradient(145deg, #1E3A8A 0%, #0F172A 100%);
-  border-radius: 20px;
-  padding: 28px 22px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: var(--shadow-stage);
-  position: relative;
-}
-
-.monitor-overlay-card {
-  background: #0B1120;
-  color: #F8FAFC;
-  border-radius: 16px;
-  padding: 28px 26px 24px;
-  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.5);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  transition: background-color 0.25s ease, color 0.25s ease;
-}
-
-.monitor-eyebrow {
-  font-family: var(--mono);
-  font-size: 0.74rem;
-  letter-spacing: 0.06em;
-  color: #06B6D4;
-  font-weight: 700;
-  margin-bottom: 12px;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.monitor-title {
-  font-family: var(--display);
-  font-size: clamp(1.3rem, 2.2vw, 1.65rem);
-  font-weight: 700;
-  line-height: 1.25;
-  margin: 0 0 8px;
-}
-
-.monitor-time {
-  font-size: 0.88rem;
-  opacity: 0.72;
-  margin-bottom: 20px;
-}
-
-.monitor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-}
-
-.monitor-fake-snooze {
-  padding: 9px 14px;
-  border-radius: 8px;
-  border: 1px solid currentColor;
-  opacity: 0.82;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-/* Live Interactive Full-Screen Reminder Takeover Demo */
-.demo-takeover {
-  position: fixed;
-  inset: 0;
-  z-index: 600;
-  background: rgba(11, 17, 32, 0.78);
-  backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  animation: stageFade 0.22s ease-out;
-}
-
-.demo-takeover-card {
-  width: min(640px, 94vw);
-  border-radius: 18px;
-  padding: 38px 36px 32px;
-  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.6);
-  border: 1px solid rgba(148, 163, 184, 0.25);
 }
 
 /* ── 3-Step Horizontal Journey Cards ────────────────────────────────────── */

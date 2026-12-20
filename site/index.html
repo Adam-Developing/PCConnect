@@ -7,8 +7,8 @@
   <meta name="description" content="Control your Windows computer from your phone and schedule full-screen desktop reminders across every PC you own." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=3" />
-  <script src="./assets/site.js?v=3" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=4" />
+  <script src="./assets/site.js?v=4" defer></script>
 </head>
 <body data-page="home">
   <header class="site-header" id="site-header"></header>
@@ -211,90 +211,58 @@
         </div>
 
         <div class="bento-grid">
-          <!-- Bento 1: Wide Dark Interactive Power Keypad -->
+          <!-- Bento 1: Six Remote Power Actions -->
           <article class="bento-card bento-dark bento-span-7 reveal">
             <div>
-              <span class="pill pill-primary" style="background:rgba(59,130,246,0.2);color:#93C5FD;margin-bottom:14px;">Interactive Preview &middot; Tap an Action</span>
               <h3>Six remote power actions, guarded against pocket taps</h3>
-              <p>Quick actions run immediately, while actions that close open programmes ask for your fingerprint or password first.</p>
+              <p>Quick actions such as Lock and Sleep run straight away, while actions that close open programmes ask for your fingerprint or password first.</p>
             </div>
 
-            <div>
-              <div class="power-keypad" role="group" aria-label="Interactive power command preview">
-                <button
-                  type="button"
-                  class="power-key is-active"
-                  data-power-desc="Lock: Locks your Windows screen straight away so nobody can touch your open work while you step away."
-                >
-                  <span class="power-key-left">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                    <span>Lock</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  class="power-key"
-                  data-power-desc="Sleep: Puts your PC into low-power sleep within seconds while keeping all of your open windows ready."
-                >
-                  <span class="power-key-left">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                    <span>Sleep</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  class="power-key is-guarded"
-                  data-power-desc="Hibernate: Protected by confirmation. Saves your session to disk and powers the computer completely down."
-                >
-                  <span class="power-key-left">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
-                    <span>Hibernate</span>
-                  </span>
-                  <span class="power-guard-tag">Confirm</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="power-key is-guarded"
-                  data-power-desc="Sign Out: Protected by confirmation. Signs out of your active Windows user account cleanly."
-                >
-                  <span class="power-key-left">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                    <span>Sign Out</span>
-                  </span>
-                  <span class="power-guard-tag">Confirm</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="power-key is-guarded"
-                  data-power-desc="Restart: Protected by fingerprint or password confirmation before rebooting your Windows computer."
-                >
-                  <span class="power-key-left">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-                    <span>Restart</span>
-                  </span>
-                  <span class="power-guard-tag">Confirm</span>
-                </button>
-
-                <button
-                  type="button"
-                  class="power-key is-guarded"
-                  data-power-desc="Shut Down: Protected by fingerprint or password confirmation so you never switch off your PC by mistake."
-                >
-                  <span class="power-key-left">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
-                    <span>Shut Down</span>
-                  </span>
-                  <span class="power-guard-tag">Confirm</span>
-                </button>
+            <div class="power-keypad" aria-hidden="true">
+              <div class="power-tile">
+                <span class="power-key-left">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  <span>Lock</span>
+                </span>
               </div>
 
-              <div class="power-readout" aria-live="polite">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2.2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                <span id="power-readout-text">Lock: Locks your Windows screen straight away so nobody can touch your open work while you step away.</span>
+              <div class="power-tile">
+                <span class="power-key-left">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                  <span>Sleep</span>
+                </span>
+              </div>
+
+              <div class="power-tile is-guarded">
+                <span class="power-key-left">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+                  <span>Hibernate</span>
+                </span>
+                <span class="power-guard-tag">Confirm</span>
+              </div>
+
+              <div class="power-tile is-guarded">
+                <span class="power-key-left">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                  <span>Sign Out</span>
+                </span>
+                <span class="power-guard-tag">Confirm</span>
+              </div>
+
+              <div class="power-tile is-guarded">
+                <span class="power-key-left">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  <span>Restart</span>
+                </span>
+                <span class="power-guard-tag">Confirm</span>
+              </div>
+
+              <div class="power-tile is-guarded">
+                <span class="power-key-left">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                  <span>Shut Down</span>
+                </span>
+                <span class="power-guard-tag">Confirm</span>
               </div>
             </div>
           </article>
@@ -359,11 +327,11 @@
             </div>
           </article>
 
-          <!-- Bento 4: Flexible Repeating Schedules & Per-PC Targeting -->
+          <!-- Bento 4: Full-Screen Reminders & Flexible Schedules -->
           <article class="bento-card bento-span-7 reveal">
             <div>
-              <h3>Schedules targeted to the screen that matters</h3>
-              <p>Set one-off reminders or repeat tasks hourly, daily, weekly, monthly, or yearly. Show a work reminder only on your office PC, or broadcast personal tasks to every computer.</p>
+              <h3>Full-screen reminders &amp; repeating schedules</h3>
+              <p>Alerts fill your monitor in customisable colours so important tasks are never missed. Repeat tasks hourly, daily, weekly, monthly, or yearly on selected PCs or every computer.</p>
             </div>
 
             <div class="schedule-visual" aria-hidden="true">
@@ -386,68 +354,6 @@
               </div>
             </div>
           </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- ── Interactive Full-Screen Reminder Playground ──────────────────── -->
-    <section class="section section-dark">
-      <div class="container">
-        <div class="playground-grid reveal">
-          <div>
-            <span class="section-eyebrow">Interactive Demo</span>
-            <h2>Experience a reminder that refuses to be buried</h2>
-            <p style="color:#CBD5E1;margin-bottom:22px;">
-              Small corner pop-ups vanish while you are typing and sit forgotten in a notification tray. PCConnect gently dims your screen with customisable colours that stay comfortable on your eyes.
-            </p>
-
-            <div style="font-size:0.84rem;font-weight:700;color:#93C5FD;text-transform:uppercase;letter-spacing:0.06em;">1. Pick a screen colour theme</div>
-            <div class="swatch-row" role="group" aria-label="Reminder colour themes">
-              <button type="button" class="theme-swatch-btn active" data-rem-bg="#0B1120" data-rem-fg="#F8FAFC" data-rem-accent="#22D3EE">
-                <span class="swatch-dot" style="background:#0B1120;"></span>
-                <span>Midnight</span>
-              </button>
-              <button type="button" class="theme-swatch-btn" data-rem-bg="#172554" data-rem-fg="#EFF6FF" data-rem-accent="#67E8F9">
-                <span class="swatch-dot" style="background:#1E3A8A;"></span>
-                <span>Deep Navy</span>
-              </button>
-              <button type="button" class="theme-swatch-btn" data-rem-bg="#EFF6FF" data-rem-fg="#0F172A" data-rem-accent="#2563EB">
-                <span class="swatch-dot" style="background:#DBEAFE;"></span>
-                <span>Soft Daylight</span>
-              </button>
-              <button type="button" class="theme-swatch-btn" data-rem-bg="#FFFFFF" data-rem-fg="#0F172A" data-rem-accent="#0284C7">
-                <span class="swatch-dot" style="background:#FFFFFF;"></span>
-                <span>Crisp Light</span>
-              </button>
-            </div>
-
-            <div style="font-size:0.84rem;font-weight:700;color:#93C5FD;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:10px;">2. Choose a sample task</div>
-            <div class="preset-msg-row">
-              <button type="button" class="preset-msg-btn active" data-rem-msg="Submit project report before leaving the desk">Submit project report</button>
-              <button type="button" class="preset-msg-btn" data-rem-msg="Stand up and stretch away from the screen">Stand up and stretch</button>
-              <button type="button" class="preset-msg-btn" data-rem-msg="Back up external drive before logging off">Back up external drive</button>
-            </div>
-
-            <button type="button" id="btn-demo-fullscreen" class="btn btn-primary btn-lg">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-              <span>Test Full-Screen Alert on My Screen</span>
-            </button>
-          </div>
-
-          <div class="monitor-mock">
-            <div class="monitor-overlay-card" id="playground-card">
-              <div class="monitor-eyebrow">
-                <span>REMINDER &middot; OFFICE DESKTOP</span>
-                <span style="opacity:0.65;">Esc to complete</span>
-              </div>
-              <div class="monitor-title" id="playground-title">Submit project report before leaving the desk</div>
-              <div class="monitor-time">Today at 17:30</div>
-              <div class="monitor-actions">
-                <span class="btn btn-primary btn-sm" style="pointer-events:none;">&#10003; Completed</span>
-                <span class="monitor-fake-snooze">Snooze for 10 mins &#9662;</span>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
     </section>
