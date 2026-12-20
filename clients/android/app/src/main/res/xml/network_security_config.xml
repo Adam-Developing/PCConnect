@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <!-- Debug builds only: honour user-installed CA certificates on local emulators/test devices
+       (e.g. desktop HTTPS inspection suites) while release builds trust system CAs exclusively. -->
+  <debug-overrides>
+    <trust-anchors>
+      <certificates src="system" />
+      <certificates src="user" />
+    </trust-anchors>
+  </debug-overrides>
+</network-security-config>

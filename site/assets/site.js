@@ -180,7 +180,6 @@
         <a href="${siteHref("/")}" class="brand-link">
           <img src="${siteHref("/assets/logo.png")}" alt="PCConnect logo" class="brand-logo" onerror="this.style.display='none'" />
           <span>PCConnect</span>
-          <span class="brand-badge">v2</span>
         </a>
         <button type="button" class="nav-toggle" id="nav-toggle-btn" aria-expanded="false" aria-controls="nav-collapse-menu" aria-label="Toggle navigation">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
@@ -212,7 +211,7 @@
         <div class="footer-grid">
           <div>
             <h4>PCConnect</h4>
-            <p>Control your computer's power state from your phone and schedule encrypted full-screen reminders across every PC you own.</p>
+            <p>Control your computer from your phone and schedule full-screen reminders across every PC you own.</p>
           </div>
           <div>
             <h4>Product</h4>
@@ -237,7 +236,6 @@
             <h4>Legal &amp; Contact</h4>
             <ul class="footer-links">
               <li><a href="mailto:pcconnect@adamdeveloping.co.uk">pcconnect@adamdeveloping.co.uk</a></li>
-              <li><a href="https://github.com/Adam-Developing/PCConnect" target="_blank" rel="noopener">GitHub (GPL-3.0)</a></li>
               <li><a href="${siteHref("/privacy")}">Privacy Policy</a></li>
               <li><a href="${siteHref("/google-play-privacy")}">Google Play Privacy</a></li>
               <li><a href="${siteHref("/terms-conditions")}">Terms &amp; Conditions</a></li>
@@ -247,7 +245,6 @@
         </div>
         <div class="footer-bottom">
           <span>&copy; ${year} PCConnect. Built by <a href="https://adamdeveloping.co.uk" target="_blank" rel="noopener">Adam Developing</a>.</span>
-          <span>Licensed under GPL-3.0.</span>
         </div>
       </div>
     `;
@@ -718,9 +715,7 @@
 
         const meta = document.createElement("div");
         meta.className = "data-row-meta";
-        meta.textContent =
-          (dev.isOnline ? "Online now" : "Offline") +
-          (dev.agentVersion ? " · Agent " + dev.agentVersion : "");
+        meta.textContent = dev.isOnline ? "Online now" : "Offline";
 
         left.appendChild(title);
         left.appendChild(meta);
@@ -739,7 +734,7 @@
         revokeBtn.className = "btn btn-danger btn-sm";
         revokeBtn.textContent = "Remove PC";
         revokeBtn.addEventListener("click", async function () {
-          if (!window.confirm("Remove '" + dev.displayName + "' and revoke its device credential?")) return;
+          if (!window.confirm("Remove '" + dev.displayName + "' from your account?")) return;
           try {
             await apiRequest("DELETE", "/v2/devices/" + encodeURIComponent(dev.id), null, { auth: true });
             await refreshPortal();
@@ -756,6 +751,14 @@
       });
     }
 
+    function formatClientKind(kind) {
+      const lower = String(kind || "").toLowerCase();
+      if (lower === "mobile" || lower === "android") return "Android phone";
+      if (lower === "web") return "Web browser";
+      if (lower.includes("desktop")) return "Windows computer";
+      return kind || "Device";
+    }
+
     function renderSessions(sessions) {
       const container = document.getElementById("account-sessions-list");
       container.innerHTML = "";
@@ -768,8 +771,7 @@
         const title = document.createElement("div");
         title.className = "data-row-title";
         title.textContent =
-          sess.clientKind +
-          (sess.clientVersion ? " (" + sess.clientVersion + ")" : "") +
+          formatClientKind(sess.clientKind) +
           (sess.isCurrent ? " (this browser)" : "");
 
         const meta = document.createElement("div");
@@ -779,7 +781,7 @@
           month: "short",
           year: "numeric",
         });
-        meta.textContent = "Signed in " + issued + (sess.ipFirstSeen ? " · IP " + sess.ipFirstSeen : "");
+        meta.textContent = "Signed in " + issued;
 
         left.appendChild(title);
         left.appendChild(meta);
@@ -953,12 +955,104 @@
     refreshPortal();
   }
 
+  // ── Image & QR Code Lightbox ────────────────────────────────────────────
+
+  function initLightbox() {
+    let activeBackdrop = null;
+    let lastTrigger = null;
+
+    function closeLightbox() {
+      if (!activeBackdrop) return;
+      activeBackdrop.remove();
+      activeBackdrop = null;
+      document.removeEventListener("keydown", onKeyDown);
+      if (lastTrigger && typeof lastTrigger.focus === "function") {
+        lastTrigger.focus();
+      }
+      lastTrigger = null;
+    }
+
+    function onKeyDown(e) {
+      if (e.key === "Escape") {
+        closeLightbox();
+      }
+    }
+
+    document.addEventListener("click", function (e) {
+      const trigger = e.target.closest("[data-zoom-src]");
+      if (!trigger) return;
+      e.preventDefault();
+
+      closeLightbox();
+      lastTrigger = trigger;
+
+      const src = trigger.getAttribute("data-zoom-src");
+      const isQr = trigger.getAttribute("data-zoom-qr") === "true";
+      const captionText = trigger.getAttribute("data-zoom-caption") || "";
+      const titleText =
+        trigger.getAttribute("data-zoom-title") ||
+        (isQr ? "Google Play QR Code" : "Screenshot Preview");
+
+      const backdrop = document.createElement("div");
+      backdrop.className = "lightbox-backdrop";
+      backdrop.setAttribute("role", "dialog");
+      backdrop.setAttribute("aria-modal", "true");
+      backdrop.setAttribute("aria-label", titleText);
+
+      const dialog = document.createElement("div");
+      dialog.className = "lightbox-dialog";
+
+      const header = document.createElement("div");
+      header.className = "lightbox-header";
+
+      const title = document.createElement("span");
+      title.className = "lightbox-title";
+      title.textContent = titleText;
+
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "btn btn-secondary btn-sm";
+      closeBtn.textContent = "Close";
+      closeBtn.addEventListener("click", closeLightbox);
+
+      header.appendChild(title);
+      header.appendChild(closeBtn);
+      dialog.appendChild(header);
+
+      const img = document.createElement("img");
+      img.className = "lightbox-img" + (isQr ? " is-qr" : "");
+      img.src = src;
+      img.alt = titleText;
+      dialog.appendChild(img);
+
+      if (captionText) {
+        const caption = document.createElement("p");
+        caption.className = "lightbox-caption";
+        caption.textContent = captionText;
+        dialog.appendChild(caption);
+      }
+
+      backdrop.appendChild(dialog);
+      backdrop.addEventListener("click", function (ev) {
+        if (ev.target === backdrop) {
+          closeLightbox();
+        }
+      });
+
+      document.body.appendChild(backdrop);
+      activeBackdrop = backdrop;
+      document.addEventListener("keydown", onKeyDown);
+      closeBtn.focus();
+    });
+  }
+
   // ── Boot ─────────────────────────────────────────────────────────────────
 
   document.addEventListener("DOMContentLoaded", function () {
     renderHeader();
     renderFooter();
     initCookieConsent();
+    initLightbox();
 
     const page = document.body.getAttribute("data-page");
     switch (page) {

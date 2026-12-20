@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Download — PCConnect for Windows and Android</title>
-  <meta name="description" content="Download PCConnect for Windows 10/11 and Android to control your PC remotely and receive full-screen reminders." />
+  <title>Download - PCConnect for Windows and Android</title>
+  <meta name="description" content="Download PCConnect for Windows 10, Windows 11, and Android to control your PC remotely and receive full-screen reminders." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
   <link rel="stylesheet" href="./assets/site.css" />
@@ -17,7 +17,7 @@
     <section class="page-header">
       <div class="container">
         <h1>Download PCConnect</h1>
-        <p>Install both the Windows application on your computer and the Android application on your phone to pair your devices.</p>
+        <p>Install the Windows app on your computer and the Android app on your phone, then sign in with the same account.</p>
       </div>
     </section>
 
@@ -27,14 +27,13 @@
           <article class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:20px;">
             <div>
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-                <span class="pill pill-primary">Windows 10 &amp; Windows 11 (x64)</span>
-                <span class="mono" style="font-size:0.82rem;color:var(--ink-muted);">v5.0 / v2 Stack</span>
+                <span class="pill pill-primary">Windows 10 &amp; Windows 11</span>
               </div>
               <h2 style="margin:0 0 8px;font-size:1.45rem;">PCConnect for Windows</h2>
-              <p>Includes the PCConnect Companion desktop app (system tray, device controls, calendar reminders, and full-screen reminder window) and the background PCConnect Agent Windows service.</p>
+              <p>Sits quietly in your Windows system tray so your PC can receive remote power actions, show your weekly reminder calendar, and display full-screen alerts when due.</p>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
-              <a href="/downloads/PCClient%20Setup.msi" class="btn btn-primary btn-lg">Download Windows Installer</a>
+              <a href="/downloads/PCClient%20Setup.msi" class="btn btn-primary btn-lg">Download for Windows</a>
               <a href="./how-to-install" class="btn btn-secondary">Setup Instructions</a>
             </div>
           </article>
@@ -43,35 +42,43 @@
             <div>
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
                 <span class="pill pill-online">Android 8.0+ (Google Play)</span>
-                <span class="mono" style="font-size:0.82rem;color:var(--ink-muted);">v8.0 / v2 Stack</span>
               </div>
               <h2 style="margin:0 0 8px;font-size:1.45rem;">PCConnect for Android</h2>
-              <p>View live online status for every PC on your account, send instant power commands with password or biometric confirmation, and create one-off or recurring reminders.</p>
+              <p>See at a glance which of your computers are switched on, send power actions with fingerprint or password confirmation, and schedule one-off or repeating reminders.</p>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;">
               <div style="display:flex;flex-wrap:wrap;gap:12px;">
                 <a href="https://play.google.com/store/apps/details?id=com.adamkhattab.pcconnect" target="_blank" rel="noopener" class="btn btn-primary btn-lg">Get it on Google Play</a>
               </div>
-              <img src="/images/qr%20code.png" alt="QR code for PCConnect on Google Play" width="84" height="84" style="border-radius:8px;border:1px solid var(--border);" onerror="this.style.display='none'" />
+              <button
+                type="button"
+                class="qr-zoom-btn"
+                data-zoom-src="/images/qr%20code.png"
+                data-zoom-qr="true"
+                data-zoom-caption="Scan with your Android phone camera to open PCConnect on Google Play."
+                aria-label="Click to enlarge Google Play QR code"
+              >
+                <img src="/images/qr%20code.png" alt="QR code for PCConnect on Google Play" width="84" height="84" />
+                <span>Click to enlarge</span>
+              </button>
             </div>
           </article>
         </div>
 
         <div class="card prose">
-          <h2>Version History</h2>
+          <h2>What Is New</h2>
 
           <div class="version-item">
             <div class="version-head">
-              <h3>PCConnect v2 (Android v8.0 &amp; Windows v5.0)</h3>
+              <h3>Latest Release (Android 8.0 &amp; Windows 5.0)</h3>
               <span class="pill pill-online">Latest</span>
             </div>
-            <p>Complete architectural rebuild across backend, Windows, and Android clients.</p>
+            <p>Redesigned Windows and Android apps for faster remote control and clearer full-screen reminders.</p>
             <ul>
-              <li>Realtime SignalR push channel with automatic state catch-up and fallback polling.</li>
-              <li>Automatic PC provisioning on sign-in with dedicated per-device credentials in Windows Credential Manager.</li>
-              <li>Step-up authentication (password or passkey) and mandatory command expiry timers for destructive commands.</li>
-              <li>AES-256-GCM envelope-encrypted reminders, per-PC targeting, local snooze, and timezone-aware RFC 5545 recurrence.</li>
-              <li>Argon2id server-side password hashing with automatic upgrade on sign-in for existing v1 accounts.</li>
+              <li>Instant power actions and live online indicators for every computer linked to your account.</li>
+              <li>Automatic computer setup as soon as you sign in on Windows, with no pairing codes required.</li>
+              <li>Fingerprint or password confirmation before Shut Down, Restart, or Sign Out runs.</li>
+              <li>Target reminders to specific computers or every PC, snooze alerts with one click, and set repeating schedules.</li>
             </ul>
           </div>
 
@@ -79,35 +86,35 @@
             <div class="version-head">
               <h3>Version 6.5.0</h3>
             </div>
-            <p>Resolved reminder display timing bugs on Windows.</p>
+            <p>Fixed reminder display timing issues on Windows.</p>
           </div>
 
           <div class="version-item">
             <div class="version-head">
               <h3>Version 6.1.1</h3>
             </div>
-            <p>Fixed startup and installation issues and migrated to an updated Windows installer package.</p>
+            <p>Improved Windows startup reliability and streamlined installation.</p>
           </div>
 
           <div class="version-item">
             <div class="version-head">
               <h3>Version 6.0</h3>
             </div>
-            <p>Added remote PC restart, 12-hour and 24-hour clock options, and sign-in via either email address or username.</p>
+            <p>Added remote PC restart, 12-hour and 24-hour time formats, and sign-in with either your email address or username.</p>
           </div>
 
           <div class="version-item">
             <div class="version-head">
               <h3>Version 4.5 &amp; 4.0</h3>
             </div>
-            <p>Introduced multi-PC support under a single account and customisable reminder foreground and background colours to reduce eye strain.</p>
+            <p>Added multi-computer support on one account and customisable reminder text and background colours.</p>
           </div>
 
           <div class="version-item">
             <div class="version-head">
-              <h3>Version 3.0 – 1.0</h3>
+              <h3>Version 3.0 - 1.0</h3>
             </div>
-            <p>Added the desktop control panel, connection status indicator, startup execution without elevation prompts, and initial remote state control.</p>
+            <p>Introduced the desktop control window, connection indicator, automatic Windows startup, and remote power controls.</p>
           </div>
         </div>
       </div>

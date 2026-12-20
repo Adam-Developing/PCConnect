@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Screenshots — PCConnect</title>
-  <meta name="description" content="Explore screenshots of the PCConnect Android app and Windows Companion desktop client." />
+  <title>Screenshots - PCConnect</title>
+  <meta name="description" content="Explore screenshots of the PCConnect Android app, Windows desktop app, and full-screen reminder alerts." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
   <link rel="stylesheet" href="./assets/site.css" />
@@ -17,72 +17,155 @@
     <section class="page-header">
       <div class="container">
         <h1>Screenshots</h1>
-        <p>A look at PCConnect across Android and Windows, designed around a shared visual system for effortless remote control and reminders.</p>
+        <p>See how PCConnect looks across your Android phone and your Windows computer. Click any screenshot to view it larger.</p>
       </div>
     </section>
 
     <section class="section">
       <div class="container">
         <div class="section-head">
-          <h2>Android Application</h2>
-          <p>Manage multiple PCs, confirm destructive commands, and schedule reminders from your phone.</p>
+          <h2>Android App</h2>
+          <p>Check which computers are switched on, send power actions, and manage reminders from anywhere.</p>
         </div>
 
-        <div class="grid-3" style="margin-bottom:56px;">
+        <div class="grid-4" style="margin-bottom:56px;">
           <article class="shot-card">
             <div class="shot-frame">
-              <img src="/images/PCConnect%201.png" alt="PCConnect Android devices and power controls screen" loading="lazy" />
+              <button
+                type="button"
+                class="shot-zoom-btn"
+                data-zoom-src="./assets/screenshots/android-devices.png"
+                data-zoom-title="My PCs on Android"
+                data-zoom-caption="See at a glance which computers are switched on, send quick Lock or Sleep actions, or add a reminder."
+                aria-label="Enlarge My PCs Android screenshot"
+              >
+                <img src="./assets/screenshots/android-devices.png" alt="PCConnect Android My PCs screen" loading="lazy" />
+              </button>
             </div>
             <div class="shot-caption">
-              <h3>Devices &amp; Power Controls</h3>
-              <p>See live online indicators for each paired PC and trigger lock, sleep, hibernate, restart, sign-out, or shutdown.</p>
+              <h3>My PCs &amp; Online Status</h3>
+              <p>See at a glance which computers are switched on, send quick Lock or Sleep actions, or add a reminder.</p>
             </div>
           </article>
 
           <article class="shot-card">
             <div class="shot-frame">
-              <img src="/images/PCConnect%202.png" alt="PCConnect Android reminder editor" loading="lazy" />
+              <button
+                type="button"
+                class="shot-zoom-btn"
+                data-zoom-src="./assets/screenshots/android-device-detail.png"
+                data-zoom-title="Six Remote Power Controls"
+                data-zoom-caption="Lock, put to sleep, hibernate, sign out, restart, or shut down your PC, with confirmation before important actions."
+                aria-label="Enlarge Android power controls screenshot"
+              >
+                <img src="./assets/screenshots/android-device-detail.png" alt="PCConnect Android power controls screen" loading="lazy" />
+              </button>
             </div>
             <div class="shot-caption">
-              <h3>Schedule &amp; Target Reminders</h3>
-              <p>Create one-off or recurring reminders and choose whether they appear on every PC or specific computers.</p>
+              <h3>Six Power Controls</h3>
+              <p>Lock, put to sleep, hibernate, sign out, restart, or shut down your PC, with confirmation before important actions.</p>
             </div>
           </article>
 
           <article class="shot-card">
             <div class="shot-frame">
-              <img src="/images/PCConnect%203.png" alt="PCConnect Android reminders list" loading="lazy" />
+              <button
+                type="button"
+                class="shot-zoom-btn"
+                data-zoom-src="./assets/screenshots/android-reminders.png"
+                data-zoom-title="Reminders on Android"
+                data-zoom-caption="Keep track of tasks for today, repeating schedules, and completed reminders in a list or calendar view."
+                aria-label="Enlarge Android reminders list screenshot"
+              >
+                <img src="./assets/screenshots/android-reminders.png" alt="PCConnect Android reminders list screen" loading="lazy" />
+              </button>
             </div>
             <div class="shot-caption">
-              <h3>Upcoming &amp; Recurring Reminders</h3>
-              <p>Review upcoming occurrences, edit individual dates, or mark tasks completed in real time.</p>
+              <h3>Upcoming &amp; Repeating Tasks</h3>
+              <p>Keep track of tasks for today, repeating schedules, and completed reminders in a list or calendar view.</p>
+            </div>
+          </article>
+
+          <article class="shot-card">
+            <div class="shot-frame">
+              <button
+                type="button"
+                class="shot-zoom-btn"
+                data-zoom-src="./assets/screenshots/android-reminder-editor.png"
+                data-zoom-title="Schedule &amp; Target Reminders"
+                data-zoom-caption="Pick a date, repeat daily or weekly, and choose whether a reminder shows on all PCs or selected computers."
+                aria-label="Enlarge Android reminder editor screenshot"
+              >
+                <img src="./assets/screenshots/android-reminder-editor.png" alt="PCConnect Android reminder schedule editor" loading="lazy" />
+              </button>
+            </div>
+            <div class="shot-caption">
+              <h3>Flexible Schedules</h3>
+              <p>Pick a date, repeat daily or weekly, and choose whether a reminder shows on all PCs or selected computers.</p>
             </div>
           </article>
         </div>
 
         <div class="section-head">
-          <h2>Windows Companion &amp; Full-Screen Reminders</h2>
-          <p>Runs unobtrusively in the Windows system tray until you open the companion or a reminder comes due.</p>
+          <h2>Windows App &amp; Full-Screen Reminders</h2>
+          <p>Runs quietly in the Windows system tray until you open the app or a reminder comes due.</p>
         </div>
 
-        <div class="grid-2">
+        <div class="grid-3">
           <article class="shot-card">
             <div class="shot-frame">
-              <img src="/images/PCClient%201.png" alt="PCConnect Windows Companion control panel" loading="lazy" />
+              <button
+                type="button"
+                class="shot-zoom-btn"
+                data-zoom-src="./assets/screenshots/windows-companion.png"
+                data-zoom-title="Windows App Overview &amp; Week Schedule"
+                data-zoom-caption="View connection status, tasks for today, and your full week of upcoming reminders in one clean window."
+                aria-label="Enlarge Windows app overview screenshot"
+              >
+                <img src="./assets/screenshots/windows-companion.png" alt="PCConnect Windows app overview and weekly schedule" loading="lazy" />
+              </button>
             </div>
             <div class="shot-caption">
-              <h3>Desktop Companion &amp; Calendar</h3>
-              <p>Manage reminders by week or date, control other PCs on your account, and configure per-device command permissions.</p>
+              <h3>Desktop Overview &amp; Week View</h3>
+              <p>View connection status, tasks for today, and your full week of upcoming reminders in one clean window.</p>
             </div>
           </article>
 
           <article class="shot-card">
             <div class="shot-frame">
-              <img src="/images/PCClient%202.png" alt="PCConnect full-screen reminder window on Windows" loading="lazy" />
+              <button
+                type="button"
+                class="shot-zoom-btn"
+                data-zoom-src="./assets/screenshots/windows-reminders.png"
+                data-zoom-title="Windows Monthly Calendar &amp; Reminders"
+                data-zoom-caption="Browse your monthly calendar, add or edit reminders directly from your PC, and choose target computers."
+                aria-label="Enlarge Windows calendar and reminders screenshot"
+              >
+                <img src="./assets/screenshots/windows-reminders.png" alt="PCConnect Windows monthly calendar and reminders editor" loading="lazy" />
+              </button>
             </div>
             <div class="shot-caption">
-              <h3>Full-Screen Reminder Overlay</h3>
-              <p>Appears across your monitor when due so critical reminders are acknowledged or snoozed rather than buried in notifications.</p>
+              <h3>Desktop Calendar &amp; Editor</h3>
+              <p>Browse your monthly calendar, add or edit reminders directly from your PC, and choose target computers.</p>
+            </div>
+          </article>
+
+          <article class="shot-card">
+            <div class="shot-frame">
+              <button
+                type="button"
+                class="shot-zoom-btn"
+                data-zoom-src="./assets/screenshots/windows-reminder.png"
+                data-zoom-title="Full-Screen Reminder on Windows"
+                data-zoom-caption="Appears across your monitor when due so important tasks are completed or snoozed rather than missed."
+                aria-label="Enlarge Windows full-screen reminder screenshot"
+              >
+                <img src="./assets/screenshots/windows-reminder.png" alt="PCConnect full-screen reminder alert on Windows" loading="lazy" />
+              </button>
+            </div>
+            <div class="shot-caption">
+              <h3>Full-Screen Reminder Alert</h3>
+              <p>Appears across your monitor when due so important tasks are completed or snoozed rather than missed.</p>
             </div>
           </article>
         </div>

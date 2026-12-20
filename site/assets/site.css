@@ -382,21 +382,13 @@ code, pre, .mono {
   border-bottom: 1px solid var(--hero-border);
 }
 
-.hero-grid {
-  display: grid;
-  grid-template-columns: 1.08fr 0.92fr;
-  gap: 48px;
-  align-items: center;
+.hero-content {
+  max-width: 720px;
 }
 
 @media (max-width: 920px) {
   .hero {
     padding: 48px 0 56px;
-  }
-
-  .hero-grid {
-    grid-template-columns: 1fr;
-    gap: 36px;
   }
 }
 
@@ -427,7 +419,7 @@ code, pre, .mono {
   font-size: 1.12rem;
   line-height: 1.65;
   color: #CBD5E1;
-  max-width: 560px;
+  max-width: 640px;
 }
 
 .hero-cta {
@@ -449,73 +441,6 @@ code, pre, .mono {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-/* Mockup preview card in hero */
-.preview-window {
-  background: var(--surface);
-  color: var(--ink);
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
-}
-
-.preview-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 18px;
-  background: var(--track);
-  border-bottom: 1px solid var(--border);
-  font-size: 0.84rem;
-  font-weight: 600;
-}
-
-.preview-body {
-  padding: 18px;
-  display: grid;
-  gap: 14px;
-}
-
-.preview-device {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--ground);
-}
-
-.preview-commands {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
-.preview-cmd {
-  padding: 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  font-size: 0.82rem;
-  font-weight: 600;
-  text-align: center;
-}
-
-.preview-cmd.destructive {
-  border-color: #FECACA;
-  background: #FFF5F5;
-  color: var(--danger-ink);
-}
-
-.preview-reminder {
-  padding: 12px 14px;
-  border-radius: var(--radius-control);
-  background: var(--accent-tint);
-  border: 1px solid #A5F3FC;
-  font-size: 0.86rem;
 }
 
 /* Page Headers */
@@ -902,6 +827,128 @@ code, pre, .mono {
   max-height: 440px;
   border-radius: 8px;
   box-shadow: var(--shadow-md);
+}
+
+.shot-zoom-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: zoom-in;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  transition: transform 0.14s ease;
+}
+
+.shot-zoom-btn:hover {
+  transform: translateY(-2px);
+}
+
+.shot-zoom-btn:focus-visible,
+.qr-zoom-btn:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.35);
+  outline-offset: 3px;
+}
+
+.qr-zoom-btn {
+  appearance: none;
+  background: var(--ground);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px 6px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  cursor: zoom-in;
+  color: var(--ink-muted);
+  font-family: var(--sans);
+  font-size: 0.74rem;
+  font-weight: 600;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+}
+
+.qr-zoom-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.qr-zoom-btn img {
+  border-radius: 6px;
+  background: #FFFFFF;
+}
+
+/* Lightbox modal for QR code and screenshots */
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: rgba(11, 17, 32, 0.82);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.lightbox-dialog {
+  position: relative;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  padding: 22px 22px 18px;
+  max-width: min(94vw, 1040px);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.lightbox-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.lightbox-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.lightbox-img {
+  max-width: min(88vw, 980px);
+  max-height: calc(92vh - 120px);
+  width: auto;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.lightbox-img.is-qr {
+  width: min(320px, 76vw);
+  height: min(320px, 76vw);
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: #FFFFFF;
+  padding: 14px;
+}
+
+.lightbox-caption {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+  text-align: center;
+  max-width: 520px;
 }
 
 .shot-caption {

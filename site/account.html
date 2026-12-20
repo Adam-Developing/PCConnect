@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>My Account — PCConnect</title>
-  <meta name="description" content="Sign in to manage your PCConnect profile, paired PCs, active sessions, password, data export, and account deletion." />
+  <title>My Account - PCConnect</title>
+  <meta name="description" content="Sign in to manage your PCConnect profile, paired PCs, signed-in devices, password, data download, and account deletion." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
   <link rel="stylesheet" href="./assets/site.css" />
@@ -16,8 +16,8 @@
   <main>
     <section class="page-header">
       <div class="container">
-        <h1>Account &amp; Security</h1>
-        <p>Sign in to view paired PCs, revoke unrecognised sessions, change your password, export your data, or delete your account.</p>
+        <h1>My Account</h1>
+        <p>Sign in to view your computers, manage signed-in devices, change your password, download your data, or delete your account.</p>
       </div>
     </section>
 
@@ -62,18 +62,18 @@
             <div class="grid-3">
               <div>
                 <div class="data-row-meta">Username</div>
-                <div class="data-row-title" id="prof-username">—</div>
+                <div class="data-row-title" id="prof-username">-</div>
               </div>
               <div>
                 <div class="data-row-meta">Email</div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span class="data-row-title" id="prof-email">—</span>
-                  <span class="pill" id="prof-verified">—</span>
+                  <span class="data-row-title" id="prof-email">-</span>
+                  <span class="pill" id="prof-verified">-</span>
                 </div>
               </div>
               <div>
                 <div class="data-row-meta">Timezone</div>
-                <div class="data-row-title" id="prof-timezone">—</div>
+                <div class="data-row-title" id="prof-timezone">-</div>
               </div>
             </div>
           </div>
@@ -85,7 +85,7 @@
 
           <div class="card">
             <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
-              <h2 style="margin:0;font-size:1.25rem;">Active Sessions</h2>
+              <h2 style="margin:0;font-size:1.25rem;">Signed-In Devices</h2>
               <button type="button" id="btn-sign-out-all" class="btn btn-danger btn-sm">Sign Out Everywhere</button>
             </div>
             <div id="account-sessions-list" class="data-list"></div>
@@ -111,10 +111,10 @@
           </div>
 
           <div class="card">
-            <h2 style="margin:0 0 10px;font-size:1.25rem;">Data Export &amp; Account Deletion</h2>
-            <p style="margin-bottom:18px;">Download a complete JSON copy of your account profile, paired PCs, reminders, and recent commands, or schedule permanent deletion of your account.</p>
+            <h2 style="margin:0 0 10px;font-size:1.25rem;">Account Data &amp; Deletion</h2>
+            <p style="margin-bottom:18px;">Download a complete copy of your account details, paired PCs, reminders, and recent activity, or schedule permanent deletion of your account.</p>
             <div style="display:flex;flex-wrap:wrap;gap:12px;">
-              <button type="button" id="btn-export-data" class="btn btn-secondary">Download Account Data (JSON)</button>
+              <button type="button" id="btn-export-data" class="btn btn-secondary">Download My Account Data</button>
               <button type="button" id="btn-delete-account" class="btn btn-danger">Delete My Account</button>
             </div>
           </div>
