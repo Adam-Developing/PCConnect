@@ -157,14 +157,6 @@ public sealed class LegacyImporter(
                 after = row.Id;
 
                 var email = (row.Email ?? string.Empty).Trim();
-                var username = (row.Username ?? string.Empty).Trim();
-
-                if (username.Length == 0)
-                {
-                    await RecordExceptionAsync(target, "users", row.Id, "empty_username", null, ct);
-                    report.Count("users", imported: false);
-                    continue;
-                }
 
                 if (!Normalise.LooksLikeEmail(email))
                 {
@@ -188,10 +180,10 @@ public sealed class LegacyImporter(
                     var (firstName, lastName) = SplitPersonName(row.Name);
 
                     var userId = await target.ExecuteScalarAsync<long>(new CommandDefinition("""
-                        INSERT INTO users (email, email_normalised, username, username_normalised,
+                        INSERT INTO users (email, email_normalised,
                                            first_name, last_name, timezone, status, is_marketing_opt_in,
                                            created_at, legacy_user_id)
-                        VALUES (@Email, @EmailNormalised, @Username, @UsernameNormalised,
+                        VALUES (@Email, @EmailNormalised,
                                 @FirstName, @LastName, @Timezone, @Status, @Marketing, @CreatedAt, @LegacyId)
                         ON CONFLICT (legacy_user_id) WHERE legacy_user_id IS NOT NULL DO UPDATE
                             SET first_name = EXCLUDED.first_name,
@@ -203,8 +195,6 @@ public sealed class LegacyImporter(
                         {
                             Email = email,
                             EmailNormalised = Normalise.Email(email),
-                            Username = username,
-                            UsernameNormalised = Normalise.Username(username),
                             FirstName = firstName,
                             LastName = lastName,
                             Timezone = timezones.GetValueOrDefault(row.Id, options.DefaultTimezone),

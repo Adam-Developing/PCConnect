@@ -74,7 +74,7 @@ fun DevicesScreen(
             ) { isEmpty ->
         if (isEmpty) {
             NoDevicesYet(
-                username = state.profile?.username ?: state.profile?.fullName?.ifBlank { null } ?: "your account",
+                accountEmail = state.profile?.email ?: state.profile?.fullName?.ifBlank { null } ?: "your account",
                 onShareDownloadLink = onShareDownloadLink,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -188,7 +188,7 @@ private fun describeDevice(device: Device, showReminderCount: Boolean): String =
 /** Where a PC gets added, in the design's numbered-steps card. */
 @Composable
 private fun NoDevicesYet(
-    username: String,
+    accountEmail: String,
     onShareDownloadLink: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -217,7 +217,7 @@ private fun NoDevicesYet(
                 Text("No PCs yet", color = PcColors.Ink, style = PcType.Heading.copy(fontSize = 19.sp))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Install PCConnect on a Windows PC and sign in there as $username. " +
+                    "Install PCConnect on a Windows PC and sign in there as $accountEmail. " +
                         "The PC will appear here automatically.",
                     color = PcColors.InkSoft,
                     style = PcType.BodySmall,

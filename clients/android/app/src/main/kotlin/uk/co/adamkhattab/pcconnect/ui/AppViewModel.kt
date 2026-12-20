@@ -217,16 +217,17 @@ class AppViewModel(
 
     // ── session ──────────────────────────────────────────────────────────────
 
-    fun signIn(login: String, password: String) = launchWithMessage {
+    fun signIn(email: String, password: String) = launchWithMessage {
         AppLog.i(TAG, "Signing in")
-        api.login(login, password)
+        api.login(email, password)
         onSignedIn()
     }
 
-    fun register(username: String, email: String, password: String) = launchWithMessage {
+    fun register(firstName: String, lastName: String, email: String, password: String) = launchWithMessage {
         api.register(
             RegisterRequest(
-                username = username,
+                firstName = firstName,
+                lastName = lastName,
                 email = email,
                 password = password,
                 timezone = ZoneId.systemDefault().id,

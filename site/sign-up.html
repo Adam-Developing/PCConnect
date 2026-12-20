@@ -7,9 +7,9 @@
   <meta name="description" content="Create a free PCConnect account to control your Windows computers remotely and schedule full-screen desktop reminders." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=8" />
+  <link rel="stylesheet" href="./assets/site.css?v=9" />
   <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
-  <script src="./assets/site.js?v=8" defer></script>
+  <script src="./assets/site.js?v=9" defer></script>
 </head>
 <body data-page="signup">
   <header class="site-header" id="site-header"></header>
@@ -34,28 +34,20 @@
           <form id="signup-form" novalidate>
             <div class="field-grid-2">
               <div class="field">
-                <label for="firstName">First Name (optional)</label>
-                <input type="text" id="firstName" name="firstName" autocomplete="given-name" maxlength="128" placeholder="First name" />
+                <label for="firstName">First Name</label>
+                <input type="text" id="firstName" name="firstName" autocomplete="given-name" maxlength="128" required placeholder="First name" />
               </div>
 
               <div class="field">
-                <label for="lastName">Last Name (optional)</label>
-                <input type="text" id="lastName" name="lastName" autocomplete="family-name" maxlength="128" placeholder="Last name" />
+                <label for="lastName">Last Name</label>
+                <input type="text" id="lastName" name="lastName" autocomplete="family-name" maxlength="128" required placeholder="Last name" />
               </div>
             </div>
 
-            <div class="field-grid-2">
-              <div class="field">
-                <label for="username">Username</label>
-                <input type="text" id="username" name="username" autocomplete="username" minlength="3" maxlength="64" required placeholder="Username" />
-              </div>
-
-              <div class="field">
-                <label for="email">Email Address</label>
-                <input type="email" id="email" name="email" autocomplete="email" maxlength="320" required placeholder="you@example.com" />
-              </div>
+            <div class="field">
+              <label for="email">Email Address</label>
+              <input type="email" id="email" name="email" autocomplete="email" maxlength="320" required placeholder="you@example.com" />
             </div>
-            <div class="field-hint" style="margin-top:-6px;margin-bottom:14px;">You can sign in using either your username or your email address.</div>
 
             <div class="field-grid-2">
               <div class="field">

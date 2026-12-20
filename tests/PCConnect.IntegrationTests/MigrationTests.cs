@@ -242,13 +242,14 @@ public class MigrationTests(ApiFixture fixture) : IAsyncLifetime
         await target.OpenAsync();
 
         // ── users ────────────────────────────────────────────────────────────
-        var alice = await target.QuerySingleAsync<(long Id, string Email, string Username, string Status, string Timezone, bool Marketing)>("""
-            SELECT id, email_normalised, username_normalised, status, timezone, is_marketing_opt_in
+        var alice = await target.QuerySingleAsync<(long Id, string Email, string FirstName, string LastName, string Status, string Timezone, bool Marketing)>("""
+            SELECT id, email_normalised, first_name, last_name, status, timezone, is_marketing_opt_in
               FROM users WHERE legacy_user_id = 1
             """);
 
         alice.Email.ShouldBe("alice@example.com");   // lower-cased on the way in
-        alice.Username.ShouldBe("alice");
+        alice.FirstName.ShouldBe("Alice");
+        alice.LastName.ShouldBe("Example");
         alice.Status.ShouldBe(UserStatuses.Active);
         alice.Marketing.ShouldBeTrue();
 

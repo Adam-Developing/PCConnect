@@ -32,11 +32,10 @@ public sealed record Page<T>(IReadOnlyList<T> Items, string? NextCursor);
 // ── auth ─────────────────────────────────────────────────────────────────────
 
 public sealed record RegisterRequest(
-    string Username,
+    string FirstName,
+    string LastName,
     string Email,
     string Password,
-    string? FirstName = null,
-    string? LastName = null,
     string? Timezone = null,
     bool MarketingOptIn = false,
     string? CaptchaToken = null);
@@ -48,7 +47,7 @@ public sealed record RegisterRequest(
 /// sees the real password on that path (02 §6).
 /// </summary>
 public sealed record LoginRequest(
-    string Login,
+    string Email,
     string? Password = null,
     string? LegacyPasswordHash = null,
     string ClientKind = "mobile",
@@ -245,7 +244,6 @@ public sealed record UpdateReminderOccurrenceRequest(
 
 public sealed record ProfileResponse(
     string Id,
-    string Username,
     string Email,
     bool IsEmailVerified,
     string FirstName,

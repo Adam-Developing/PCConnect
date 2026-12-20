@@ -18,14 +18,14 @@ public class HarnessTests(ApiFixture fixture)
         var first = await fixture.RegisterUserAsync();
         var second = await fixture.RegisterUserAsync();
 
-        first.Username.ShouldNotBe(second.Username);
+        first.Email.ShouldNotBe(second.Email);
         first.Tokens.AccessToken.ShouldNotBe(second.Tokens.AccessToken);
 
         var firstProfile = await first.Client.GetFromJsonAsync<ProfileResponse>("/v2/account/profile");
         var secondProfile = await second.Client.GetFromJsonAsync<ProfileResponse>("/v2/account/profile");
 
-        firstProfile!.Username.ShouldBe(first.Username);
-        secondProfile!.Username.ShouldBe(second.Username);
+        firstProfile!.Email.ShouldBe(first.Email);
+        secondProfile!.Email.ShouldBe(second.Email);
         firstProfile.Id.ShouldNotBe(secondProfile.Id);
     }
 

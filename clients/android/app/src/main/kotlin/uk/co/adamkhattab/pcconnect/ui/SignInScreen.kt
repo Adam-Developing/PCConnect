@@ -40,12 +40,12 @@ fun SignInScreen(
     onSignIn: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var login by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var reveal by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
-    val canSubmit = login.isNotBlank() && password.isNotBlank() && !state.isLoading
+    val canSubmit = email.isNotBlank() && password.isNotBlank() && !state.isLoading
 
     Column(
         modifier
@@ -82,10 +82,10 @@ fun SignInScreen(
         Box(Modifier.height(28.dp))
 
         PcTextField(
-            value = login,
-            onValueChange = { login = it },
-            label = "Username or email",
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+            value = email,
+            onValueChange = { email = it },
+            label = "Email address",
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
         )
 
         Box(Modifier.height(14.dp))
@@ -119,7 +119,7 @@ fun SignInScreen(
 
         PrimaryButton(
             text = "Sign in",
-            onClick = { onSignIn(login.trim(), password) },
+            onClick = { onSignIn(email.trim(), password) },
             enabled = canSubmit,
             loading = state.isLoading,
         )

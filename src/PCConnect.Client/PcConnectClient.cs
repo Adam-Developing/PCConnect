@@ -110,12 +110,12 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
 
     // ── authentication ───────────────────────────────────────────────────────
 
-    public async Task<TokenPairResponse> LoginAsync(string login, string password, CancellationToken ct = default)
+    public async Task<TokenPairResponse> LoginAsync(string email, string password, CancellationToken ct = default)
     {
         // The client sends the plaintext over TLS. It does not hash: while a
         // client hashes, the hash *is* the password (S1-03).
         var pair = await SendAsync<TokenPairResponse>(HttpMethod.Post, "/v2/auth/login",
-            new LoginRequest(login, password, null, options.ClientKind, options.ClientVersion),
+            new LoginRequest(email, password, null, options.ClientKind, options.ClientVersion),
             authenticated: false, ct)
             ?? throw new InvalidOperationException("The server returned an empty login response.");
 

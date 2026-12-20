@@ -34,7 +34,7 @@ data class Page<T>(val items: List<T>, val nextCursor: String? = null)
 
 @Serializable
 data class LoginRequest(
-    val login: String,
+    val email: String,
     // The plaintext, over TLS. This app does not hash: while a client hashes,
     // the hash *is* the password (S1-03). The Java app it replaces computed a
     // SHA-256 in `LoginActivity.sha256Hash` and sent that.
@@ -46,11 +46,10 @@ data class LoginRequest(
 
 @Serializable
 data class RegisterRequest(
-    val username: String,
+    val firstName: String,
+    val lastName: String,
     val email: String,
     val password: String,
-    val firstName: String? = null,
-    val lastName: String? = null,
     val timezone: String? = null,
     val marketingOptIn: Boolean = false,
     val captchaToken: String? = null,
@@ -235,7 +234,6 @@ data class UpdateReminderOccurrenceRequest(
 @Serializable
 data class Profile(
     val id: String,
-    val username: String,
     val email: String,
     val isEmailVerified: Boolean,
     val firstName: String = "",

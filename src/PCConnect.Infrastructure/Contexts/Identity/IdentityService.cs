@@ -62,7 +62,7 @@ public sealed class IdentityService(
     /// A well-formed Argon2id hash of a value nobody holds. Verifying against it
     /// when the account does not exist keeps the "unknown user" and "wrong
     /// password" branches within the same order of magnitude, so response time is
-    /// not a username oracle (03 §2.5).
+    /// not an account oracle (03 §2.5).
     /// </summary>
     private readonly Lazy<string> _decoyHash = new(() => hasher.Hash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
 
@@ -70,17 +70,28 @@ public sealed class IdentityService(
 
     public async Task<TokenPairResponse> RegisterAsync(RegisterRequest request, RequestContext ctx, CancellationToken ct = default)
     {
-        var username = request.Username?.Trim() ?? string.Empty;
         var emailAddress = request.Email?.Trim() ?? string.Empty;
         var firstName = (request.FirstName ?? string.Empty).Trim();
         var lastName = (request.LastName ?? string.Empty).Trim();
 
         await captcha.VerifyOrThrowAsync(request.CaptchaToken, ctx.IpAddress, ct);
 
+        if (firstName.Length == 0)
+        {
+            throw AppException.Validation("First name is required.",
+                new ErrorDetail("firstName", "required"));
+        }
+
         if (firstName.Length > 128)
         {
             throw AppException.Validation("First name must be 128 characters or fewer.",
                 new ErrorDetail("firstName", "length"));
+        }
+
+        if (lastName.Length == 0)
+        {
+            throw AppException.Validation("Last name is required.",
+                new ErrorDetail("lastName", "required"));
         }
 
         if (lastName.Length > 128)
@@ -89,19 +100,13 @@ public sealed class IdentityService(
                 new ErrorDetail("lastName", "length"));
         }
 
-        if (username.Length is < 3 or > 64)
-        {
-            throw AppException.Validation("Username must be between 3 and 64 characters.",
-                new ErrorDetail("username", "length"));
-        }
-
         if (!Normalise.LooksLikeEmail(emailAddress) || emailAddress.Length > 320)
         {
             throw AppException.Validation("A valid email address is required.",
                 new ErrorDetail("email", "format"));
         }
 
-        PasswordPolicy.Validate(request.Password, username, emailAddress);
+        PasswordPolicy.Validate(request.Password, emailAddress, firstName, lastName);
         await AssertNotBreachedAsync(request.Password, ct);
 
         var timezone = Normalise.IanaTimeZoneOrDefault(request.Timezone, "Etc/UTC");
@@ -113,9 +118,9 @@ public sealed class IdentityService(
             try
             {
                 userId = await connection.ExecuteScalarAsync<long>(new CommandDefinition("""
-                    INSERT INTO users (email, email_normalised, username, username_normalised,
+                    INSERT INTO users (email, email_normalised,
                                        first_name, last_name, timezone, status, is_marketing_opt_in)
-                    VALUES (@Email, @EmailNormalised, @Username, @UsernameNormalised,
+                    VALUES (@Email, @EmailNormalised,
                             @FirstName, @LastName, @Timezone, @Status, @Marketing)
                     RETURNING id
                     """,
@@ -123,8 +128,6 @@ public sealed class IdentityService(
                     {
                         Email = emailAddress,
                         EmailNormalised = Normalise.Email(emailAddress),
-                        Username = username,
-                        UsernameNormalised = Normalise.Username(username),
                         FirstName = firstName,
                         LastName = lastName,
                         Timezone = timezone,
@@ -134,11 +137,8 @@ public sealed class IdentityService(
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
             {
-                // Deliberately the same message for either collision: telling the
-                // caller which one matched turns registration into an account
-                // enumeration endpoint.
                 throw AppException.Conflict(ErrorCodes.AccountExists,
-                    "An account with that username or email address already exists.");
+                    "An account with that email address already exists.");
             }
 
             await connection.ExecuteAsync(new CommandDefinition("""
@@ -181,11 +181,11 @@ public sealed class IdentityService(
 
     public async Task<TokenPairResponse> LoginAsync(LoginRequest request, RequestContext ctx, CancellationToken ct = default)
     {
-        var login = request.Login?.Trim() ?? string.Empty;
-        if (login.Length == 0)
+        var emailInput = request.Email?.Trim() ?? string.Empty;
+        if (emailInput.Length == 0)
         {
-            throw AppException.Validation("A username or email address is required.",
-                new ErrorDetail("login", "required"));
+            throw AppException.Validation("An email address is required.",
+                new ErrorDetail("email", "required"));
         }
 
         if (!ClientKinds.IsValid(request.ClientKind))
@@ -193,11 +193,12 @@ public sealed class IdentityService(
             throw AppException.Validation("Unknown clientKind.", new ErrorDetail("clientKind", "unsupported"));
         }
 
+        var normalisedEmail = Normalise.Email(emailInput);
         await limiter.ConsumeAsync(RateBudgets.LoginPerIp, ctx.IpAddress ?? "unknown", ct);
-        await limiter.ConsumeAsync(RateBudgets.LoginPerAccount, Normalise.Username(login), ct);
+        await limiter.ConsumeAsync(RateBudgets.LoginPerAccount, normalisedEmail, ct);
 
         await using var connection = await db.OpenAsync(ct);
-        var user = await FindUserByLoginAsync(connection, null, login, ct);
+        var user = await FindUserByEmailAsync(connection, null, emailInput, ct);
 
         if (user is null)
         {
@@ -237,7 +238,7 @@ public sealed class IdentityService(
         }
 
         await ClearFailedAttemptsAsync(user.Id, ct);
-        await limiter.ResetAsync(RateBudgets.LoginPerAccount, Normalise.Username(login), ct);
+        await limiter.ResetAsync(RateBudgets.LoginPerAccount, normalisedEmail, ct);
         await audit.WriteAsync(user.Id, SecurityEventNames.LoginSucceeded, true, ctx,
             new { clientKind = request.ClientKind, legacy = verification.UsedLegacyPath }, ct);
 
@@ -255,13 +256,13 @@ public sealed class IdentityService(
     /// </summary>
     public async Task<long> VerifyCredentialsAsync(LoginRequest request, RequestContext ctx, CancellationToken ct = default)
     {
-        var login = request.Login?.Trim() ?? string.Empty;
+        var emailInput = request.Email?.Trim() ?? string.Empty;
 
         await limiter.ConsumeAsync(RateBudgets.LoginPerIp, ctx.IpAddress ?? "unknown", ct);
-        await limiter.ConsumeAsync(RateBudgets.LoginPerAccount, Normalise.Username(login), ct);
+        await limiter.ConsumeAsync(RateBudgets.LoginPerAccount, Normalise.Email(emailInput), ct);
 
         await using var connection = await db.OpenAsync(ct);
-        var user = await FindUserByLoginAsync(connection, null, login, ct);
+        var user = await FindUserByEmailAsync(connection, null, emailInput, ct);
 
         if (user is null)
         {
@@ -635,7 +636,7 @@ public sealed class IdentityService(
 
         // The same policy module as registration and reset. S1-10 was that this
         // call did not exist on the change path.
-        PasswordPolicy.Validate(request.NewPassword, user.Username, user.Email);
+        PasswordPolicy.Validate(request.NewPassword, user.Email, user.FirstName, user.LastName);
         await AssertNotBreachedAsync(request.NewPassword, ct);
 
         await ApplyNewPasswordAsync(userId, request.NewPassword, SecurityEventNames.PasswordChanged, ctx, ct);
@@ -705,7 +706,7 @@ public sealed class IdentityService(
         var user = await LoadUserAsync(connection, null, challenge.UserId, ct)
             ?? throw AppException.Unauthorized(ErrorCodes.AuthChallengeInvalid, "That reset link is no longer valid.");
 
-        PasswordPolicy.Validate(newPassword, user.Username, user.Email);
+        PasswordPolicy.Validate(newPassword, user.Email, user.FirstName, user.LastName);
         await AssertNotBreachedAsync(newPassword, ct);
 
         await connection.ExecuteAsync(new CommandDefinition(
@@ -1025,11 +1026,11 @@ public sealed class IdentityService(
         };
     }
 
-    /// <summary>Used by the legacy shim, which identifies an account by the login it was given.</summary>
-    public async Task<long?> FindUserIdByLoginAsync(string login, CancellationToken ct = default)
+    /// <summary>Used by the legacy shim, which identifies an account by email address.</summary>
+    public async Task<long?> FindUserIdByEmailAsync(string emailAddress, CancellationToken ct = default)
     {
         await using var connection = await db.OpenAsync(ct);
-        var user = await FindUserByLoginAsync(connection, null, login.Trim(), ct);
+        var user = await FindUserByEmailAsync(connection, null, emailAddress.Trim(), ct);
         return user?.Id;
     }
 
@@ -1043,7 +1044,7 @@ public sealed class IdentityService(
     public async Task<ProfileResponse> UpdateProfileAsync(long userId, UpdateProfileRequest request, CancellationToken ct = default)
     {
         if (request.Timezone is not null &&
-            Normalise.IanaTimeZoneOrDefault(request.Timezone, " ") == " ")
+            Normalise.IanaTimeZoneOrDefault(request.Timezone, "\0") == "\0")
         {
             throw AppException.Unprocessable(ErrorCodes.ReminderTimezoneInvalid,
                 $"'{request.Timezone}' is not a known IANA timezone.");
@@ -1051,10 +1052,20 @@ public sealed class IdentityService(
 
         var firstName = request.FirstName?.Trim();
         var lastName = request.LastName?.Trim();
+        if (firstName is { Length: 0 })
+        {
+            throw AppException.Validation("First name is required.",
+                new ErrorDetail("firstName", "required"));
+        }
         if (firstName is { Length: > 128 })
         {
             throw AppException.Validation("First name must be 128 characters or fewer.",
                 new ErrorDetail("firstName", "length"));
+        }
+        if (lastName is { Length: 0 })
+        {
+            throw AppException.Validation("Last name is required.",
+                new ErrorDetail("lastName", "required"));
         }
         if (lastName is { Length: > 128 })
         {
@@ -1121,7 +1132,7 @@ public sealed class IdentityService(
 
     internal const string UserSelectSql = """
         SELECT u.id AS Id, u.public_id AS PublicId, u.email AS Email, u.email_normalised AS EmailNormalised,
-               u.is_email_verified AS IsEmailVerified, u.username AS Username,
+               u.is_email_verified AS IsEmailVerified,
                u.first_name AS FirstName, u.last_name AS LastName,
                u.timezone AS Timezone, u.locale AS Locale, u.status AS Status,
                u.is_marketing_opt_in AS IsMarketingOptIn, u.created_at AS CreatedAt, u.deleted_at AS DeletedAt,
@@ -1135,19 +1146,23 @@ public sealed class IdentityService(
         await connection.QuerySingleOrDefaultAsync<UserRow>(new CommandDefinition(
             UserSelectSql + " WHERE u.id = @Id", new { Id = userId }, tx, cancellationToken: ct));
 
-    private static async Task<UserRow?> FindUserByLoginAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string login, CancellationToken ct)
+    private static async Task<UserRow?> FindUserByEmailAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string emailInput, CancellationToken ct)
     {
-        var normalised = Normalise.LooksLikeEmail(login) ? Normalise.Email(login) : Normalise.Username(login);
+        if (!Normalise.LooksLikeEmail(emailInput))
+        {
+            return null;
+        }
+
+        var normalised = Normalise.Email(emailInput);
         return await connection.QuerySingleOrDefaultAsync<UserRow>(new CommandDefinition(
             UserSelectSql + """
-             WHERE (u.username_normalised = @Value OR u.email_normalised = @Value)
+             WHERE u.email_normalised = @Email
                AND u.deleted_at IS NULL
-            """, new { Value = normalised }, tx, cancellationToken: ct));
+            """, new { Email = normalised }, tx, cancellationToken: ct));
     }
 
     public static ProfileResponse ToProfile(UserRow user) => new(
         user.PublicId.ToString(),
-        user.Username,
         user.Email,
         user.IsEmailVerified,
         user.FirstName,
@@ -1207,7 +1222,7 @@ public sealed class IdentityService(
     }
 
     private static AppException InvalidCredentials() =>
-        AppException.Unauthorized(ErrorCodes.AuthInvalidCredentials, "That username or password is not correct.");
+        AppException.Unauthorized(ErrorCodes.AuthInvalidCredentials, "That email address or password is not correct.");
 
     private static bool FixedTimeEquals(string a, string b) =>
         CryptographicOperations.FixedTimeEquals(
@@ -1223,15 +1238,14 @@ public sealed class IdentityService(
         public string Email { get; init; } = string.Empty;
         public string EmailNormalised { get; init; } = string.Empty;
         public bool IsEmailVerified { get; init; }
-        public string Username { get; init; } = string.Empty;
         public string FirstName { get; init; } = string.Empty;
         public string LastName { get; init; } = string.Empty;
-        public string FullNameOrUsername
+        public string FullNameOrEmail
         {
             get
             {
                 var combined = $"{FirstName} {LastName}".Trim();
-                return combined.Length > 0 ? combined : Username;
+                return combined.Length > 0 ? combined : Email;
             }
         }
         public string Timezone { get; init; } = "Etc/UTC";

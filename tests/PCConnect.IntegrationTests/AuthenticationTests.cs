@@ -19,7 +19,9 @@ public class AuthenticationTests(ApiFixture fixture)
 
         user.Tokens.TokenType.ShouldBe("Bearer");
         user.Tokens.ExpiresInSeconds.ShouldBe(900);
-        user.Tokens.User!.Username.ShouldBe(user.Username);
+        user.Tokens.User!.Email.ShouldBe(user.Email);
+        user.Tokens.User.FirstName.ShouldBe("Test");
+        user.Tokens.User.LastName.ShouldBe("User");
         user.Tokens.Scopes.ShouldContain(Scopes.CommandIssue);
         user.Tokens.Scopes.ShouldNotContain(Scopes.CommandReceive);
     }
@@ -30,41 +32,42 @@ public class AuthenticationTests(ApiFixture fixture)
         var client = fixture.CreateClient(ApiFixture.FreshIp());
 
         var response = await client.PostAsJsonAsync("/v2/auth/register",
-            new RegisterRequest("shortpw", "shortpw@example.test", "short"));
+            new RegisterRequest("Test", "User", "shortpw@example.test", "short"));
 
         response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
         (await ApiFixture.ErrorCodeAsync(response)).ShouldBe(ErrorCodes.AuthPasswordPolicy);
     }
 
     [Fact]
-    public async Task Registration_does_not_reveal_which_identifier_already_exists()
+    public async Task Registration_requires_first_and_last_name_and_refuses_duplicate_email()
     {
         var existing = await fixture.RegisterUserAsync();
         var client = fixture.CreateClient(ApiFixture.FreshIp());
 
-        var sameUsername = await client.PostAsJsonAsync("/v2/auth/register",
-            new RegisterRequest(existing.Username, "different@example.test", "correct-horse-battery-staple"));
+        var missingFirst = await client.PostAsJsonAsync("/v2/auth/register",
+            new RegisterRequest("", "User", $"new{Guid.NewGuid():N}@example.test", "correct-horse-battery-staple"));
+        missingFirst.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var missingLast = await client.PostAsJsonAsync("/v2/auth/register",
+            new RegisterRequest("Test", "", $"new{Guid.NewGuid():N}@example.test", "correct-horse-battery-staple"));
+        missingLast.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
         var sameEmail = await client.PostAsJsonAsync("/v2/auth/register",
-            new RegisterRequest($"different{Guid.NewGuid():N}"[..20], existing.Email, "correct-horse-battery-staple"));
-
-        // Identical status and code either way: otherwise registration becomes
-        // an account enumeration endpoint.
-        sameUsername.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            new RegisterRequest("Test", "User", existing.Email, "correct-horse-battery-staple"));
         sameEmail.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await ApiFixture.ErrorCodeAsync(sameUsername)).ShouldBe(await ApiFixture.ErrorCodeAsync(sameEmail));
+        (await ApiFixture.ErrorCodeAsync(sameEmail)).ShouldBe(ErrorCodes.AccountExists);
     }
 
     [Fact]
-    public async Task Login_works_by_username_or_email_and_is_case_insensitive()
+    public async Task Login_works_by_email_and_is_case_insensitive()
     {
         var user = await fixture.RegisterUserAsync();
         var client = fixture.CreateClient(ApiFixture.FreshIp());
 
-        foreach (var login in new[] { user.Username, user.Username.ToUpperInvariant(), user.Email, user.Email.ToUpperInvariant() })
+        foreach (var email in new[] { user.Email, user.Email.ToUpperInvariant() })
         {
             var response = await client.PostAsJsonAsync("/v2/auth/login",
-                new LoginRequest(login, user.Password, null, "mobile", "test"));
+                new LoginRequest(email, user.Password, null, "mobile", "test"));
 
             response.StatusCode.ShouldBe(HttpStatusCode.OK);
         }
@@ -77,10 +80,10 @@ public class AuthenticationTests(ApiFixture fixture)
         var client = fixture.CreateClient(ApiFixture.FreshIp());
 
         var wrongPassword = await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest(user.Username, "definitely-not-the-password", null, "mobile", "test"));
+            new LoginRequest(user.Email, "definitely-not-the-password", null, "mobile", "test"));
 
         var unknownAccount = await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest($"nobody{Guid.NewGuid():N}", "definitely-not-the-password", null, "mobile", "test"));
+            new LoginRequest($"nobody{Guid.NewGuid():N}@example.test", "definitely-not-the-password", null, "mobile", "test"));
 
         wrongPassword.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         unknownAccount.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
@@ -99,8 +102,8 @@ public class AuthenticationTests(ApiFixture fixture)
             SELECT c.algo, c.password_hash
               FROM user_credentials c
               JOIN users u ON u.id = c.user_id
-             WHERE u.username_normalised = @Username
-            """, new { Username = user.Username.ToLowerInvariant() });
+             WHERE u.email_normalised = @Email
+            """, new { Email = user.Email.ToLowerInvariant() });
 
         credential.Algo.ShouldBe(PasswordAlgorithms.Argon2id);
         credential.PasswordHash.ShouldStartWith("$argon2id$v=19$m=19456,t=2,p=1$");
@@ -146,9 +149,9 @@ public class AuthenticationTests(ApiFixture fixture)
                SET revoked_at = now() - interval '31 seconds'
               FROM users u
              WHERE r.user_id = u.id
-               AND u.username_normalised = @Username
+               AND u.email_normalised = @Email
                AND r.revoked_reason = 'rotated'
-            """, new { Username = user.Username.ToLowerInvariant() });
+            """, new { Email = user.Email.ToLowerInvariant() });
 
         // The old link is presented again: a copy leaked and both parties are
         // now walking the chain (03 §2.4).
@@ -166,16 +169,16 @@ public class AuthenticationTests(ApiFixture fixture)
         var live = await connection.ExecuteScalarAsync<long>("""
             SELECT count(*) FROM refresh_tokens r
               JOIN users u ON u.id = r.user_id
-             WHERE u.username_normalised = @Username AND r.revoked_at IS NULL
-            """, new { Username = user.Username.ToLowerInvariant() });
+             WHERE u.email_normalised = @Email AND r.revoked_at IS NULL
+            """, new { Email = user.Email.ToLowerInvariant() });
 
         live.ShouldBe(0);
 
         var reuseRecorded = await connection.ExecuteScalarAsync<long>("""
             SELECT count(*) FROM security_events e
               JOIN users u ON u.id = e.user_id
-             WHERE u.username_normalised = @Username AND e.event = 'token.reuse_detected'
-            """, new { Username = user.Username.ToLowerInvariant() });
+             WHERE u.email_normalised = @Email AND e.event = 'token.reuse_detected'
+            """, new { Email = user.Email.ToLowerInvariant() });
 
         // At least one: every subsequent presentation of any link in a revoked
         // family is itself a reuse, and each one is recorded.
@@ -189,7 +192,7 @@ public class AuthenticationTests(ApiFixture fixture)
         var client = fixture.CreateClient(ApiFixture.FreshIp());
 
         var second = await (await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest(user.Username, user.Password, null, "web", "test")))
+            new LoginRequest(user.Email, user.Password, null, "web", "test")))
             .Content.ReadFromJsonAsync<TokenPairResponse>();
 
         await client.PostAsJsonAsync("/v2/auth/logout", new LogoutRequest(user.Tokens.RefreshToken));
@@ -218,11 +221,11 @@ public class AuthenticationTests(ApiFixture fixture)
             .StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 
         (await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest(user.Username, newPassword, null, "mobile", "test")))
+            new LoginRequest(user.Email, newPassword, null, "mobile", "test")))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
         (await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest(user.Username, user.Password, null, "mobile", "test")))
+            new LoginRequest(user.Email, user.Password, null, "mobile", "test")))
             .StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
 
@@ -268,13 +271,13 @@ public class AuthenticationTests(ApiFixture fixture)
         await connection.ExecuteAsync("""
             UPDATE user_credentials
                SET algo = 'legacy_sha256_unsalted', password_hash = @Hash, must_rehash = true
-             WHERE user_id = (SELECT id FROM users WHERE username_normalised = @Username)
+             WHERE user_id = (SELECT id FROM users WHERE email_normalised = @Email)
             """,
-            new { Hash = Normalise.Sha256Hex(user.Password), Username = user.Username.ToLowerInvariant() });
+            new { Hash = Normalise.Sha256Hex(user.Password), Email = user.Email.ToLowerInvariant() });
 
         // An installed client sends the pre-hash. It authenticates...
         var legacyLogin = await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest(user.Username, null, Normalise.Sha256Hex(user.Password), "legacy", "v1"));
+            new LoginRequest(user.Email, null, Normalise.Sha256Hex(user.Password), "legacy", "v1"));
 
         legacyLogin.StatusCode.ShouldBe(HttpStatusCode.OK);
 
@@ -282,29 +285,29 @@ public class AuthenticationTests(ApiFixture fixture)
         // never sees the real password.
         var algoAfterLegacy = await connection.ExecuteScalarAsync<string>("""
             SELECT algo FROM user_credentials
-             WHERE user_id = (SELECT id FROM users WHERE username_normalised = @Username)
-            """, new { Username = user.Username.ToLowerInvariant() });
+             WHERE user_id = (SELECT id FROM users WHERE email_normalised = @Email)
+            """, new { Email = user.Email.ToLowerInvariant() });
 
         algoAfterLegacy.ShouldBe(PasswordAlgorithms.LegacySha256Unsalted);
 
         // An updated client sends the plaintext, and the account is upgraded.
         var modernLogin = await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest(user.Username, user.Password, null, "mobile", "8.0.0"));
+            new LoginRequest(user.Email, user.Password, null, "mobile", "8.0.0"));
 
         modernLogin.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         var algoAfterUpgrade = await connection.ExecuteScalarAsync<string>("""
             SELECT algo FROM user_credentials
-             WHERE user_id = (SELECT id FROM users WHERE username_normalised = @Username)
-            """, new { Username = user.Username.ToLowerInvariant() });
+             WHERE user_id = (SELECT id FROM users WHERE email_normalised = @Email)
+            """, new { Email = user.Email.ToLowerInvariant() });
 
         algoAfterUpgrade.ShouldBe(PasswordAlgorithms.Argon2id);
 
         var upgradeRecorded = await connection.ExecuteScalarAsync<long>("""
             SELECT count(*) FROM security_events e
               JOIN users u ON u.id = e.user_id
-             WHERE u.username_normalised = @Username AND e.event = 'password.upgraded'
-            """, new { Username = user.Username.ToLowerInvariant() });
+             WHERE u.email_normalised = @Email AND e.event = 'password.upgraded'
+            """, new { Email = user.Email.ToLowerInvariant() });
 
         upgradeRecorded.ShouldBe(1);
     }
@@ -318,7 +321,7 @@ public class AuthenticationTests(ApiFixture fixture)
         // The account is Argon2id from registration. The stored hash is no
         // longer a working credential, which is the whole point of the change.
         var response = await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest(user.Username, null, Normalise.Sha256Hex(user.Password), "legacy", "v1"));
+            new LoginRequest(user.Email, null, Normalise.Sha256Hex(user.Password), "legacy", "v1"));
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -336,7 +339,7 @@ public class AuthenticationTests(ApiFixture fixture)
         for (var i = 0; i < 8; i++)
         {
             var response = await client.PostAsJsonAsync("/v2/auth/login",
-                new LoginRequest(user.Username, $"wrong-{i}", null, "mobile", "test"));
+                new LoginRequest(user.Email, $"wrong-{i}", null, "mobile", "test"));
             statuses.Add(response.StatusCode);
 
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -355,7 +358,7 @@ public class AuthenticationTests(ApiFixture fixture)
         var user = await fixture.RegisterUserAsync();
         var client = fixture.CreateClient(ApiFixture.FreshIp());
 
-        await client.PostAsJsonAsync("/v2/auth/login", new LoginRequest(user.Username, user.Password, null, "web", "1.0"));
+        await client.PostAsJsonAsync("/v2/auth/login", new LoginRequest(user.Email, user.Password, null, "web", "1.0"));
 
         var sessions = await user.Client.GetFromJsonAsync<Page<SessionResponse>>("/v2/account/sessions");
 

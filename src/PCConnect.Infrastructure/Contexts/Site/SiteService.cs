@@ -34,9 +34,9 @@ public sealed class SiteService(Db db, RateLimiter limiter, ICaptchaVerifier cap
                 new ErrorDetail("firstName", "length"));
         }
 
-        if (lastName.Length > 128)
+        if (lastName.Length is 0 or > 128)
         {
-            throw AppException.Validation("Last name must be 128 characters or fewer.",
+            throw AppException.Validation("Please provide your last name (up to 128 characters).",
                 new ErrorDetail("lastName", "length"));
         }
 

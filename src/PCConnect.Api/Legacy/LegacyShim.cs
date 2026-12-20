@@ -70,7 +70,7 @@ public static class LegacyShim
                 Deprecate(http);
 
                 var form = await http.Request.ReadFormAsync(ct);
-                var username = form["loginUsername"].FirstOrDefault() ?? string.Empty;
+                var emailInput = form["loginUsername"].FirstOrDefault() ?? string.Empty;
                 var password = form["loginPassword"].FirstOrDefault() ?? string.Empty;
 
                 try
@@ -79,8 +79,8 @@ public static class LegacyShim
                     // is routed down the legacy verification path. That path can
                     // authenticate but can never upgrade the stored hash (02 §6).
                     var request = Normalise.LooksLikeLegacyHash(password)
-                        ? new LoginRequest(username, null, password, ClientKinds.Legacy, "v1")
-                        : new LoginRequest(username, password, null, ClientKinds.Legacy, "v1");
+                        ? new LoginRequest(emailInput, null, password, ClientKinds.Legacy, "v1")
+                        : new LoginRequest(emailInput, password, null, ClientKinds.Legacy, "v1");
 
                     var ctx = http.RequestContext();
 

@@ -81,10 +81,10 @@ class PcConnectApi(
     suspend fun register(request: RegisterRequest): TokenPair =
         post<RegisterRequest, TokenPair>("/v2/auth/register", request, authenticated = false).also(::adopt)
 
-    suspend fun login(login: String, password: String): TokenPair =
+    suspend fun login(email: String, password: String): TokenPair =
         post<LoginRequest, TokenPair>(
             "/v2/auth/login",
-            LoginRequest(login = login, password = password, clientKind = "mobile", clientVersion = clientVersion),
+            LoginRequest(email = email, password = password, clientKind = "mobile", clientVersion = clientVersion),
             authenticated = false,
         ).also(::adopt)
 

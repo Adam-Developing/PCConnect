@@ -33,13 +33,13 @@ public class LegacyShimTests(ApiFixture fixture)
         await connection.ExecuteAsync("""
             UPDATE user_credentials
                SET algo = 'legacy_sha256_unsalted', password_hash = @Hash, must_rehash = true
-             WHERE user_id = (SELECT id FROM users WHERE username_normalised = @Username)
+             WHERE user_id = (SELECT id FROM users WHERE email_normalised = @Email)
             """,
-            new { Hash = Normalise.Sha256Hex(user.Password), Username = user.Username.ToLowerInvariant() });
+            new { Hash = Normalise.Sha256Hex(user.Password), Email = user.Email.ToLowerInvariant() });
 
         var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["loginUsername"] = user.Username,
+            ["loginUsername"] = user.Email,
             ["loginPassword"] = Normalise.Sha256Hex(user.Password),
         });
 
@@ -169,9 +169,9 @@ public class LegacyShimTests(ApiFixture fixture)
             SELECT c.command_type, c.issued_by_client, c.expires_at, c.issued_at
               FROM commands c
               JOIN users u ON u.id = c.issued_by_user_id
-             WHERE u.username_normalised = @Username
+             WHERE u.email_normalised = @Email
              ORDER BY c.id DESC LIMIT 1
-            """, new { Username = user.Username.ToLowerInvariant() });
+            """, new { Email = user.Email.ToLowerInvariant() });
 
         // The shim does not get a weaker command model — a v1 client's shutdown
         // expires like any other, and is attributable.
@@ -196,8 +196,8 @@ public class LegacyShimTests(ApiFixture fixture)
         var events = await connection.ExecuteScalarAsync<long>("""
             SELECT count(*) FROM security_events e
               JOIN users u ON u.id = e.user_id
-             WHERE u.username_normalised = @Username AND e.event = 'legacy.auto_pair'
-            """, new { Username = user.Username.ToLowerInvariant() });
+             WHERE u.email_normalised = @Email AND e.event = 'legacy.auto_pair'
+            """, new { Email = user.Email.ToLowerInvariant() });
 
         events.ShouldBeGreaterThanOrEqualTo(1);
     }
@@ -328,7 +328,7 @@ public class LegacyShimTests(ApiFixture fixture)
         var apiKey = (await (await legacyClient.PostAsync("/api/login.php",
             new FormUrlEncodedContent(new Dictionary<string, string>
             {
-                ["loginUsername"] = user.Username,
+                ["loginUsername"] = user.Email,
                 ["loginPassword"] = user.Password,
             }))).Content.ReadAsStringAsync()).Trim();
 
@@ -360,7 +360,7 @@ public class LegacyShimTests(ApiFixture fixture)
         // which upgrades the stored hash to Argon2id.
         var modern = fixture.CreateClient(ApiFixture.FreshIp());
         (await modern.PostAsJsonAsync("/v2/auth/login",
-            new PCConnect.Core.Contracts.LoginRequest(user.Username, user.Password, null, "mobile", "8.0.0")))
+            new PCConnect.Core.Contracts.LoginRequest(user.Email, user.Password, null, "mobile", "8.0.0")))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
         // Every credential minted while the account was on the weaker hash dies

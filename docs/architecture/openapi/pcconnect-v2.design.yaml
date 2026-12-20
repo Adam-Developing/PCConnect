@@ -73,13 +73,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [identifier]
+              required: [email]
               properties:
-                identifier:
+                email:
                   type: string
+                  format: email
                   maxLength: 320
-                  description: Username or email
-                  examples: ["alex", "alex@example.com"]
+                  description: Account email address
+                  examples: ["alex@example.com"]
                 password:
                   type: string
                   minLength: 1
@@ -997,13 +998,13 @@ components:
 
     Profile:
       type: object
-      required: [id, username, email, timezone]
+      required: [id, email, firstName, lastName, timezone]
       properties:
         id: { $ref: '#/components/schemas/Uuid' }
-        username: { type: string }
         email: { type: string, format: email }
         isEmailVerified: { type: boolean }
-        displayName: { type: string }
+        firstName: { type: string }
+        lastName: { type: string }
         timezone: { type: string }
         locale: { type: string }
         marketingOptIn: { type: boolean }

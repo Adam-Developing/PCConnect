@@ -52,15 +52,14 @@ public class KeyRotationTests(ApiFixture fixture)
         var email = $"{name}@example.test";
 
         var userId = await connection.ExecuteScalarAsync<long>("""
-            INSERT INTO users (public_id, username, username_normalised, email, email_normalised,
+            INSERT INTO users (public_id, email, email_normalised, first_name, last_name,
                                timezone, dek_wrapped, dek_kek_id)
-            VALUES (uuidv7(), @Name, lower(@Name), @Email, lower(@Email),
+            VALUES (uuidv7(), @Email, lower(@Email), 'Rotation', 'User',
                     'Europe/London', @Wrapped, @KekId)
             RETURNING id
             """,
             new
             {
-                Name = name,
                 Email = email,
                 Wrapped = wrapped,
                 KekId = kekId,

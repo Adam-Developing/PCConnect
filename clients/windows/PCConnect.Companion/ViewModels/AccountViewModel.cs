@@ -65,7 +65,7 @@ public partial class AccountViewModel(
         FirstName = profile.FirstName;
         LastName = profile.LastName;
         var fullName = $"{profile.FirstName} {profile.LastName}".Trim();
-        DisplayName = fullName.Length > 0 ? fullName : profile.Username;
+        DisplayName = fullName.Length > 0 ? fullName : profile.Email;
         OnPropertyChanged(nameof(Initials));
         Email = profile.Email;
         Timezone = profile.Timezone;

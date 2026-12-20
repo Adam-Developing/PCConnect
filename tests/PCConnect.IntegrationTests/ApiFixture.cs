@@ -90,11 +90,10 @@ public sealed class ApiFixture : WebApplicationFactory<ApiEntryPoint>, IAsyncLif
         // the same millisecond.
         var suffix = Guid.NewGuid().ToString("N")[..10];
         var credentials = new RegisterRequest(
-            $"user{suffix}",
-            $"user{suffix}@example.test",
-            password ?? "correct-horse-battery-staple",
             "Test",
             "User",
+            $"user{suffix}@example.test",
+            password ?? "correct-horse-battery-staple",
             "Europe/London");
 
         var client = CreateClient(FreshIp());
@@ -103,7 +102,7 @@ public sealed class ApiFixture : WebApplicationFactory<ApiEntryPoint>, IAsyncLif
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
 
-        return new TestUser(credentials.Username, credentials.Email, credentials.Password, tokens, client);
+        return new TestUser(credentials.Email, credentials.Password, tokens, client);
     }
 
     /// <summary>Provisions a device end to end and returns a client carrying its device token.</summary>
@@ -191,7 +190,7 @@ public sealed class ApiFixture : WebApplicationFactory<ApiEntryPoint>, IAsyncLif
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 }
 
-public sealed record TestUser(string Username, string Email, string Password, TokenPairResponse Tokens, HttpClient Client);
+public sealed record TestUser(string Email, string Password, TokenPairResponse Tokens, HttpClient Client);
 
 public sealed record TestDevice(string DeviceId, string DeviceSecret, TokenPairResponse Tokens, HttpClient Client);
 

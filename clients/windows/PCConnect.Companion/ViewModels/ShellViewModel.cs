@@ -37,7 +37,7 @@ public partial class ShellViewModel(
     private string _statusMessage = string.Empty;
 
     [ObservableProperty]
-    private string _login = string.Empty;
+    private string _email = string.Empty;
 
     [ObservableProperty]
     private string _updateNotice = string.Empty;
@@ -264,9 +264,9 @@ public partial class ShellViewModel(
     {
         var password = parameter as string ?? string.Empty;
 
-        if (string.IsNullOrWhiteSpace(Login) || password.Length == 0)
+        if (string.IsNullOrWhiteSpace(Email) || password.Length == 0)
         {
-            StatusMessage = "Enter your username and password.";
+            StatusMessage = "Enter your email address and password.";
             return;
         }
 
@@ -277,7 +277,7 @@ public partial class ShellViewModel(
         {
             // The plaintext goes over TLS. This client does not hash it: while a
             // client hashes, the hash is the password (S1-03).
-            await api.LoginAsync(Login.Trim(), password);
+            await api.LoginAsync(Email.Trim(), password);
             await OnSignedInAsync();
         }
         catch (PcConnectApiException ex)

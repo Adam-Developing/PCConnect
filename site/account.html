@@ -7,8 +7,8 @@
   <meta name="description" content="Sign in to manage your PCConnect profile, paired PCs, signed-in devices, password, data download, and account deletion." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=8" />
-  <script src="./assets/site.js?v=8" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=9" />
+  <script src="./assets/site.js?v=9" defer></script>
 </head>
 <body data-page="account">
   <header class="site-header" id="site-header"></header>
@@ -35,7 +35,7 @@
               </div>
               <div>
                 <h2 style="margin:0;font-size:1.22rem;">Sign In</h2>
-                <div style="font-size:0.84rem;color:var(--ink-muted);">Use your PCConnect username or email</div>
+                <div style="font-size:0.84rem;color:var(--ink-muted);">Use your PCConnect email address</div>
               </div>
             </div>
 
@@ -43,8 +43,8 @@
 
             <form id="account-login-form" novalidate>
               <div class="field">
-                <label for="loginIdentifier">Username or Email Address</label>
-                <input type="text" id="loginIdentifier" autocomplete="username" required placeholder="Username or email" />
+                <label for="loginEmail">Email Address</label>
+                <input type="email" id="loginEmail" autocomplete="email" required placeholder="you@example.com" />
               </div>
 
               <div class="field">
@@ -77,10 +77,10 @@
                 <button type="button" id="btn-sign-out" class="btn btn-secondary btn-sm">Sign Out</button>
               </div>
             </div>
-            <div class="grid-3">
+            <div class="grid-2">
               <div class="stat-tile">
-                <div class="data-row-meta">Username</div>
-                <div class="data-row-title" id="prof-username">-</div>
+                <div class="data-row-meta">Name</div>
+                <div class="data-row-title" id="prof-name">-</div>
               </div>
               <div class="stat-tile">
                 <div class="data-row-meta">Email</div>
@@ -90,21 +90,17 @@
                   <button type="button" id="btn-resend-verify" class="btn btn-secondary btn-sm hidden" style="padding:3px 9px;font-size:0.76rem;">Resend Email</button>
                 </div>
               </div>
-              <div class="stat-tile">
-                <div class="data-row-meta">Name</div>
-                <div class="data-row-title" id="prof-name">-</div>
-              </div>
             </div>
 
             <form id="edit-profile-form" class="hidden" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);">
               <div class="field-grid-2">
                 <div class="field" style="margin-bottom:12px;">
                   <label for="profileFirstName">First Name</label>
-                  <input type="text" id="profileFirstName" autocomplete="given-name" maxlength="128" placeholder="First name" />
+                  <input type="text" id="profileFirstName" autocomplete="given-name" maxlength="128" required placeholder="First name" />
                 </div>
                 <div class="field" style="margin-bottom:12px;">
                   <label for="profileLastName">Last Name</label>
-                  <input type="text" id="profileLastName" autocomplete="family-name" maxlength="128" placeholder="Last name" />
+                  <input type="text" id="profileLastName" autocomplete="family-name" maxlength="128" required placeholder="Last name" />
                 </div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">

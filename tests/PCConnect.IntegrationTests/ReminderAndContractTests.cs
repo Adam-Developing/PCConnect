@@ -57,9 +57,9 @@ public class ReminderTests(ApiFixture fixture)
 
         var keys = (await connection.QueryAsync<byte[]>("""
             SELECT dek_wrapped FROM users
-             WHERE username_normalised IN (@First, @Second) AND dek_wrapped IS NOT NULL
+             WHERE email_normalised IN (@First, @Second) AND dek_wrapped IS NOT NULL
             """,
-            new { First = first.Username.ToLowerInvariant(), Second = second.Username.ToLowerInvariant() })).ToList();
+            new { First = first.Email.ToLowerInvariant(), Second = second.Email.ToLowerInvariant() })).ToList();
 
         keys.Count.ShouldBe(2);
         // One compromised DEK exposes one user, not everybody (ADR-0004).
@@ -184,16 +184,16 @@ public class ReminderTests(ApiFixture fixture)
             await connection.OpenAsync();
 
             var wrapped = (await connection.ExecuteScalarAsync<byte[]>(
-                "SELECT dek_wrapped FROM users WHERE username = @Name",
-                new { Name = broken.Username }))!;
+                "SELECT dek_wrapped FROM users WHERE email_normalised = @Email",
+                new { Email = broken.Email.ToLowerInvariant() }))!;
 
             // A wrapped key of exactly the right shape that this KEK cannot
             // open — the tag fails, which is the real failure, rather than a
             // null the code already handles.
             wrapped[^1] ^= 0xFF;
 
-            await connection.ExecuteAsync("UPDATE users SET dek_wrapped = @Wrapped WHERE username = @Name",
-                new { Wrapped = wrapped, Name = broken.Username });
+            await connection.ExecuteAsync("UPDATE users SET dek_wrapped = @Wrapped WHERE email_normalised = @Email",
+                new { Wrapped = wrapped, Email = broken.Email.ToLowerInvariant() });
         }
 
         using var scope = fixture.Services.CreateScope();
@@ -332,7 +332,7 @@ public class AccountLifecycleTests(ApiFixture fixture)
 
         var export = await user.Client.GetFromJsonAsync<AccountExport>("/v2/account/export");
 
-        export!.Profile.Username.ShouldBe(user.Username);
+        export!.Profile.Email.ShouldBe(user.Email);
         export.Devices.ShouldContain(d => d.DisplayName == "Export-PC");
         export.Reminders.ShouldContain(r => r.Body == "Exported reminder");
         export.Commands.ShouldNotBeEmpty();
@@ -354,7 +354,7 @@ public class AccountLifecycleTests(ApiFixture fixture)
 
         var client = fixture.CreateClient(ApiFixture.FreshIp());
         (await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest(user.Username, user.Password, null, "mobile", "test")))
+            new LoginRequest(user.Email, user.Password, null, "mobile", "test")))
             .StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
 
@@ -373,8 +373,8 @@ public class AccountLifecycleTests(ApiFixture fixture)
         await connection.OpenAsync();
 
         var userId = await connection.ExecuteScalarAsync<long>(
-            "SELECT id FROM users WHERE username_normalised = @Username",
-            new { Username = user.Username.ToLowerInvariant() });
+            "SELECT id FROM users WHERE email_normalised = @Email",
+            new { Email = user.Email.ToLowerInvariant() });
 
         await user.Client.DeleteAsync("/v2/account");
 

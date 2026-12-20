@@ -25,12 +25,12 @@ public class PasswordPolicyTests
     }
 
     [Fact]
-    public void Refuses_a_password_containing_the_username() =>
-        Should.Throw<AppException>(() => PasswordPolicy.Validate("sampleuser2026!", "sampleuser"));
+    public void Refuses_a_password_containing_the_users_name() =>
+        Should.Throw<AppException>(() => PasswordPolicy.Validate("samplename2026!", "samplename"));
 
     [Fact]
     public void Refuses_a_password_containing_the_email() =>
-        Should.Throw<AppException>(() => PasswordPolicy.Validate("me@example.com-password", "user", "me@example.com"));
+        Should.Throw<AppException>(() => PasswordPolicy.Validate("me@example.com-password", "me@example.com"));
 
     [Fact]
     public void Refuses_a_single_repeated_character() =>
@@ -211,9 +211,9 @@ public class NormaliseTests
     [Theory]
     [InlineData("me@example.com", true)]
     [InlineData("me@sub.example.co.uk", true)]
-    [InlineData("username", false)]
+    [InlineData("not-an-email", false)]
     [InlineData("@example.com", false)]
     [InlineData("me@example", false)]
-    public void Distinguishes_an_email_from_a_username(string input, bool expected) =>
+    public void Validates_email_address_shape(string input, bool expected) =>
         Normalise.LooksLikeEmail(input).ShouldBe(expected);
 }

@@ -104,7 +104,7 @@ public static class PasswordPolicy
                 value.Length >= 4 &&
                 password.Contains(value, StringComparison.OrdinalIgnoreCase))
             {
-                throw Fail("Password must not contain your username or email address.");
+                throw Fail("Password must not contain your name or email address.");
             }
         }
 
@@ -149,9 +149,6 @@ public static class Normalise
 {
     public static string Email(string email) =>
         email.Trim().ToLowerInvariant();
-
-    public static string Username(string username) =>
-        username.Trim().ToLowerInvariant();
 
     public static bool LooksLikeEmail(string value) =>
         value.Contains('@', StringComparison.Ordinal) &&

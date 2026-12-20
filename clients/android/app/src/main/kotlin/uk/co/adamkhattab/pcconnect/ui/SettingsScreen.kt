@@ -126,7 +126,7 @@ private fun ProfileCard(state: AppState) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    initialsOf(profile?.fullName?.ifBlank { null } ?: profile?.username ?: "?"),
+                    initialsOf(profile?.fullName?.ifBlank { null } ?: profile?.email ?: "?"),
                     color = PcColors.Primary,
                     style = PcType.BodyStrong.copy(fontSize = 16.sp),
                 )
@@ -134,7 +134,7 @@ private fun ProfileCard(state: AppState) {
 
             Column(Modifier.weight(1f)) {
                 Text(
-                    profile?.fullName?.ifBlank { null } ?: profile?.username ?: "Signed in",
+                    profile?.fullName?.ifBlank { null } ?: profile?.email ?: "Signed in",
                     color = PcColors.Ink,
                     style = PcType.BodyStrong.copy(fontSize = 16.sp),
                     maxLines = 1,

@@ -38,7 +38,7 @@ public class CommandLifecycleTests(ApiFixture fixture)
     {
         var client = fixture.CreateClient(ApiFixture.FreshIp());
         var loginRes = await client.PostAsJsonAsync("/v2/auth/login",
-            new LoginRequest(user.Username, user.Password, null, ClientKinds.DesktopAgent, "5.0.0"));
+            new LoginRequest(user.Email, user.Password, null, ClientKinds.DesktopAgent, "5.0.0"));
         loginRes.StatusCode.ShouldBe(HttpStatusCode.OK);
         var tokens = await loginRes.Content.ReadFromJsonAsync<TokenPairResponse>();
         client.DefaultRequestHeaders.Authorization =
@@ -602,8 +602,8 @@ public class CommandLifecycleTests(ApiFixture fixture)
         return await connection.QuerySingleAsync<(long UserId, Guid UserPublicId)>("""
             SELECT id AS "UserId", public_id AS "UserPublicId"
               FROM users
-             WHERE username = @Username
-            """, new { user.Username });
+             WHERE email_normalised = @Email
+            """, new { Email = user.Email.ToLowerInvariant() });
     }
 
     /// <summary>

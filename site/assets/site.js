@@ -403,7 +403,7 @@
     });
   }
 
-  function checkPasswordClientPolicy(password, username, email) {
+  function checkPasswordClientPolicy(password, email, firstName, lastName) {
     if (!password || password.length < 12) {
       return "Password must be at least 12 characters long.";
     }
@@ -414,11 +414,13 @@
       return "Password must not be a single repeated character.";
     }
     const lower = password.toLowerCase();
-    if (username && username.trim().length >= 4 && lower.includes(username.trim().toLowerCase())) {
-      return "Password must not contain your username.";
-    }
     if (email && email.trim().length >= 4 && lower.includes(email.trim().toLowerCase())) {
       return "Password must not contain your email address.";
+    }
+    for (const part of [firstName, lastName]) {
+      if (part && part.trim().length >= 4 && lower.includes(part.trim().toLowerCase())) {
+        return "Password must not contain your name.";
+      }
     }
     return null;
   }
@@ -440,7 +442,6 @@
       const lastNameEl = document.getElementById("lastName");
       const firstName = firstNameEl ? firstNameEl.value.trim() : "";
       const lastName = lastNameEl ? lastNameEl.value.trim() : "";
-      const username = document.getElementById("username").value.trim();
       const email = document.getElementById("email").value.trim();
       const password = document.getElementById("password").value;
       const confirmPassword = document.getElementById("confirmPassword").value;
@@ -449,15 +450,23 @@
 
       const captchaToken = readCaptchaToken(form);
 
-      if (username.length < 3 || username.length > 64) {
-        showAlert(alertBox, "error", "Username must be between 3 and 64 characters.");
+      if (!firstName) {
+        showAlert(alertBox, "error", "Please enter your first name.");
+        return;
+      }
+      if (!lastName) {
+        showAlert(alertBox, "error", "Please enter your last name.");
+        return;
+      }
+      if (!email) {
+        showAlert(alertBox, "error", "Please enter your email address.");
         return;
       }
       if (password !== confirmPassword) {
         showAlert(alertBox, "error", "Passwords do not match.");
         return;
       }
-      const policyError = checkPasswordClientPolicy(password, username, email);
+      const policyError = checkPasswordClientPolicy(password, email, firstName, lastName);
       if (policyError) {
         showAlert(alertBox, "error", policyError);
         return;
@@ -476,11 +485,10 @@
 
       try {
         const tokens = await apiRequest("POST", "/v2/auth/register", {
-          username,
-          email,
-          password,
           firstName,
           lastName,
+          email,
+          password,
           timezone: detectTimezone(),
           marketingOptIn,
           captchaToken,
@@ -523,7 +531,7 @@
             showAlert(alertBox, "error", "Passwords do not match.");
             return;
           }
-          const policyErr = checkPasswordClientPolicy(newPassword, "", "");
+          const policyErr = checkPasswordClientPolicy(newPassword, "", "", "");
           if (policyErr) {
             showAlert(alertBox, "error", policyErr);
             return;
@@ -657,6 +665,22 @@
       const ratingVal = parseInt(ratingInput.value, 10);
       const captchaToken = readCaptchaToken(form);
 
+      if (!firstName) {
+        showAlert(alertBox, "error", "Please enter your first name.");
+        return;
+      }
+      if (!lastName) {
+        showAlert(alertBox, "error", "Please enter your last name.");
+        return;
+      }
+      if (!email) {
+        showAlert(alertBox, "error", "Please enter your email address.");
+        return;
+      }
+      if (!body || body.length < 3) {
+        showAlert(alertBox, "error", "Please enter your feedback message.");
+        return;
+      }
       if (!captchaToken) {
         showAlert(alertBox, "error", "Please complete the hCaptcha verification.");
         return;
@@ -783,7 +807,6 @@
         portalView.classList.remove("hidden");
         renderHeader();
 
-        document.getElementById("prof-username").textContent = profile.username;
         document.getElementById("prof-email").textContent = profile.email;
         const nameEl = document.getElementById("prof-name");
         if (nameEl) {
@@ -932,15 +955,19 @@
       e.preventDefault();
       hideAlert(loginAlert);
 
-      const login = document.getElementById("loginIdentifier").value.trim();
+      const email = document.getElementById("loginEmail").value.trim();
       const password = document.getElementById("loginPassword").value;
+      if (!email) {
+        showAlert(loginAlert, "error", "Please enter your email address.");
+        return;
+      }
 
       loginBtn.disabled = true;
       loginBtn.textContent = "Signing in...";
 
       try {
         const tokens = await apiRequest("POST", "/v2/auth/login", {
-          login,
+          email,
           password,
           clientKind: "web",
           clientVersion: CLIENT_VERSION,
@@ -1000,6 +1027,10 @@
 
         const firstName = (document.getElementById("profileFirstName").value || "").trim();
         const lastName = (document.getElementById("profileLastName").value || "").trim();
+        if (!firstName || !lastName) {
+          showAlert(portalAlert, "error", "Both first name and last name are required.");
+          return;
+        }
 
         if (saveProfileBtn) {
           saveProfileBtn.disabled = true;
@@ -1074,7 +1105,12 @@
           showAlert(portalAlert, "error", "New passwords do not match.");
           return;
         }
-        const policyErr = checkPasswordClientPolicy(newPassword, "", "");
+        const policyErr = checkPasswordClientPolicy(
+          newPassword,
+          currentProfile ? currentProfile.email : "",
+          currentProfile ? currentProfile.firstName : "",
+          currentProfile ? currentProfile.lastName : ""
+        );
         if (policyErr) {
           showAlert(portalAlert, "error", policyErr);
           return;
