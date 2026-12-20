@@ -7,19 +7,28 @@
   <meta name="description" content="Confirm your PCConnect account email address." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=5" />
-  <script src="./assets/site.js?v=5" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=6" />
+  <script src="./assets/site.js?v=6" defer></script>
 </head>
 <body data-page="verify-email">
   <header class="site-header" id="site-header"></header>
 
   <main>
+    <section class="page-header">
+      <div class="container">
+        <div class="hero-eyebrow" style="margin-bottom:14px;">
+          <span>Account Confirmation</span>
+        </div>
+        <h1>Email Confirmation</h1>
+        <p>Confirming the email address linked to your PCConnect account.</p>
+      </div>
+    </section>
+
     <section class="section">
-      <div class="container-narrow" style="max-width:560px;">
-        <div class="card" style="padding:36px;">
-          <h1 style="margin:0 0 16px;font-size:1.6rem;">Email Confirmation</h1>
-          <div id="verify-alert" class="alert alert-info" role="status">Checking confirmation link...</div>
-          <div id="verify-actions" class="hidden" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:18px;">
+      <div class="container-narrow" style="max-width:520px;">
+        <div class="card reveal">
+          <div id="verify-alert" class="alert alert-info" style="margin-bottom:0;" role="status">Checking confirmation link...</div>
+          <div id="verify-actions" class="hidden" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
             <a href="./account" class="btn btn-primary">Open My Account</a>
             <a href="./download" class="btn btn-secondary">Download Apps</a>
           </div>

@@ -7,8 +7,8 @@
   <meta name="description" content="Create a free PCConnect account to control your Windows computers remotely and schedule full-screen desktop reminders." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=5" />
-  <script src="./assets/site.js?v=5" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=6" />
+  <script src="./assets/site.js?v=6" defer></script>
 </head>
 <body data-page="signup">
   <header class="site-header" id="site-header"></header>
@@ -16,46 +16,54 @@
   <main>
     <section class="page-header">
       <div class="container">
+        <div class="hero-eyebrow" style="margin-bottom:14px;">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span>Free Account</span>
+        </div>
         <h1>Create Your PCConnect Account</h1>
         <p>One account connects all of your Windows computers and your Android phone. Existing PCConnect users can sign in without registering again.</p>
       </div>
     </section>
 
     <section class="section">
-      <div class="container-narrow" style="max-width:560px;">
-        <div class="form-card">
+      <div class="container-narrow" style="max-width:600px;">
+        <div class="form-card reveal">
           <div id="signup-alert" class="alert hidden" role="alert"></div>
 
           <form id="signup-form" novalidate>
-            <div class="field">
-              <label for="displayName">Full Name (optional)</label>
-              <input type="text" id="displayName" name="displayName" autocomplete="name" maxlength="255" placeholder="Adam Khattab" />
-            </div>
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="displayName">Full Name (optional)</label>
+                <input type="text" id="displayName" name="displayName" autocomplete="name" maxlength="255" placeholder="Adam Khattab" />
+              </div>
 
-            <div class="field">
-              <label for="username">Username</label>
-              <input type="text" id="username" name="username" autocomplete="username" minlength="3" maxlength="64" required placeholder="adam" />
-              <div class="field-hint">3 to 64 characters. You can sign in using either your username or email address.</div>
+              <div class="field">
+                <label for="username">Username</label>
+                <input type="text" id="username" name="username" autocomplete="username" minlength="3" maxlength="64" required placeholder="adam" />
+              </div>
             </div>
 
             <div class="field">
               <label for="email">Email Address</label>
               <input type="email" id="email" name="email" autocomplete="email" maxlength="320" required placeholder="you@example.com" />
+              <div class="field-hint">You can sign in using either your username or your email address.</div>
             </div>
 
-            <div class="field">
-              <label for="password">Password</label>
-              <input type="password" id="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" required placeholder="At least 12 characters" />
-              <div class="field-hint">Use at least 12 characters and avoid easily guessed passwords.</div>
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="password">Password</label>
+                <input type="password" id="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" required placeholder="At least 12 characters" />
+              </div>
+
+              <div class="field">
+                <label for="confirmPassword">Confirm Password</label>
+                <input type="password" id="confirmPassword" name="confirmPassword" autocomplete="new-password" minlength="12" maxlength="256" required placeholder="Repeat password" />
+              </div>
             </div>
 
-            <div class="field">
-              <label for="confirmPassword">Confirm Password</label>
-              <input type="password" id="confirmPassword" name="confirmPassword" autocomplete="new-password" minlength="12" maxlength="256" required placeholder="Repeat your password" />
-            </div>
-
-            <div class="field-hint" style="margin-bottom:16px;">
-              Detected reminder timezone: <strong id="detected-tz">Europe/London</strong> (adjustable later in your account).
+            <div class="stat-tile" style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:0.84rem;">
+              <span style="color:var(--ink-soft);">Detected reminder timezone</span>
+              <strong id="detected-tz" style="color:var(--ink);">Europe/London</strong>
             </div>
 
             <label class="checkbox-row">
@@ -63,7 +71,7 @@
               <span>I am at least 13 years old and I accept the <a href="./terms-conditions" target="_blank">Terms &amp; Conditions</a> and <a href="./privacy" target="_blank">Privacy Policy</a>.</span>
             </label>
 
-            <label class="checkbox-row" style="margin-bottom:22px;">
+            <label class="checkbox-row" style="margin-bottom:20px;">
               <input type="checkbox" id="marketingOptIn" />
               <span>Send me occasional product updates and new feature announcements (you can unsubscribe at any time).</span>
             </label>
@@ -71,7 +79,7 @@
             <button type="submit" id="signup-submit" class="btn btn-primary btn-lg" style="width:100%;">Create Account</button>
           </form>
 
-          <div style="margin-top:20px;padding-top:18px;border-top:1px solid var(--border);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:0.9rem;">
+          <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:0.89rem;">
             <span>Already have an account? <a href="./account">Sign in</a></span>
             <a href="./password-reset">Forgot password?</a>
           </div>
