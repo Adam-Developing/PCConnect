@@ -7,6 +7,7 @@
     <AssemblyName>PCConnect.Companion</AssemblyName>
     <RootNamespace>PCConnect.Companion</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>Resources\pcconnect.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <!-- WinForms is here only for the tray icon. Its implicit usings collide
@@ -24,6 +25,7 @@
          icon. Not content: it is compiled in so a missing file beside the exe
          cannot leave the app without a logo. -->
     <Resource Include="Resources\logo.png" />
+    <Resource Include="Resources\pcconnect.ico" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />

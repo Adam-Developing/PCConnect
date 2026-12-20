@@ -38,13 +38,30 @@ public sealed class TrayIcon : IDisposable
     /// </summary>
     private static Icon LoadIcon()
     {
+        try
+        {
+            var resourceUri = new Uri("pack://application:,,,/PCConnect.Companion;component/Resources/pcconnect.ico", UriKind.Absolute);
+            var streamInfo = System.Windows.Application.GetResourceStream(resourceUri);
+            if (streamInfo?.Stream is not null)
+            {
+                using (streamInfo.Stream)
+                {
+                    return new Icon(streamInfo.Stream, SystemInformation.SmallIconSize);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Fall through to disk or executable icon when outside a WPF pack context.
+        }
+
         var path = Path.Combine(AppContext.BaseDirectory, "PCConnect.ico");
 
         if (File.Exists(path))
         {
             try
             {
-                return new Icon(path);
+                return new Icon(path, SystemInformation.SmallIconSize);
             }
             catch (ArgumentException)
             {

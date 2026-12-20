@@ -5,7 +5,7 @@
         xmlns:views="clr-namespace:PCConnect.Companion.Views"
         Title="PCConnect" Height="760" Width="1180" MinHeight="620" MinWidth="960"
         Style="{StaticResource AppWindow}"
-        Icon="pack://application:,,,/PCConnect.Companion;component/Resources/logo.png"
+        Icon="pack://application:,,,/PCConnect.Companion;component/Resources/pcconnect.ico"
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
@@ -261,7 +261,9 @@
       <StackPanel Width="400" VerticalAlignment="Center" HorizontalAlignment="Center">
         <Border Style="{StaticResource Card}" Padding="28">
           <StackPanel>
-            <Image Source="pack://application:,,,/PCConnect.Companion;component/Resources/logo.png" Width="48" Height="48" HorizontalAlignment="Left" />
+            <Image Source="pack://application:,,,/PCConnect.Companion;component/Resources/logo.png"
+                   Width="48" Height="48" HorizontalAlignment="Left"
+                   RenderOptions.BitmapScalingMode="HighQuality" />
 
             <TextBlock Text="Sign in to PCConnect" Style="{StaticResource PageTitle}" Margin="0,16,0,0" />
             <TextBlock Style="{StaticResource Subtle}" Margin="0,6,0,0" LineHeight="20"

@@ -5,6 +5,7 @@
     <AssemblyName>PCConnect.Agent</AssemblyName>
     <RootNamespace>PCConnect.Agent</RootNamespace>
     <UserSecretsId>pcconnect-agent</UserSecretsId>
+    <ApplicationIcon>..\PCConnect.Companion\Resources\pcconnect.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\PCConnect.Client\PCConnect.Client.csproj" />

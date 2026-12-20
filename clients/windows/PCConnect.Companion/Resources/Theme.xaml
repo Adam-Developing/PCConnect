@@ -82,6 +82,13 @@
     <Setter Property="UseLayoutRounding" Value="True" />
     <Setter Property="SnapsToDevicePixels" Value="True" />
     <Setter Property="RenderOptions.ClearTypeHint" Value="Enabled" />
+    <Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality" />
+  </Style>
+
+  <Style TargetType="Image">
+    <Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality" />
+    <Setter Property="UseLayoutRounding" Value="True" />
+    <Setter Property="SnapsToDevicePixels" Value="True" />
   </Style>
 
   <!-- ═══ type ═══════════════════════════════════════════════════════ -->
