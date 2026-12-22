@@ -44,7 +44,11 @@ public sealed class CallerResolver(Db db, ICacheStore cache)
             throw AppException.Unauthorized(ErrorCodes.AuthTokenInvalid, "That token is not valid.");
         }
 
-        var clientKind = principal.FindFirstValue(PcConnectClaims.ClientKind) ?? ClientKinds.Mobile;
+        var clientKind = principal.FindFirstValue(PcConnectClaims.ClientKind);
+        if (string.IsNullOrEmpty(clientKind) || !ClientKinds.IsValid(clientKind))
+        {
+            throw AppException.Unauthorized(ErrorCodes.AuthTokenInvalid, "That token is not valid.");
+        }
         var scopes = principal.FindAll(PcConnectClaims.Scopes).Select(c => c.Value).ToList();
         var deviceClaim = principal.FindFirstValue(PcConnectClaims.DeviceId);
 

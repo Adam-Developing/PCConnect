@@ -231,6 +231,8 @@ class AppViewModel(
                 email = email,
                 password = password,
                 timezone = ZoneId.systemDefault().id,
+                clientKind = "mobile",
+                clientVersion = uk.co.adamkhattab.pcconnect.BuildConfig.VERSION_NAME,
             ),
         )
         onSignedIn()

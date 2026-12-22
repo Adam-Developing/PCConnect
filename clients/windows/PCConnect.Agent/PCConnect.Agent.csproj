@@ -4,6 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>PCConnect.Agent</AssemblyName>
     <RootNamespace>PCConnect.Agent</RootNamespace>
+    <Version>5.0.0</Version>
     <UserSecretsId>pcconnect-agent</UserSecretsId>
     <ApplicationIcon>..\PCConnect.Companion\Resources\pcconnect.ico</ApplicationIcon>
   </PropertyGroup>

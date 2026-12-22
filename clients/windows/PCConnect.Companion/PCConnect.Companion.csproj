@@ -6,6 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>PCConnect.Companion</AssemblyName>
     <RootNamespace>PCConnect.Companion</RootNamespace>
+    <Version>5.0.0</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>Resources\pcconnect.ico</ApplicationIcon>
   </PropertyGroup>

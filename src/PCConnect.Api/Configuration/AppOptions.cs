@@ -8,7 +8,8 @@ namespace PCConnect.Api.Configuration;
 /// </summary>
 public sealed class DiscoveryOptions
 {
-    public string ApiVersion { get; set; } = "2.0.0";
+    public string ApiVersion { get; set; } =
+        typeof(DiscoveryOptions).Assembly.GetName().Version?.ToString(3) ?? "2.0.0";
 
     public string RealtimeUrl { get; set; } = "wss://pcconnect.adamdeveloping.co.uk/rt";
 

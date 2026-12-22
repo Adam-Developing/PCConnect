@@ -73,6 +73,14 @@ public sealed class IdentityService(
         var emailAddress = request.Email?.Trim() ?? string.Empty;
         var firstName = (request.FirstName ?? string.Empty).Trim();
         var lastName = (request.LastName ?? string.Empty).Trim();
+        var clientKind = string.IsNullOrWhiteSpace(request.ClientKind)
+            ? ClientKinds.Web
+            : request.ClientKind.Trim();
+
+        if (!ClientKinds.IsValid(clientKind))
+        {
+            throw AppException.Validation("Unknown clientKind.", new ErrorDetail("clientKind", "unsupported"));
+        }
 
         await captcha.VerifyOrThrowAsync(request.CaptchaToken, ctx.IpAddress, ct);
 
@@ -174,7 +182,7 @@ public sealed class IdentityService(
 
         await IssueEmailVerificationAsync(user.Id, user.Email, ctx, ct);
 
-        return await IssueSessionAsync(user, request: null, ClientKinds.Mobile, string.Empty, ctx, ct);
+        return await IssueSessionAsync(user, request: null, clientKind, request.ClientVersion ?? string.Empty, ctx, ct);
     }
 
     // ── login ────────────────────────────────────────────────────────────────
@@ -596,11 +604,14 @@ public sealed class IdentityService(
         var rows = await connection.QueryAsync<SessionRow>(new CommandDefinition("""
             SELECT DISTINCT ON (r.family_id)
                    r.family_id AS FamilyId, r.client_kind AS ClientKind, r.client_version AS ClientVersion,
-                   d.public_id AS DevicePublicId, host(r.ip_first_seen) AS Ip,
+                   d.public_id AS DevicePublicId, host(r.ip_first_seen) AS Ip, r.user_agent AS UserAgent,
                    r.issued_at AS IssuedAt, r.last_used_at AS LastUsedAt, r.expires_at AS ExpiresAt
               FROM refresh_tokens r
               LEFT JOIN devices d ON d.id = r.device_id
-             WHERE r.user_id = @UserId AND r.revoked_at IS NULL AND r.expires_at > now()
+             WHERE r.user_id = @UserId
+               AND r.device_id IS NULL
+               AND r.revoked_at IS NULL
+               AND r.expires_at > now()
              ORDER BY r.family_id, r.issued_at DESC
             """, new { UserId = userId }, cancellationToken: ct));
 
@@ -613,7 +624,8 @@ public sealed class IdentityService(
             r.IssuedAt,
             r.LastUsedAt,
             r.ExpiresAt,
-            string.Equals(r.FamilyId.ToString(), currentFamilyId, StringComparison.OrdinalIgnoreCase))).ToList();
+            string.Equals(r.FamilyId.ToString(), currentFamilyId, StringComparison.OrdinalIgnoreCase),
+            string.IsNullOrWhiteSpace(r.UserAgent) ? null : r.UserAgent)).ToList();
     }
 
     // ── passwords ────────────────────────────────────────────────────────────
@@ -830,33 +842,6 @@ public sealed class IdentityService(
         ClientKinds.DesktopAgent when isDevice => [.. Scopes.DeviceSession],
         _ => [.. Scopes.UserSession],
     };
-
-    /// <summary>
-    /// Issues a session for a user whose identity has already been proven by a
-    /// means other than a password — today, a passkey assertion (ADR-0010).
-    /// </summary>
-    public async Task<TokenPairResponse> IssueSessionForVerifiedUserAsync(
-        long userId, string clientKind, string clientVersion, RequestContext ctx, CancellationToken ct = default)
-    {
-        if (!ClientKinds.IsValid(clientKind))
-        {
-            throw AppException.Validation("Unknown clientKind.", new ErrorDetail("clientKind", "unsupported"));
-        }
-
-        await using var connection = await db.OpenAsync(ct);
-        var user = await LoadUserAsync(connection, null, userId, ct)
-            ?? throw AppException.Unauthorized(ErrorCodes.AuthInvalidCredentials, "That account is not available.");
-
-        if (user.DeletedAt is not null || user.Status == UserStatuses.Suspended)
-        {
-            throw AppException.Unauthorized(ErrorCodes.AuthInvalidCredentials, "That account is not available.");
-        }
-
-        await audit.WriteAsync(userId, SecurityEventNames.LoginSucceeded, true, ctx,
-            new { clientKind, method = "passkey" }, ct);
-
-        return await IssueSessionAsync(user, null, clientKind, clientVersion, ctx, ct);
-    }
 
     private async Task<TokenPairResponse> IssueSessionAsync(
         UserRow user, LoginRequest? request, string clientKind, string clientVersion, RequestContext ctx, CancellationToken ct)
@@ -1267,7 +1252,7 @@ public sealed class IdentityService(
         public Guid FamilyId { get; init; }
         public long UserId { get; init; }
         public long? DeviceId { get; init; }
-        public string ClientKind { get; init; } = ClientKinds.Mobile;
+        public string ClientKind { get; init; } = string.Empty;
         public string ClientVersion { get; init; } = string.Empty;
         public DateTimeOffset ExpiresAt { get; init; }
         public DateTimeOffset? RevokedAt { get; init; }
@@ -1289,6 +1274,7 @@ public sealed class IdentityService(
         public string ClientVersion { get; init; } = string.Empty;
         public Guid? DevicePublicId { get; init; }
         public string? Ip { get; init; }
+        public string? UserAgent { get; init; }
         public DateTimeOffset IssuedAt { get; init; }
         public DateTimeOffset? LastUsedAt { get; init; }
         public DateTimeOffset ExpiresAt { get; init; }

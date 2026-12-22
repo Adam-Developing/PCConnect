@@ -255,11 +255,11 @@ public sealed class DeviceService(
     {
         caller.Require(Scopes.DeviceManage);
 
-        if (caller.ClientKind == ClientKinds.Mobile &&
+        if (caller.ClientKind != ClientKinds.DesktopAgent &&
             (request.AllowedCommands is not null || request.PasswordRequiredCommands is not null))
         {
             throw AppException.Forbidden(ErrorCodes.AuthScopeInsufficient,
-                "Desktop command preferences apply only to that desktop and take priority over mobile settings.");
+                "Desktop command preferences apply only to that desktop and can only be changed on the PC itself.");
         }
 
         if (request.AllowedCommands is { } allowed)

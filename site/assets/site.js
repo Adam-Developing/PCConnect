@@ -8,7 +8,9 @@
   const SESSION_KEY = "pcconnect_web_session_v2";
   const CONSENT_KEY = "pcconnect_cookie_consent_v2";
   const CLARITY_ID = "k8hz573har";
-  const CLIENT_VERSION = "2.0.0-web";
+  let clientVersion = "2.0.0-web";
+  let discoveryPromise = null;
+  let captchaRequired = true;
   const SITE_BASE = /^\/staging(?=\/|$)/i.test(window.location.pathname) ? "/staging" : "";
 
   function siteHref(path) {
@@ -18,11 +20,19 @@
     return SITE_BASE + path;
   }
 
-  // ── Session Storage (tab-scoped for security) ────────────────────────────
+  // ── Browser Session Persistence (shared across tabs on same origin) ──────
 
   function loadSession() {
     try {
-      const raw = sessionStorage.getItem(SESSION_KEY);
+      let raw = localStorage.getItem(SESSION_KEY);
+      if (!raw) {
+        const legacyTabSession = sessionStorage.getItem(SESSION_KEY);
+        if (legacyTabSession) {
+          localStorage.setItem(SESSION_KEY, legacyTabSession);
+          sessionStorage.removeItem(SESSION_KEY);
+          raw = legacyTabSession;
+        }
+      }
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -31,18 +41,51 @@
 
   function saveSession(tokens) {
     if (!tokens || !tokens.accessToken || !tokens.refreshToken) return;
-    sessionStorage.setItem(
-      SESSION_KEY,
-      JSON.stringify({
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        user: tokens.user || null,
-      })
-    );
+    const payload = JSON.stringify({
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      user: tokens.user || null,
+    });
+    try {
+      localStorage.setItem(SESSION_KEY, payload);
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      sessionStorage.setItem(SESSION_KEY, payload);
+    }
   }
 
   function clearSession() {
-    sessionStorage.removeItem(SESSION_KEY);
+    try {
+      localStorage.removeItem(SESSION_KEY);
+    } catch {}
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {}
+  }
+
+  async function revokeStoredSessionIfAny() {
+    const existing = loadSession();
+    if (existing && existing.refreshToken) {
+      try {
+        await apiRequest("POST", "/v2/auth/logout", { refreshToken: existing.refreshToken });
+      } catch {
+        // Best-effort cleanup before adopting a new session.
+      }
+    }
+  }
+
+  function getDiscovery() {
+    if (!discoveryPromise) {
+      discoveryPromise = apiRequest("GET", "/v2/meta/discovery")
+        .then((disc) => {
+          if (disc && disc.apiVersion) {
+            clientVersion = disc.apiVersion + "-web";
+          }
+          return disc;
+        })
+        .catch(() => null);
+    }
+    return discoveryPromise;
   }
 
   // ── v2 API Client ────────────────────────────────────────────────────────
@@ -331,13 +374,59 @@
 
   function detectTimezone() {
     try {
-      return Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/London";
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || "Etc/UTC";
     } catch {
-      return "Europe/London";
+      return "Etc/UTC";
+    }
+  }
+
+  async function initDynamicCaptcha() {
+    const mounts = document.querySelectorAll("[data-captcha-mount]");
+    if (!mounts.length) return;
+
+    const discovery = await getDiscovery();
+    const siteKey = discovery && discovery.captchaSiteKey ? String(discovery.captchaSiteKey).trim() : "";
+
+    if (!siteKey) {
+      captchaRequired = false;
+      mounts.forEach((mount) => {
+        const wrap = mount.closest("[data-captcha-wrap]") || mount;
+        wrap.classList.add("hidden");
+      });
+      return;
+    }
+
+    captchaRequired = true;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      if (window.hcaptcha && typeof window.hcaptcha.render === "function") {
+        mounts.forEach((mount) => {
+          if (mount.dataset.widgetId !== undefined) return;
+          try {
+            const widgetId = window.hcaptcha.render(mount, { sitekey: siteKey });
+            mount.dataset.widgetId = String(widgetId);
+          } catch {
+            // Ignore duplicate render attempts
+          }
+        });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
 
   function readCaptchaToken(form) {
+    const mount = form ? form.querySelector("[data-captcha-mount]") : null;
+    if (
+      mount &&
+      mount.dataset.widgetId !== undefined &&
+      window.hcaptcha &&
+      typeof window.hcaptcha.getResponse === "function"
+    ) {
+      try {
+        return String(window.hcaptcha.getResponse(mount.dataset.widgetId) || "").trim();
+      } catch {}
+    }
+
     const captchaField = form ? form.querySelector('[name="h-captcha-response"]') : null;
     return (
       window.hcaptcha && typeof window.hcaptcha.getResponse === "function"
@@ -348,13 +437,17 @@
     ).trim();
   }
 
-  function resetCaptcha() {
-    if (window.hcaptcha && typeof window.hcaptcha.reset === "function") {
-      try {
+  function resetCaptcha(form) {
+    if (!window.hcaptcha || typeof window.hcaptcha.reset !== "function") return;
+    const mount = form ? form.querySelector("[data-captcha-mount]") : null;
+    try {
+      if (mount && mount.dataset.widgetId !== undefined) {
+        window.hcaptcha.reset(mount.dataset.widgetId);
+      } else {
         window.hcaptcha.reset();
-      } catch {
-        // Ignore widget reset error when not yet rendered
       }
+    } catch {
+      // Ignore widget reset error when not yet rendered
     }
   }
 
@@ -475,7 +568,7 @@
         showAlert(alertBox, "error", "Please accept the Terms and Conditions and Privacy Policy.");
         return;
       }
-      if (!captchaToken) {
+      if (captchaRequired && !captchaToken) {
         showAlert(alertBox, "error", "Please complete the hCaptcha verification.");
         return;
       }
@@ -484,6 +577,7 @@
       submitBtn.textContent = "Creating account...";
 
       try {
+        await revokeStoredSessionIfAny();
         const tokens = await apiRequest("POST", "/v2/auth/register", {
           firstName,
           lastName,
@@ -491,12 +585,14 @@
           password,
           timezone: detectTimezone(),
           marketingOptIn,
-          captchaToken,
+          captchaToken: captchaToken || null,
+          clientKind: "web",
+          clientVersion,
         });
         saveSession(tokens);
         window.location.href = siteHref("/sign-up-success");
       } catch (err) {
-        resetCaptcha();
+        resetCaptcha(form);
         showAlert(alertBox, "error", err.message);
         submitBtn.disabled = false;
         submitBtn.textContent = "Create Account";
@@ -578,7 +674,7 @@
           return;
         }
         const captchaToken = readCaptchaToken(reqForm);
-        if (!captchaToken) {
+        if (captchaRequired && !captchaToken) {
           showAlert(reqAlert, "error", "Please complete the hCaptcha verification.");
           return;
         }
@@ -587,7 +683,10 @@
         reqBtn.textContent = "Sending link...";
 
         try {
-          await apiRequest("POST", "/v2/auth/password/forgot", { email, captchaToken });
+          await apiRequest("POST", "/v2/auth/password/forgot", {
+            email,
+            captchaToken: captchaToken || null,
+          });
           showAlert(
             reqAlert,
             "success",
@@ -597,7 +696,7 @@
         } catch (err) {
           showAlert(reqAlert, "error", err.message);
         } finally {
-          resetCaptcha();
+          resetCaptcha(reqForm);
           reqBtn.disabled = false;
           reqBtn.textContent = "Send Reset Link";
         }
@@ -681,7 +780,7 @@
         showAlert(alertBox, "error", "Please enter your feedback message.");
         return;
       }
-      if (!captchaToken) {
+      if (captchaRequired && !captchaToken) {
         showAlert(alertBox, "error", "Please complete the hCaptcha verification.");
         return;
       }
@@ -699,7 +798,7 @@
             email,
             body,
             rating: Number.isInteger(ratingVal) ? ratingVal : 5,
-            captchaToken,
+            captchaToken: captchaToken || null,
           },
           { auth: true }
         );
@@ -710,7 +809,7 @@
       } catch (err) {
         showAlert(alertBox, "error", err.message);
       } finally {
-        resetCaptcha();
+        resetCaptcha(form);
         submitBtn.disabled = false;
         submitBtn.textContent = "Submit Feedback";
       }
@@ -748,7 +847,7 @@
         return;
       }
       const captchaToken = readCaptchaToken(form);
-      if (!captchaToken) {
+      if (captchaRequired && !captchaToken) {
         showAlert(alertBox, "error", "Please complete the hCaptcha verification.");
         return;
       }
@@ -757,13 +856,16 @@
       submitBtn.textContent = "Updating...";
 
       try {
-        await apiRequest("POST", "/v2/site/unsubscribe", { email, captchaToken });
+        await apiRequest("POST", "/v2/site/unsubscribe", {
+          email,
+          captchaToken: captchaToken || null,
+        });
         showAlert(alertBox, "success", "If that address was subscribed, it has been removed from our mailing list.");
         form.reset();
       } catch (err) {
         showAlert(alertBox, "error", err.message);
       } finally {
-        resetCaptcha();
+        resetCaptcha(form);
         submitBtn.disabled = false;
         submitBtn.textContent = "Unsubscribe";
       }
@@ -888,12 +990,56 @@
       });
     }
 
-    function formatClientKind(kind) {
-      const lower = String(kind || "").toLowerCase();
-      if (lower === "mobile" || lower === "android") return "Android phone";
-      if (lower === "web") return "Web browser";
-      if (lower.includes("desktop")) return "Windows computer";
-      return kind || "Device";
+    function describeUserAgent(ua) {
+      if (!ua) return "";
+      const s = String(ua);
+      let browser = "";
+      if (/Edg\//i.test(s)) browser = "Edge";
+      else if (/OPR\/|Opera/i.test(s)) browser = "Opera";
+      else if (/Firefox\//i.test(s)) browser = "Firefox";
+      else if (/Chrome\//i.test(s) && !/Chromium/i.test(s)) browser = "Chrome";
+      else if (/Safari\//i.test(s) && /Version\//i.test(s)) browser = "Safari";
+
+      let os = "";
+      if (/Windows NT/i.test(s)) os = "Windows";
+      else if (/Android/i.test(s)) os = "Android";
+      else if (/iPhone/i.test(s)) os = "iPhone";
+      else if (/iPad/i.test(s)) os = "iPad";
+      else if (/Mac OS X|Macintosh/i.test(s)) os = "macOS";
+      else if (/Linux/i.test(s)) os = "Linux";
+
+      if (browser && os) return browser + " on " + os;
+      return browser || os || "";
+    }
+
+    function formatSessionLabel(sess) {
+      const lower = String((sess && sess.clientKind) || "").toLowerCase();
+      const ua = String((sess && sess.userAgent) || "");
+      const uaDetail = describeUserAgent(ua);
+      const ver = sess && sess.clientVersion ? String(sess.clientVersion).replace(/-web$/i, "") : "";
+
+      if (lower === "web") {
+        return uaDetail ? "Web browser · " + uaDetail : "Web browser";
+      }
+      if (lower.includes("desktop")) {
+        return ver ? "PCConnect for Windows (" + ver + ")" : "PCConnect for Windows";
+      }
+      if (lower === "mobile" || lower === "android") {
+        if (/Windows NT|Macintosh|X11/i.test(ua) && /Mozilla\//i.test(ua)) {
+          return uaDetail ? "Web browser · " + uaDetail : "Web browser";
+        }
+        if (/iPhone|iPad|iOS/i.test(ua)) {
+          return ver ? "PCConnect for iOS (" + ver + ")" : "PCConnect for iOS";
+        }
+        if (/Android|okhttp/i.test(ua)) {
+          return ver ? "PCConnect for Android (" + ver + ")" : "PCConnect for Android";
+        }
+        return ver ? "PCConnect mobile app (" + ver + ")" : "PCConnect mobile app";
+      }
+      if (lower === "legacy") {
+        return "PCConnect (Legacy v1)";
+      }
+      return uaDetail || sess.clientKind || "Signed-in session";
     }
 
     function renderSessions(sessions) {
@@ -907,9 +1053,7 @@
         const left = document.createElement("div");
         const title = document.createElement("div");
         title.className = "data-row-title";
-        title.textContent =
-          formatClientKind(sess.clientKind) +
-          (sess.isCurrent ? " (this browser)" : "");
+        title.textContent = formatSessionLabel(sess) + (sess.isCurrent ? " (this browser)" : "");
 
         const meta = document.createElement("div");
         meta.className = "data-row-meta";
@@ -966,11 +1110,13 @@
       loginBtn.textContent = "Signing in...";
 
       try {
+        await getDiscovery();
+        await revokeStoredSessionIfAny();
         const tokens = await apiRequest("POST", "/v2/auth/login", {
           email,
           password,
           clientKind: "web",
-          clientVersion: CLIENT_VERSION,
+          clientVersion,
         });
         saveSession(tokens);
         loginForm.reset();
@@ -1327,6 +1473,13 @@
     initLightbox();
     initScrollReveal();
     initHomeInteractive();
+    initDynamicCaptcha();
+
+    window.addEventListener("storage", function (ev) {
+      if (ev.key === SESSION_KEY) {
+        renderHeader();
+      }
+    });
 
     const page = document.body.getAttribute("data-page");
     switch (page) {

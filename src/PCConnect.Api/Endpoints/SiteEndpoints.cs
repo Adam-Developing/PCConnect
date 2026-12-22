@@ -23,6 +23,16 @@ public static class SiteEndpoints
             .AllowAnonymous()
             .ExcludeFromDescription();
 
+        group.MapGet("/download", (IOptions<IdentityOptions> identityOptions) =>
+            Results.Redirect(ResolveWebsiteUrl(identityOptions.Value.EmailVerifyUrlTemplate, "/download")))
+            .AllowAnonymous()
+            .ExcludeFromDescription();
+
+        group.MapGet("/account", (IOptions<IdentityOptions> identityOptions) =>
+            Results.Redirect(ResolveWebsiteUrl(identityOptions.Value.EmailVerifyUrlTemplate, "/account")))
+            .AllowAnonymous()
+            .ExcludeFromDescription();
+
         group.MapPost("/feedback", async (
             SubmitFeedbackRequest request,
             SiteService site,
@@ -65,7 +75,7 @@ public static class SiteEndpoints
         return app;
     }
 
-    private static string ResolveWebsiteUrl(string urlTemplate, string relativePath)
+    public static string ResolveWebsiteUrl(string urlTemplate, string relativePath)
     {
         if (string.IsNullOrWhiteSpace(urlTemplate))
         {

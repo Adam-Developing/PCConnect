@@ -47,7 +47,7 @@ builder.Services.AddSingleton(sp =>
     return new PcConnectClientOptions
     {
         BaseAddress = options.BaseAddress,
-        ClientKind = "desktop_agent",
+        ClientKind = PCConnect.Core.Domain.ClientKinds.DesktopAgent,
         ClientVersion = options.Version,
     };
 });

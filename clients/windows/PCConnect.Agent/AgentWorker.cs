@@ -18,7 +18,8 @@ public sealed class AgentOptions
 
     public string DisplayName { get; set; } = Environment.MachineName;
 
-    public string Version { get; set; } = "5.0.0";
+    public string Version { get; set; } =
+        typeof(AgentOptions).Assembly.GetName().Version?.ToString(3) ?? "5.0.0";
 
     public int HeartbeatSeconds { get; set; } = 45;
 

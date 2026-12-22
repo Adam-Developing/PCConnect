@@ -181,7 +181,7 @@ public static class Normalise
     public static string Sha256Hex(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
-    public static string IanaTimeZoneOrDefault(string? timezone, string fallback = "Europe/London")
+    public static string IanaTimeZoneOrDefault(string? timezone, string fallback = "Etc/UTC")
     {
         if (string.IsNullOrWhiteSpace(timezone))
         {

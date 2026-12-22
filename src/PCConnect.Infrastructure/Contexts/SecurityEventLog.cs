@@ -28,10 +28,6 @@ public static class SecurityEventNames
     public const string LegacyLogin = "legacy.login";
     public const string StepUpSucceeded = "stepup.succeeded";
     public const string StepUpFailed = "stepup.failed";
-    public const string PasskeyRegistered = "passkey.registered";
-    public const string PasskeyUsed = "passkey.used";
-    public const string PasskeyRevoked = "passkey.revoked";
-    public const string PasskeyCounterRegressed = "passkey.counter_regressed";
     public const string AccountRegistered = "account.registered";
     public const string AccountDeleted = "account.deleted";
     public const string AccountExported = "account.exported";

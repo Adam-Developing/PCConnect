@@ -50,7 +50,7 @@ public sealed partial class ResendEmailSender(
             To: [toEmail],
             Subject: subject,
             Text: body,
-            Html: BuildHtmlBody(subject, body),
+            Html: BuildHtmlBody(subject, body, _options.From),
             ReplyTo: string.IsNullOrWhiteSpace(_options.ReplyTo) ? null : _options.ReplyTo.Trim());
 
         request.Content = JsonContent.Create(payload);
@@ -73,9 +73,10 @@ public sealed partial class ResendEmailSender(
         }
     }
 
-    public static string BuildHtmlBody(string subject, string plainBody)
+    public static string BuildHtmlBody(string subject, string plainBody, string? fromAddress = null)
     {
         var actionUrl = ExtractFirstHttpsUrl(plainBody);
+        var (footerHref, footerLabel) = ResolveFooterSite(actionUrl, fromAddress);
         var paragraphs = new StringBuilder();
 
         foreach (var rawParagraph in plainBody.Replace("\r\n", "\n", StringComparison.Ordinal).Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
@@ -143,12 +144,35 @@ public sealed partial class ResendEmailSender(
                   {buttonBlock}
                 </div>
                 <div style="padding:16px 28px;background-color:#F8FAFC;border-top:1px solid #E2E8F0;font-size:12px;color:#64748B;">
-                  PCConnect &middot; <a href="https://pcconnect.adamdeveloping.co.uk" style="color:#475569;text-decoration:none;">pcconnect.adamdeveloping.co.uk</a>
+                  PCConnect &middot; <a href="{WebUtility.HtmlEncode(footerHref)}" style="color:#475569;text-decoration:none;">{WebUtility.HtmlEncode(footerLabel)}</a>
                 </div>
               </div>
             </body>
             </html>
             """;
+    }
+
+    private static (string Href, string Label) ResolveFooterSite(string? actionUrl, string? fromAddress)
+    {
+        if (actionUrl is not null && Uri.TryCreate(actionUrl, UriKind.Absolute, out var parsed) && !string.IsNullOrEmpty(parsed.Host))
+        {
+            return ($"{parsed.Scheme}://{parsed.Authority}", parsed.Host);
+        }
+
+        if (!string.IsNullOrWhiteSpace(fromAddress))
+        {
+            var at = fromAddress.LastIndexOf('@');
+            if (at >= 0)
+            {
+                var host = fromAddress[(at + 1)..].Trim().TrimEnd('>');
+                if (host.Length > 0)
+                {
+                    return ($"https://{host}", host);
+                }
+            }
+        }
+
+        return ("#", "PCConnect");
     }
 
     private static string? ExtractFirstHttpsUrl(string text)

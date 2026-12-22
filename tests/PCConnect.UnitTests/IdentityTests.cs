@@ -202,9 +202,9 @@ public class NormaliseTests
     [Theory]
     [InlineData("Europe/London", "Europe/London")]
     [InlineData("Asia/Kolkata", "Asia/Kolkata")]
-    [InlineData("Mars/Olympus", "Europe/London")]
-    [InlineData("", "Europe/London")]
-    [InlineData(null, "Europe/London")]
+    [InlineData("Mars/Olympus", "Etc/UTC")]
+    [InlineData("", "Etc/UTC")]
+    [InlineData(null, "Etc/UTC")]
     public void Falls_back_to_a_known_zone_for_anything_unrecognised(string? input, string expected) =>
         Normalise.IanaTimeZoneOrDefault(input).ShouldBe(expected);
 

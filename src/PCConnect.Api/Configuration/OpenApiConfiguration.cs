@@ -22,7 +22,7 @@ public static class OpenApiConfiguration
                 document.Info = new OpenApiInfo
                 {
                     Title = "PCConnect API",
-                    Version = "2.0.0",
+                    Version = typeof(OpenApiConfiguration).Assembly.GetName().Version?.ToString(3) ?? "2.0.0",
                     Description = Description,
                     License = new OpenApiLicense
                     {

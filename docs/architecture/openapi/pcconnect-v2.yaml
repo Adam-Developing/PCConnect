@@ -988,7 +988,7 @@ components:
           - string
         clientKind:
           type: string
-          default: mobile
+          default: ''
         clientVersion:
           type: string
           default: ''
@@ -1036,6 +1036,12 @@ components:
           type:
           - 'null'
           - string
+        clientKind:
+          type: string
+          default: web
+        clientVersion:
+          type: string
+          default: ''
       additionalProperties: false
     ResetPasswordRequest:
       required:

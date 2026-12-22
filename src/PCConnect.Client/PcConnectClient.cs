@@ -54,9 +54,11 @@ public sealed class PcConnectClientOptions
     /// </summary>
     public string BaseAddress { get; set; } = "https://pcconnect.adamdeveloping.co.uk";
 
-    public string ClientKind { get; set; } = "desktop_agent";
+    public string ClientKind { get; set; } = PCConnect.Core.Domain.ClientKinds.DesktopAgent;
 
-    public string ClientVersion { get; set; } = "5.0.0";
+    public string ClientVersion { get; set; } =
+        (System.Reflection.Assembly.GetEntryAssembly() ?? typeof(PcConnectClientOptions).Assembly)
+            .GetName().Version?.ToString(3) ?? "5.0.0";
 }
 
 /// <summary>

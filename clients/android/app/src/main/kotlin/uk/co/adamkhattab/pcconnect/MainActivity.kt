@@ -53,10 +53,11 @@ class MainActivity : FragmentActivity() {
      * endpoint and no address stored anywhere.
      */
     private fun shareDownloadLink() {
+        val downloadUrl = "${(application as PcConnectApplication).api.baseUrl.trimEnd('/')}/v2/site/download"
         val share = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "PCConnect for Windows")
-            putExtra(Intent.EXTRA_TEXT, DOWNLOAD_URL)
+            putExtra(Intent.EXTRA_TEXT, downloadUrl)
         }
 
         startActivity(Intent.createChooser(share, "Send the download link"))
@@ -91,9 +92,5 @@ class MainActivity : FragmentActivity() {
                 )
                 .build(),
         )
-    }
-
-    private companion object {
-        const val DOWNLOAD_URL = "https://pcconnect.adamdeveloping.co.uk/download"
     }
 }

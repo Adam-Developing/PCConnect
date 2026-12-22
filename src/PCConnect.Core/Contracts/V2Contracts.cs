@@ -38,7 +38,9 @@ public sealed record RegisterRequest(
     string Password,
     string? Timezone = null,
     bool MarketingOptIn = false,
-    string? CaptchaToken = null);
+    string? CaptchaToken = null,
+    string ClientKind = "web",
+    string ClientVersion = "");
 
 /// <summary>
 /// <paramref name="Password"/> is the plaintext, over TLS. <paramref name="LegacyPasswordHash"/>
@@ -50,7 +52,7 @@ public sealed record LoginRequest(
     string Email,
     string? Password = null,
     string? LegacyPasswordHash = null,
-    string ClientKind = "mobile",
+    string ClientKind = "",
     string ClientVersion = "");
 
 public sealed record TokenPairResponse(
@@ -270,7 +272,8 @@ public sealed record SessionResponse(
     DateTimeOffset IssuedAt,
     DateTimeOffset? LastUsedAt,
     DateTimeOffset ExpiresAt,
-    bool IsCurrent);
+    bool IsCurrent,
+    string? UserAgent = null);
 
 public sealed record AccountExport(
     ProfileResponse Profile,
@@ -289,7 +292,8 @@ public sealed record DiscoveryResponse(
     IReadOnlyDictionary<string, string> RecommendedClient,
     IReadOnlyDictionary<string, DateTimeOffset?> LegacySunset,
     IReadOnlyList<string> Capabilities,
-    DateTimeOffset ServerTime);
+    DateTimeOffset ServerTime,
+    string? CaptchaSiteKey = null);
 
 public sealed record HealthResponse(string Status, IReadOnlyDictionary<string, string> Checks);
 

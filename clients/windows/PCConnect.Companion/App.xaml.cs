@@ -50,7 +50,7 @@ public partial class App : Application
             return new PcConnectClientOptions
             {
                 BaseAddress = options.BaseAddress,
-                ClientKind = "desktop_agent",
+                ClientKind = PCConnect.Core.Domain.ClientKinds.DesktopAgent,
                 ClientVersion = options.Version,
             };
         });
@@ -330,7 +330,8 @@ public sealed class CompanionOptions
 {
     public string BaseAddress { get; set; } = "https://pcconnect.adamdeveloping.co.uk";
 
-    public string Version { get; set; } = "5.0.0";
+    public string Version { get; set; } =
+        typeof(CompanionOptions).Assembly.GetName().Version?.ToString(3) ?? "5.0.0";
 
     /// <summary>Reminder window colours, carried over from the v1 settings panel.</summary>
     public string ReminderBackground { get; set; } = "#CC10151A";

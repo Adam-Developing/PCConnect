@@ -356,16 +356,19 @@ public class AuthenticationTests(ApiFixture fixture)
     public async Task Sessions_are_listed_so_a_user_can_end_one_they_do_not_recognise()
     {
         var user = await fixture.RegisterUserAsync();
+        _ = await fixture.PairDeviceAsync(user);
         var client = fixture.CreateClient(ApiFixture.FreshIp());
 
-        await client.PostAsJsonAsync("/v2/auth/login", new LoginRequest(user.Email, user.Password, null, "web", "1.0"));
+        await client.PostAsJsonAsync("/v2/auth/login", new LoginRequest(user.Email, user.Password, null, "mobile", "8.0.0"));
 
         var sessions = await user.Client.GetFromJsonAsync<Page<SessionResponse>>("/v2/account/sessions");
 
-        sessions!.Items.Count.ShouldBeGreaterThanOrEqualTo(2);
-        sessions.Items.ShouldContain(s => s.ClientKind == "web");
+        sessions!.Items.Count.ShouldBe(2);
+        sessions.Items.ShouldContain(s => s.ClientKind == "web" && s.IsCurrent);
+        sessions.Items.ShouldContain(s => s.ClientKind == "mobile" && !s.IsCurrent);
+        sessions.Items.ShouldNotContain(s => s.DeviceId != null);
 
-        var other = sessions.Items.First(s => s.ClientKind == "web");
+        var other = sessions.Items.First(s => !s.IsCurrent);
         (await user.Client.DeleteAsync($"/v2/account/sessions/{other.FamilyId}"))
             .StatusCode.ShouldBe(HttpStatusCode.NoContent);
     }

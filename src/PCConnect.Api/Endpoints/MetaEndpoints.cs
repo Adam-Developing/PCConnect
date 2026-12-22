@@ -18,9 +18,16 @@ public static class MetaEndpoints
         // discover that it is below the minimum supported build and show an
         // update prompt, which is the mechanism that eventually ends the legacy
         // era (04 §2).
-        group.MapGet("/discovery", (IOptions<DiscoveryOptions> options, IClock clock) =>
+        group.MapGet("/discovery", (
+            IOptions<DiscoveryOptions> options,
+            IOptions<HCaptchaOptions> hcaptcha,
+            IClock clock) =>
         {
             var value = options.Value;
+            var captchaSiteKey = string.IsNullOrWhiteSpace(hcaptcha.Value.SiteKey)
+                ? null
+                : hcaptcha.Value.SiteKey.Trim();
+
             return Results.Ok(new DiscoveryResponse(
                 value.ApiVersion,
                 value.RealtimeUrl,
@@ -28,7 +35,8 @@ public static class MetaEndpoints
                 value.RecommendedClient,
                 new Dictionary<string, DateTimeOffset?> { ["v1"] = value.LegacySunsetAt },
                 value.Capabilities,
-                clock.UtcNow));
+                clock.UtcNow,
+                captchaSiteKey));
         })
             .AllowAnonymous()
             .WithName("discovery");

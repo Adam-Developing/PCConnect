@@ -369,9 +369,15 @@ public static class LegacyShim
     private static void Deprecate(HttpContext http)
     {
         var options = http.RequestServices.GetRequiredService<IOptions<DiscoveryOptions>>().Value;
+        var identityOptions = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value;
+        var downloadUrl = Endpoints.SiteEndpoints.ResolveWebsiteUrl(identityOptions.EmailVerifyUrlTemplate, "/download");
+        if (downloadUrl.StartsWith('/') && http.Request.Host.HasValue)
+        {
+            downloadUrl = $"{http.Request.Scheme}://{http.Request.Host}{downloadUrl}";
+        }
 
         http.Response.Headers["Deprecation"] = "true";
-        http.Response.Headers["Link"] = "<https://pcconnect.adamdeveloping.co.uk/download>; rel=\"successor-version\"";
+        http.Response.Headers["Link"] = $"<{downloadUrl}>; rel=\"successor-version\"";
 
         if (options.LegacySunsetAt is { } sunset)
         {

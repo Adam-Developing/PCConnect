@@ -40,8 +40,8 @@ data class LoginRequest(
     // SHA-256 in `LoginActivity.sha256Hash` and sent that.
     val password: String? = null,
     val legacyPasswordHash: String? = null,
-    val clientKind: String = "mobile",
-    val clientVersion: String = "",
+    val clientKind: String,
+    val clientVersion: String,
 )
 
 @Serializable
@@ -53,6 +53,8 @@ data class RegisterRequest(
     val timezone: String? = null,
     val marketingOptIn: Boolean = false,
     val captchaToken: String? = null,
+    val clientKind: String,
+    val clientVersion: String,
 )
 
 @Serializable
