@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -394,6 +395,7 @@ private fun ActivityCard(state: AppState) {
         }
 
         if (open) {
+            val is24Hour = rememberIs24HourFormat()
             if (state.commands.isEmpty()) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Caption("Nothing sent from this phone yet.")
@@ -408,8 +410,8 @@ private fun ActivityCard(state: AppState) {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            AppViewModel.formatLogTime(command.issuedAt),
-                            Modifier.width(52.dp),
+                            AppViewModel.formatLogTime(command.issuedAt, is24Hour),
+                            Modifier.widthIn(min = 52.dp),
                             color = PcColors.InkSoft,
                             style = PcType.MonoSmall,
                         )
@@ -564,6 +566,7 @@ private fun AdvancedCard(baseUrl: String, onBaseUrl: (String) -> Unit) {
 
 @Composable
 private fun LogLine(entry: LogEntry) {
+    val is24Hour = rememberIs24HourFormat()
     val colour = when (entry.level) {
         LogLevel.Error -> PcColors.DangerInk
         LogLevel.Warn -> PcColors.WarnInk
@@ -573,7 +576,7 @@ private fun LogLine(entry: LogEntry) {
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp)) {
         Text(
-            "${entry.timestamp()}  ${entry.tag}",
+            "${entry.timestamp(is24Hour)}  ${entry.tag}",
             color = PcColors.InkFaint,
             style = PcType.MonoSmall.copy(fontSize = 11.sp),
         )

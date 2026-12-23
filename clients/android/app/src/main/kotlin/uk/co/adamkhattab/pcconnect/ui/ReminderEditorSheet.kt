@@ -70,6 +70,7 @@ fun ReminderEditorSheet(
     onSave: (String?, String, LocalDate, List<LocalTime>, RepeatSpec, List<String>?) -> Unit,
 ) {
     val isEditing = reminderToEdit != null
+    val is24Hour = rememberIs24HourFormat()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val initialDate = remember(reminderToEdit) {
@@ -157,7 +158,7 @@ fun ReminderEditorSheet(
                         modifier = Modifier.weight(1f),
                     )
                     PickerField(
-                        value = times.minOrNull()?.format(HourMinute) ?: "09:00",
+                        value = AppViewModel.formatLocalTime(times.minOrNull() ?: LocalTime.of(9, 0), is24Hour),
                         icon = PcIcons.Schedule,
                         onClick = { picking = Picker.PrimaryTime },
                         label = "Time",
@@ -169,6 +170,7 @@ fun ReminderEditorSheet(
                 RepeatEditor(
                     repeat = repeat,
                     times = times,
+                    is24Hour = is24Hour,
                     onRepeatChange = { repeat = it },
                     onAddTime = { picking = Picker.ExtraTime },
                     onRemoveTime = { removed -> if (times.size > 1) times = times - removed },
@@ -176,7 +178,7 @@ fun ReminderEditorSheet(
                 )
 
                 InfoNote(
-                    text = scheduleSummary(repeat, date, times.sorted()),
+                    text = scheduleSummary(repeat, date, times.sorted(), is24Hour = is24Hour),
                     icon = PcIcons.EventRepeat,
                     background = PcColors.Track,
                     iconTint = PcColors.InkFaint,
@@ -240,6 +242,7 @@ fun ReminderEditorSheet(
             val extra = picking == Picker.ExtraTime
             TimePickerSheet(
                 initial = if (extra) LocalTime.of(9, 0) else (times.minOrNull() ?: LocalTime.of(9, 0)),
+                is24Hour = is24Hour,
                 onDismiss = { picking = null },
                 onPick = { picked ->
                     times = if (extra) {
@@ -263,6 +266,7 @@ private enum class Picker { Date, PrimaryTime, ExtraTime, Until }
 private fun RepeatEditor(
     repeat: RepeatSpec,
     times: List<LocalTime>,
+    is24Hour: Boolean,
     onRepeatChange: (RepeatSpec) -> Unit,
     onAddTime: () -> Unit,
     onRemoveTime: (LocalTime) -> Unit,
@@ -396,6 +400,7 @@ private fun RepeatEditor(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     times.sorted().forEach { time ->
+                        val formattedTime = AppViewModel.formatLocalTime(time, is24Hour)
                         Row(
                             Modifier
                                 .height(34.dp)
@@ -405,11 +410,11 @@ private fun RepeatEditor(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(time.format(HourMinute), color = PcColors.Ink, style = PcType.MonoTime)
+                            Text(formattedTime, color = PcColors.Ink, style = PcType.MonoTime)
 
                             if (times.size > 1) {
                                 Box(Modifier.clip(CircleShape).clickable { onRemoveTime(time) }) {
-                                    PcIcon(PcIcons.Close, "Remove ${time.format(HourMinute)}", size = 16.dp, tint = PcColors.InkFaint)
+                                    PcIcon(PcIcons.Close, "Remove $formattedTime", size = 16.dp, tint = PcColors.InkFaint)
                                 }
                             }
                         }
@@ -616,8 +621,8 @@ private fun DatePickerSheet(initial: LocalDate, onDismiss: () -> Unit, onPick: (
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TimePickerSheet(initial: LocalTime, onDismiss: () -> Unit, onPick: (LocalTime) -> Unit) {
-    val state = rememberTimePickerState(initial.hour, initial.minute, is24Hour = true)
+private fun TimePickerSheet(initial: LocalTime, is24Hour: Boolean, onDismiss: () -> Unit, onPick: (LocalTime) -> Unit) {
+    val state = rememberTimePickerState(initial.hour, initial.minute, is24Hour = is24Hour)
 
     DatePickerDialog(
         onDismissRequest = onDismiss,

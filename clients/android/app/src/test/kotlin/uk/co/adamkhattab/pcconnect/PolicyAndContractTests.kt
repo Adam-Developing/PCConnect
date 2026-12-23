@@ -198,6 +198,22 @@ class RecurrenceTest {
             "Every Monday, Tuesday and Thursday at 10:30 and 15:30, starting today. Doesn't end.",
             summary,
         )
+
+        val summary12 = scheduleSummary(
+            spec = spec,
+            date = wednesday,
+            times = listOf(LocalTime.of(10, 30), LocalTime.of(15, 30)),
+            today = wednesday,
+            is24Hour = false,
+            locale = java.util.Locale.US,
+        )
+
+        assertEquals(
+            "Every Monday, Tuesday and Thursday at 10:30 AM and 3:30 PM, starting today. Doesn't end.",
+            summary12,
+        )
+        assertEquals("3:30 PM", AppViewModel.formatLocalTime(LocalTime.of(15, 30), is24Hour = false, locale = java.util.Locale.US))
+        assertEquals("15:30", AppViewModel.formatLocalTime(LocalTime.of(15, 30), is24Hour = true, locale = java.util.Locale.US))
     }
 
     @Test

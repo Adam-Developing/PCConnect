@@ -155,6 +155,8 @@ fun DeviceDetailScreen(
 
 @Composable
 private fun DetailTopBar(device: Device, onBack: () -> Unit, onEdit: () -> Unit) {
+    val is24Hour = rememberIs24HourFormat()
+
     Row(
         Modifier
             .fillMaxWidth()
@@ -183,7 +185,7 @@ private fun DetailTopBar(device: Device, onBack: () -> Unit, onEdit: () -> Unit)
                         if (device.isOnline) {
                             append("Online")
                         } else {
-                            append(device.lastSeenAt?.let { "Last seen ${AppViewModel.formatLogTime(it)}" } ?: "Offline")
+                            append(device.lastSeenAt?.let { "Last seen ${AppViewModel.formatLogTime(it, is24Hour)}" } ?: "Offline")
                         }
                         if (device.osVersion.isNotBlank()) append(" · ").append(device.osVersion)
                     },
@@ -340,7 +342,7 @@ private fun RemindersSection(
 
 @Composable
 private fun ReminderLine(reminder: Reminder, onClick: () -> Unit) {
-    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val is24Hour = rememberIs24HourFormat()
     val isRecurring = !reminder.rrule.isNullOrBlank()
     val subtext = if (isRecurring) {
         describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour)
@@ -360,7 +362,7 @@ private fun ReminderLine(reminder: Reminder, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            AppViewModel.formatTime(reminder.dueAt),
+            AppViewModel.formatTime(reminder.dueAt, is24Hour),
             Modifier.widthIn(min = 42.dp),
             color = PcColors.InkSoft,
             style = PcType.MonoTime.copy(fontSize = 13.sp),
@@ -380,6 +382,8 @@ private fun ReminderLine(reminder: Reminder, onClick: () -> Unit) {
 
 @Composable
 private fun RecentSection(commands: List<Command>) {
+    val is24Hour = rememberIs24HourFormat()
+
     Column {
         SectionLabel("Recent", Modifier.padding(start = 2.dp, bottom = 10.dp))
 
@@ -393,7 +397,7 @@ private fun RecentSection(commands: List<Command>) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        AppViewModel.formatTime(command.issuedAt),
+                        AppViewModel.formatTime(command.issuedAt, is24Hour),
                         Modifier.widthIn(min = 42.dp),
                         color = PcColors.InkSoft,
                         style = PcType.MonoTime.copy(fontSize = 13.sp),

@@ -988,7 +988,7 @@ private fun ReminderRow(
     onEdit: () -> Unit,
 ) {
     val done = if (isRecurring) reminder.hasHitEndDate() else reminder.isCompleted
-    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val is24Hour = rememberIs24HourFormat()
 
     Row(
         Modifier
@@ -1036,10 +1036,10 @@ private fun ReminderRow(
 
                 // Last ran info for recurring reminders (never show start date)
                 if (reminder.completedAt != null) {
-                    details.add("Last ran: ${AppViewModel.formatInstant(reminder.completedAt)}")
+                    details.add("Last ran: ${AppViewModel.formatInstant(reminder.completedAt, is24Hour)}")
                 }
             } else if (done && reminder.completedAt != null) {
-                details.add("Done ${AppViewModel.formatLogTime(reminder.completedAt)}")
+                details.add("Done ${AppViewModel.formatLogTime(reminder.completedAt, is24Hour)}")
             }
 
             if (details.isNotEmpty()) {
@@ -1050,7 +1050,7 @@ private fun ReminderRow(
 
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                AppViewModel.formatTime(reminder.dueAt),
+                AppViewModel.formatTime(reminder.dueAt, is24Hour),
                 color = if (done) PcColors.InkFaint else PcColors.Ink,
                 style = PcType.MonoTime,
             )
@@ -1100,7 +1100,7 @@ internal fun ReminderDetailDialog(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val is24Hour = rememberIs24HourFormat()
     val isRecurring = !reminder.rrule.isNullOrBlank()
     val scope = rememberCoroutineScope()
 
@@ -1184,20 +1184,20 @@ internal fun ReminderDetailDialog(
         text = {
             val showTargets = remindersTargetable || !reminder.deviceIds.isNullOrEmpty() || devices.isNotEmpty()
             val completedMoment = reminder.completedAt?.let {
-                AppViewModel.formatOccurrenceMoment(it, compact = true)
+                AppViewModel.formatOccurrenceMoment(it, is24Hour = is24Hour, compact = true)
             }
             val scheduleHeadline = if (isRecurring) {
                 describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour) ?: "Recurring"
             } else {
-                AppViewModel.formatOccurrenceMoment(reminder.dueAt)
+                AppViewModel.formatOccurrenceMoment(reminder.dueAt, is24Hour = is24Hour)
             }
             val scheduleSubline = if (isRecurring) {
-                "Starts ${AppViewModel.formatOccurrenceMoment(reminder.dueAt, compact = true)}"
+                "Starts ${AppViewModel.formatOccurrenceMoment(reminder.dueAt, is24Hour = is24Hour, compact = true)}"
             } else {
                 "One-time reminder"
             }
             val scheduleEndLine = if (isRecurring && reminder.recurrenceUntil != null) {
-                "Ends ${AppViewModel.formatOccurrenceMoment(reminder.recurrenceUntil, compact = true)}"
+                "Ends ${AppViewModel.formatOccurrenceMoment(reminder.recurrenceUntil, is24Hour = is24Hour, compact = true)}"
             } else {
                 null
             }
@@ -1359,7 +1359,7 @@ internal fun ReminderDetailDialog(
                                 val isSkipped = occ.status == "skipped"
                                 val hasCustom = !occ.customBody.isNullOrBlank()
 
-                                val occDateStr = AppViewModel.formatOccurrenceMoment(occ.occursAt, compact = true)
+                                val occDateStr = AppViewModel.formatOccurrenceMoment(occ.occursAt, is24Hour = is24Hour, compact = true)
 
                                 Row(
                                     modifier = Modifier

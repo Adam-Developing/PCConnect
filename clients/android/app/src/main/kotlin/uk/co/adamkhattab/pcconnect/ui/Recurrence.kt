@@ -268,8 +268,10 @@ fun scheduleSummary(
     date: LocalDate,
     times: List<LocalTime>,
     today: LocalDate = LocalDate.now(),
+    is24Hour: Boolean = true,
+    locale: Locale = Locale.getDefault(),
 ): String {
-    val timeList = joinNaturally(times.map { it.format(HourMinute) })
+    val timeList = joinNaturally(times.map { AppViewModel.formatLocalTime(it, is24Hour, locale) })
     val longDate = "${date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())} " +
         "${date.dayOfMonth} ${date.month.getDisplayName(TextStyle.FULL, Locale.getDefault())}"
 

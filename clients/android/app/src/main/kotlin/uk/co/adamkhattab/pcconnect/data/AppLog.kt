@@ -16,13 +16,12 @@ data class LogEntry(
     val tag: String,
     val message: String,
 ) {
-    fun timestamp(): String = TimeFormat.format(Date(at))
-
-    override fun toString(): String = "${timestamp()} ${level.name.uppercase(Locale.UK)} $tag: $message"
-
-    private companion object {
-        val TimeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.UK)
+    fun timestamp(is24Hour: Boolean = true, locale: Locale = Locale.getDefault()): String {
+        val pattern = if (is24Hour) "HH:mm:ss.SSS" else "h:mm:ss.SSS a"
+        return SimpleDateFormat(pattern, locale).format(Date(at))
     }
+
+    override fun toString(): String = "${timestamp(is24Hour = true, locale = Locale.UK)} ${level.name.uppercase(Locale.UK)} $tag: $message"
 }
 
 /**

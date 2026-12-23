@@ -1,6 +1,14 @@
 package uk.co.adamkhattab.pcconnect.ui
 
+import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -52,6 +60,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+// ── clock preference ─────────────────────────────────────────────────────────
+
+@Composable
+internal fun rememberIs24HourFormat(): Boolean {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var is24Hour by remember(context) { mutableStateOf(DateFormat.is24HourFormat(context)) }
+
+    DisposableEffect(context, lifecycleOwner) {
+        is24Hour = DateFormat.is24HourFormat(context)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                is24Hour = DateFormat.is24HourFormat(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    return is24Hour
+}
 
 // ── text ─────────────────────────────────────────────────────────────────────
 

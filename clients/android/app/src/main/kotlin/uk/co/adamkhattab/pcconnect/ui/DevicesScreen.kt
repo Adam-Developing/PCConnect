@@ -121,6 +121,8 @@ private fun DeviceCard(
     onNewReminder: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val is24Hour = rememberIs24HourFormat()
+
     PcCard(modifier.fillMaxWidth(), onClick = onOpen) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -135,7 +137,7 @@ private fun DeviceCard(
                     ) {
                         Dot(if (device.isOnline) PcColors.OnlineDot else PcColors.OfflineDot, 8.dp)
                         Text(
-                            describeDevice(device, showReminderCount),
+                            describeDevice(device, showReminderCount, is24Hour),
                             color = PcColors.InkSoft,
                             style = PcType.Caption.copy(fontSize = 13.sp),
                         )
@@ -174,12 +176,12 @@ private fun DeviceCard(
     }
 }
 
-private fun describeDevice(device: Device, showReminderCount: Boolean): String = buildList {
+private fun describeDevice(device: Device, showReminderCount: Boolean, is24Hour: Boolean): String = buildList {
     add(
         if (device.isOnline) {
             "Online"
         } else {
-            device.lastSeenAt?.let { "Last seen ${AppViewModel.formatLogTime(it)}" } ?: "Never seen"
+            device.lastSeenAt?.let { "Last seen ${AppViewModel.formatLogTime(it, is24Hour)}" } ?: "Never seen"
         },
     )
     if (device.osVersion.isNotBlank()) add(device.osVersion)

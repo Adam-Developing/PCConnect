@@ -831,18 +831,41 @@ class AppViewModel(
     companion object {
         private const val TAG = "PCConnect.App"
 
-        private val DayAndTime = DateTimeFormatter.ofPattern("EEE d MMM HH:mm")
-        private val TimeOnly = DateTimeFormatter.ofPattern("HH:mm")
+        private val TimeOnly24 = DateTimeFormatter.ofPattern("HH:mm")
 
         fun zoned(value: String, zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime? =
             runCatching { ZonedDateTime.ofInstant(Instant.parse(value), zone) }.getOrNull()
 
-        fun formatInstant(value: String, zone: ZoneId = ZoneId.systemDefault()): String =
-            zoned(value, zone)?.format(DayAndTime) ?: value
+        fun formatLocalTime(
+            time: LocalTime,
+            is24Hour: Boolean = true,
+            locale: Locale = Locale.getDefault(),
+        ): String =
+            if (is24Hour) {
+                time.format(TimeOnly24)
+            } else {
+                DateTimeFormatter.ofPattern("h:mm a", locale).format(time)
+            }
 
-        /** "15:30" — the column the design lines reminders up in. */
-        fun formatTime(value: String, zone: ZoneId = ZoneId.systemDefault()): String =
-            zoned(value, zone)?.format(TimeOnly) ?: value
+        fun formatInstant(
+            value: String,
+            is24Hour: Boolean = true,
+            zone: ZoneId = ZoneId.systemDefault(),
+            locale: Locale = Locale.getDefault(),
+        ): String {
+            val moment = zoned(value, zone) ?: return value
+            val dayPart = DateTimeFormatter.ofPattern("EEE d MMM", locale).format(moment)
+            return "$dayPart ${formatLocalTime(moment.toLocalTime(), is24Hour, locale)}"
+        }
+
+        /** "15:30" or "3:30 pm" — the column the design lines reminders up in. */
+        fun formatTime(
+            value: String,
+            is24Hour: Boolean = true,
+            zone: ZoneId = ZoneId.systemDefault(),
+            locale: Locale = Locale.getDefault(),
+        ): String =
+            zoned(value, zone)?.let { formatLocalTime(it.toLocalTime(), is24Hour, locale) } ?: value
 
         /** "Today", "Tomorrow", "Fri 5 Sep" — how the design labels a day. */
         fun formatDay(value: String, zone: ZoneId = ZoneId.systemDefault()): String {
@@ -869,14 +892,16 @@ class AppViewModel(
          */
         fun formatOccurrenceMoment(
             value: String,
+            is24Hour: Boolean = true,
             zone: ZoneId = ZoneId.systemDefault(),
             today: LocalDate = LocalDate.now(zone),
             compact: Boolean = false,
+            locale: Locale = Locale.getDefault(),
         ): String {
             val moment = zoned(value, zone) ?: return value
             val date = moment.toLocalDate()
             val cal = formatCalendarDay(date, today)
-            val time = moment.format(TimeOnly)
+            val time = formatLocalTime(moment.toLocalTime(), is24Hour, locale)
             if (compact) {
                 return "$cal · $time"
             }
@@ -987,11 +1012,16 @@ class AppViewModel(
             return sortOccurrencesOldestToNewest(list)
         }
 
-        /** "Yesterday 23:10" for a log line, "09:14" when it happened today. */
-        fun formatLogTime(value: String, zone: ZoneId = ZoneId.systemDefault()): String {
+        /** "Yesterday 23:10" or "Yesterday 11:10 pm" for a log line; time only when today. */
+        fun formatLogTime(
+            value: String,
+            is24Hour: Boolean = true,
+            zone: ZoneId = ZoneId.systemDefault(),
+            locale: Locale = Locale.getDefault(),
+        ): String {
             val moment = zoned(value, zone) ?: return value
             val day = describeDay(moment.toLocalDate())
-            val time = moment.format(TimeOnly)
+            val time = formatLocalTime(moment.toLocalTime(), is24Hour, locale)
             return if (day == "Today") time else "$day $time"
         }
 
