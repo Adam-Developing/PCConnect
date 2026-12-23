@@ -33,6 +33,7 @@ paths = [
   '''pcconnect-a(rchitecture|udit)\.html$''',
   '''tests/.*''',
   '''(?i)db/legacy/legacy_baseline_mysql\.sql$''',
+  '''(?i)^artifacts/test-builds/.*\.(exe|apk)$''',
 ]
 regexes = [
   # The example file documents the shape of every secret and holds none.

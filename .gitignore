@@ -54,7 +54,11 @@ coverage/
 *.opencover.xml
 BenchmarkDotNet.Artifacts/
 publish/
-artifacts/
+artifacts/*
+!artifacts/test-builds/
+artifacts/test-builds/*
+!artifacts/test-builds/PCConnect-Windows-Test-Setup.exe
+!artifacts/test-builds/PCConnect-Android-Test.apk
 
 # ── Node / web ───────────────────────────────────────────────────────────────
 node_modules/
@@ -74,6 +78,7 @@ clients/android/local.properties
 captures/
 .cxx/
 *.apk
+!artifacts/test-builds/PCConnect-Android-Test.apk
 *.aab
 
 # ── IDE / OS ─────────────────────────────────────────────────────────────────
