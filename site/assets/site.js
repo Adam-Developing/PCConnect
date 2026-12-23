@@ -10,6 +10,7 @@
   const CLARITY_ID = "k8hz573har";
   let clientVersion = "2.0.0-web";
   let discoveryPromise = null;
+  let refreshInFlight = null;
   let captchaRequired = true;
   const SITE_BASE = /^\/staging(?=\/|$)/i.test(window.location.pathname) ? "/staging" : "";
 
@@ -161,20 +162,40 @@
     return payload;
   }
 
-  async function tryRefreshSession(refreshToken) {
-    try {
-      const res = await fetch("/v2/auth/refresh", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ refreshToken }),
-      });
-      if (!res.ok) return false;
-      const tokens = await res.json();
-      saveSession(tokens);
-      return true;
-    } catch {
-      return false;
+  function tryRefreshSession(failedRefreshToken) {
+    if (refreshInFlight) {
+      return refreshInFlight;
     }
+
+    const latest = loadSession();
+    if (latest && latest.refreshToken && latest.refreshToken !== failedRefreshToken) {
+      return Promise.resolve(true);
+    }
+
+    const tokenToUse = (latest && latest.refreshToken) || failedRefreshToken;
+    if (!tokenToUse) {
+      return Promise.resolve(false);
+    }
+
+    refreshInFlight = (async function () {
+      try {
+        const res = await fetch("/v2/auth/refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ refreshToken: tokenToUse }),
+        });
+        if (!res.ok) return false;
+        const tokens = await res.json();
+        saveSession(tokens);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+
+    return refreshInFlight;
   }
 
   // ── Navigation & Footer ──────────────────────────────────────────────────
