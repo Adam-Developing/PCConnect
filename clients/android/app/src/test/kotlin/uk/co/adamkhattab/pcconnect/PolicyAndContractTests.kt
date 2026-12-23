@@ -460,6 +460,18 @@ class RecurrenceDescriptionTest {
             sorted.map { it.occursAt },
         )
 
+        val newestFirst = AppViewModel.sortOccurrences(unsorted, oldestFirst = false)
+        assertEquals(
+            listOf(
+                "2026-11-03T07:00:00Z",
+                "2026-11-02T10:00:00Z",
+                "2026-11-01T13:00:00Z",
+                "2026-10-31T16:00:00Z",
+                "2026-10-30T19:00:00Z",
+            ),
+            newestFirst.map { it.occursAt },
+        )
+
         val reminder = Reminder(
             id = "rem-hourly",
             body = "rhhggd",

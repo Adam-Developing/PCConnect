@@ -1,8 +1,7 @@
 package uk.co.adamkhattab.pcconnect.ui
 
-import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -1105,6 +1104,10 @@ internal fun ReminderDetailDialog(
     val scope = rememberCoroutineScope()
 
     var occurrences by remember { mutableStateOf<List<ReminderOccurrenceResponse>>(emptyList()) }
+    var oldestFirst by rememberSaveable { mutableStateOf(true) }
+    val displayedOccurrences = remember(occurrences, oldestFirst) {
+        AppViewModel.sortOccurrences(occurrences, oldestFirst)
+    }
     var isLoadingOccurrences by remember { mutableStateOf(isRecurring) }
     var editingOccurrence by remember { mutableStateOf<ReminderOccurrenceResponse?>(null) }
     var editText by remember { mutableStateOf("") }
@@ -1310,7 +1313,19 @@ internal fun ReminderDetailDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("OCCURRENCES", color = PcColors.InkSoft, style = PcType.Section)
-                        Caption("Oldest → newest")
+                        Box(
+                            modifier = Modifier
+                                .clip(PcShapes.Pill)
+                                .background(PcColors.Track)
+                                .clickable { oldestFirst = !oldestFirst }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                if (oldestFirst) "Oldest → newest" else "Newest → oldest",
+                                color = PcColors.Primary,
+                                style = PcType.Caption.copy(fontWeight = FontWeight.Medium, fontSize = 12.sp),
+                            )
+                        }
                     }
 
                     val undoMsg = occurrenceUndoMessage
@@ -1350,11 +1365,11 @@ internal fun ReminderDetailDialog(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), color = PcColors.Primary)
                         }
-                    } else if (occurrences.isEmpty()) {
+                    } else if (displayedOccurrences.isEmpty()) {
                         Text("No occurrences scheduled", color = PcColors.InkFaint, style = PcType.Caption)
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            occurrences.forEach { occ ->
+                            displayedOccurrences.forEach { occ ->
                                 val isCompleted = occ.status == "completed"
                                 val isSkipped = occ.status == "skipped"
                                 val hasCustom = !occ.customBody.isNullOrBlank()

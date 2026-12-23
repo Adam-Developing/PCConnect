@@ -173,6 +173,7 @@ fun ReminderEditorSheet(
                     is24Hour = is24Hour,
                     onRepeatChange = { repeat = it },
                     onAddTime = { picking = Picker.ExtraTime },
+                    onEditTime = { selected -> picking = Picker.EditChipTime(selected) },
                     onRemoveTime = { removed -> if (times.size > 1) times = times - removed },
                     onPickUntil = { picking = Picker.Until },
                 )
@@ -225,9 +226,9 @@ fun ReminderEditorSheet(
         }
     }
 
-    when (picking) {
+    when (val currentPicker = picking) {
         Picker.Date, Picker.Until -> {
-            val forUntil = picking == Picker.Until
+            val forUntil = currentPicker == Picker.Until
             DatePickerSheet(
                 initial = if (forUntil) repeat.until ?: date else date,
                 onDismiss = { picking = null },
@@ -238,18 +239,24 @@ fun ReminderEditorSheet(
             )
         }
 
-        Picker.PrimaryTime, Picker.ExtraTime -> {
-            val extra = picking == Picker.ExtraTime
+        Picker.PrimaryTime, Picker.ExtraTime, is Picker.EditChipTime -> {
+            val initialPickerTime = when (currentPicker) {
+                is Picker.EditChipTime -> currentPicker.original
+                Picker.ExtraTime -> LocalTime.of(9, 0)
+                else -> times.minOrNull() ?: LocalTime.of(9, 0)
+            }
             TimePickerSheet(
-                initial = if (extra) LocalTime.of(9, 0) else (times.minOrNull() ?: LocalTime.of(9, 0)),
+                initial = initialPickerTime,
                 is24Hour = is24Hour,
                 onDismiss = { picking = null },
                 onPick = { picked ->
-                    times = if (extra) {
-                        (times + picked).distinct().sorted()
-                    } else {
-                        val currentMin = times.minOrNull() ?: picked
-                        (times - currentMin + picked).distinct().sorted()
+                    times = when (currentPicker) {
+                        is Picker.EditChipTime -> (times - currentPicker.original + picked).distinct().sorted()
+                        Picker.ExtraTime -> (times + picked).distinct().sorted()
+                        else -> {
+                            val currentMin = times.minOrNull() ?: picked
+                            (times - currentMin + picked).distinct().sorted()
+                        }
                     }
                     picking = null
                 },
@@ -260,7 +267,13 @@ fun ReminderEditorSheet(
     }
 }
 
-private enum class Picker { Date, PrimaryTime, ExtraTime, Until }
+private sealed interface Picker {
+    data object Date : Picker
+    data object PrimaryTime : Picker
+    data object ExtraTime : Picker
+    data class EditChipTime(val original: LocalTime) : Picker
+    data object Until : Picker
+}
 
 @Composable
 private fun RepeatEditor(
@@ -269,6 +282,7 @@ private fun RepeatEditor(
     is24Hour: Boolean,
     onRepeatChange: (RepeatSpec) -> Unit,
     onAddTime: () -> Unit,
+    onEditTime: (LocalTime) -> Unit,
     onRemoveTime: (LocalTime) -> Unit,
     onPickUntil: () -> Unit,
 ) {
@@ -406,14 +420,21 @@ private fun RepeatEditor(
                                 .height(34.dp)
                                 .clip(PcShapes.Pill)
                                 .background(PcColors.Track)
-                                .padding(start = 12.dp, end = 8.dp),
+                                .clickable { onEditTime(time) }
+                                .padding(start = 12.dp, end = if (times.size > 1) 8.dp else 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(formattedTime, color = PcColors.Ink, style = PcType.MonoTime)
 
                             if (times.size > 1) {
-                                Box(Modifier.clip(CircleShape).clickable { onRemoveTime(time) }) {
+                                Box(
+                                    Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onRemoveTime(time) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     PcIcon(PcIcons.Close, "Remove $formattedTime", size = 16.dp, tint = PcColors.InkFaint)
                                 }
                             }

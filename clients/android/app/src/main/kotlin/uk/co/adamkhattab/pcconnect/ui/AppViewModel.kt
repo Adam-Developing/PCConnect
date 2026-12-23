@@ -921,6 +921,14 @@ class AppViewModel(
                 }.thenBy { it.occursAt },
             )
 
+        fun sortOccurrences(
+            items: List<ReminderOccurrenceResponse>,
+            oldestFirst: Boolean = true,
+        ): List<ReminderOccurrenceResponse> {
+            val ascending = sortOccurrencesOldestToNewest(items)
+            return if (oldestFirst) ascending else ascending.asReversed()
+        }
+
         fun parseHourlyInterval(rrule: String?): Long {
             if (rrule.isNullOrBlank()) return 1L
             return rrule.split(';')
