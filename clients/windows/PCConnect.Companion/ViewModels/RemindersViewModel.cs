@@ -21,7 +21,8 @@ public partial class RemindersViewModel(
     DevicesViewModel devices,
     ILogger<RemindersViewModel> logger,
     ReminderSnoozeService? snoozeService = null,
-    CompanionSettings? settings = null) : ObservableObject
+    CompanionSettings? settings = null,
+    ReminderOfflineStore? offlineStore = null) : ObservableObject
 {
     public bool Use24HourClock
     {
@@ -611,14 +612,48 @@ public partial class RemindersViewModel(
         return _loadTask;
     }
 
+    public async Task<bool> FlushOfflineAsync(CancellationToken ct = default)
+    {
+        if (offlineStore is null || !offlineStore.HasPendingMutations)
+        {
+            return true;
+        }
+
+        return await offlineStore.FlushAsync(
+            api,
+            onLocalIdMapped: (localId, created) => UiDispatcher.Run(() =>
+            {
+                RemoveItem(localId);
+                UpsertItem(created);
+            }),
+            ct);
+    }
+
     private async Task LoadCoreAsync()
     {
+        if (Items.Count == 0 && offlineStore?.GetReminders() is { Count: > 0 } cached)
+        {
+            foreach (var reminder in cached)
+            {
+                Items.Add(reminder);
+            }
+            RebuildCalendar();
+            RebuildRows();
+            ItemsChanged?.Invoke();
+        }
+
         try
         {
+            if (offlineStore is { HasPendingMutations: true })
+            {
+                await FlushOfflineAsync();
+            }
+
             var list = await api.ListRemindersAsync(100);
+            var effective = offlineStore is not null ? offlineStore.SaveServerReminders(list) : list;
 
             Items.Clear();
-            foreach (var reminder in list.OrderBy(r => r.DueAt))
+            foreach (var reminder in effective.OrderBy(r => r.DueAt))
             {
                 Items.Add(reminder);
             }
@@ -627,9 +662,12 @@ public partial class RemindersViewModel(
             RebuildRows();
             ItemsChanged?.Invoke();
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
-            ShowStatus("Could not load your reminders.", true);
+            if (offlineStore is null)
+            {
+                ShowStatus("Could not load your reminders.", true);
+            }
             logger.LogWarning(ex, "Reminder list failed");
         }
     }
@@ -648,12 +686,14 @@ public partial class RemindersViewModel(
                 CancelEdit();
             }
 
+            offlineStore?.RemoveCachedReminder(change.ReminderId);
             RemoveItem(change.ReminderId);
             return;
         }
 
         if (change.Reminder is { } incoming)
         {
+            offlineStore?.UpsertCachedReminder(incoming);
             UpsertItem(incoming);
             return;
         }
@@ -1755,45 +1795,84 @@ public partial class RemindersViewModel(
 
             if (IsEditing && !string.IsNullOrEmpty(EditingReminderId))
             {
-                var previous = Items.FirstOrDefault(r => r.Id == EditingReminderId);
+                var editingId = EditingReminderId;
+                var previous = Items.FirstOrDefault(r => r.Id == editingId);
+                var dueUtc = ToUtcDueAt(date, allTimes[0]);
                 var updateReq = new UpdateReminderRequest(
                     Body: bodyText,
-                    DueAt: ToUtcDueAt(date, allTimes[0]),
+                    DueAt: dueUtc,
                     Timezone: timezone,
                     Rrule: rrule ?? string.Empty,
                     RecurrenceUntil: until,
                     DeviceIds: deviceIds,
                     ClearDeviceIds: deviceIds is null && previous?.DeviceIds is { Count: > 0 } ? true : null);
 
-                var updated = await api.UpdateReminderAsync(EditingReminderId, updateReq);
-                if (updated is not null)
+                ReminderResponse BuildLocalUpdated() => new(
+                    Id: editingId,
+                    Body: bodyText,
+                    DueAt: dueUtc,
+                    DueLocalTime: allTimes[0].ToString("HH:mm", CultureInfo.InvariantCulture),
+                    Timezone: timezone,
+                    Rrule: rrule,
+                    RecurrenceUntil: until,
+                    IsCompleted: previous?.IsCompleted ?? false,
+                    CompletedAt: previous?.CompletedAt,
+                    CreatedAt: previous?.CreatedAt ?? DateTimeOffset.UtcNow,
+                    UpdatedAt: DateTimeOffset.UtcNow,
+                    DeviceIds: deviceIds);
+
+                if (offlineStore is not null && ReminderOfflineStore.IsLocalId(editingId))
                 {
+                    var localUpdated = BuildLocalUpdated();
+                    offlineStore.EnqueueUpdate(editingId, updateReq, localUpdated);
                     CancelEdit();
-                    UpsertItem(updated);
-                    if (previous is not null)
+                    UpsertItem(localUpdated);
+                    ShowStatus("Reminder updated offline · will sync when connected.", false);
+                    return;
+                }
+
+                try
+                {
+                    var updated = await api.UpdateReminderAsync(editingId, updateReq);
+                    if (updated is not null)
                     {
-                        ShowStatus("Reminder updated.", false, async () =>
+                        offlineStore?.UpsertCachedReminder(updated);
+                        CancelEdit();
+                        UpsertItem(updated);
+                        if (previous is not null)
                         {
-                            var revertReq = new UpdateReminderRequest(
-                                Body: previous.Body,
-                                DueAt: previous.DueAt,
-                                Timezone: previous.Timezone,
-                                Rrule: previous.Rrule ?? string.Empty,
-                                RecurrenceUntil: previous.RecurrenceUntil,
-                                DeviceIds: previous.DeviceIds,
-                                ClearDeviceIds: previous.DeviceIds is null && updated.DeviceIds is { Count: > 0 } ? true : null);
-                            var reverted = await api.UpdateReminderAsync(previous.Id, revertReq);
-                            if (reverted is not null)
+                            ShowStatus("Reminder updated.", false, async () =>
                             {
-                                UpsertItem(reverted);
-                                ShowStatus("Changes undone.", false);
-                            }
-                        });
+                                var revertReq = new UpdateReminderRequest(
+                                    Body: previous.Body,
+                                    DueAt: previous.DueAt,
+                                    Timezone: previous.Timezone,
+                                    Rrule: previous.Rrule ?? string.Empty,
+                                    RecurrenceUntil: previous.RecurrenceUntil,
+                                    DeviceIds: previous.DeviceIds,
+                                    ClearDeviceIds: previous.DeviceIds is null && updated.DeviceIds is { Count: > 0 } ? true : null);
+                                var reverted = await api.UpdateReminderAsync(previous.Id, revertReq);
+                                if (reverted is not null)
+                                {
+                                    offlineStore?.UpsertCachedReminder(reverted);
+                                    UpsertItem(reverted);
+                                    ShowStatus("Changes undone.", false);
+                                }
+                            });
+                        }
+                        else
+                        {
+                            ShowStatus("Reminder updated.", false);
+                        }
                     }
-                    else
-                    {
-                        ShowStatus("Reminder updated.", false);
-                    }
+                }
+                catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+                {
+                    var localUpdated = BuildLocalUpdated();
+                    offlineStore.EnqueueUpdate(editingId, updateReq, localUpdated);
+                    CancelEdit();
+                    UpsertItem(localUpdated);
+                    ShowStatus("Reminder updated offline · will sync when connected.", false);
                 }
                 return;
             }
@@ -1810,24 +1889,63 @@ public partial class RemindersViewModel(
                 until,
                 deviceIds);
 
-            List<ReminderResponse> created;
-            if (allTimes.Count == 1)
+            try
             {
-                var reminder = await api.CreateReminderAsync(BuildCreateRequest(allTimes[0]));
-                created = reminder is not null ? [reminder] : [];
-            }
-            else
-            {
-                _ = await api.GetAccessTokenAsync();
-                var results = await Task.WhenAll(allTimes.Select(t => api.CreateReminderAsync(BuildCreateRequest(t))));
-                created = results.OfType<ReminderResponse>().ToList();
-            }
+                List<ReminderResponse> created;
+                if (allTimes.Count == 1)
+                {
+                    var reminder = await api.CreateReminderAsync(BuildCreateRequest(allTimes[0]));
+                    created = reminder is not null ? [reminder] : [];
+                }
+                else
+                {
+                    _ = await api.GetAccessTokenAsync();
+                    var results = await Task.WhenAll(allTimes.Select(t => api.CreateReminderAsync(BuildCreateRequest(t))));
+                    created = results.OfType<ReminderResponse>().ToList();
+                }
 
-            if (created.Count > 0)
+                if (created.Count > 0)
+                {
+                    foreach (var r in created)
+                    {
+                        offlineStore?.UpsertCachedReminder(r);
+                    }
+                    ResetScheduleFields();
+                    UpsertItems(created);
+                    ShowStatus(created.Count == 1 ? "Reminder added." : $"{created.Count} reminders added.", false);
+                }
+            }
+            catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
             {
+                var nowUtc = DateTimeOffset.UtcNow;
+                var localCreated = new List<ReminderResponse>(allTimes.Count);
+                foreach (var time in allTimes)
+                {
+                    var req = BuildCreateRequest(time);
+                    var optimistic = new ReminderResponse(
+                        Id: ReminderOfflineStore.CreateLocalId(),
+                        Body: req.Body,
+                        DueAt: req.DueAt,
+                        DueLocalTime: time.ToString("HH:mm", CultureInfo.InvariantCulture),
+                        Timezone: req.Timezone ?? timezone,
+                        Rrule: req.Rrule,
+                        RecurrenceUntil: req.RecurrenceUntil,
+                        IsCompleted: false,
+                        CompletedAt: null,
+                        CreatedAt: nowUtc,
+                        UpdatedAt: nowUtc,
+                        DeviceIds: req.DeviceIds);
+                    offlineStore.EnqueueCreate(optimistic, req);
+                    localCreated.Add(optimistic);
+                }
+
                 ResetScheduleFields();
-                UpsertItems(created);
-                ShowStatus(created.Count == 1 ? "Reminder added." : $"{created.Count} reminders added.", false);
+                UpsertItems(localCreated);
+                ShowStatus(
+                    localCreated.Count == 1
+                        ? "Reminder saved offline · will sync when connected."
+                        : $"{localCreated.Count} reminders saved offline · will sync when connected.",
+                    false);
             }
         }
         catch (PcConnectApiException ex)
@@ -1983,6 +2101,19 @@ public partial class RemindersViewModel(
         IsBusy = true;
         try
         {
+            if (offlineStore is not null && ReminderOfflineStore.IsLocalId(id))
+            {
+                if (EditingReminderId == id)
+                {
+                    CancelEdit();
+                }
+
+                offlineStore.EnqueueDelete(id);
+                RemoveItem(id);
+                ShowStatus("Reminder deleted.", false);
+                return;
+            }
+
             await api.DeleteReminderAsync(id);
             if (EditingReminderId == id)
             {
@@ -1998,6 +2129,7 @@ public partial class RemindersViewModel(
                     CompletedAt = DateTimeOffset.UtcNow,
                     UpdatedAt = DateTimeOffset.UtcNow,
                 };
+                offlineStore?.UpsertCachedReminder(ended);
                 UpsertItem(ended);
                 ShowStatus("Future occurrences removed.", false, async () =>
                 {
@@ -2019,6 +2151,7 @@ public partial class RemindersViewModel(
 
                     if (restored is not null)
                     {
+                        offlineStore?.UpsertCachedReminder(restored);
                         UpsertItem(restored);
                         ShowStatus("Reminder restored.", false);
                     }
@@ -2026,6 +2159,7 @@ public partial class RemindersViewModel(
             }
             else
             {
+                offlineStore?.RemoveCachedReminder(id);
                 RemoveItem(id);
                 ShowStatus("Reminder deleted.", false, async () =>
                 {
@@ -2065,10 +2199,38 @@ public partial class RemindersViewModel(
                             snoozeService?.MarkDismissed(restored.Id);
                         }
 
+                        offlineStore?.UpsertCachedReminder(restored);
                         UpsertItem(restored);
                         ShowStatus("Reminder restored.", false);
                     }
                 });
+            }
+        }
+        catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+        {
+            if (EditingReminderId == id)
+            {
+                CancelEdit();
+            }
+
+            if (isRecurringActiveWithPast && snapshot is not null)
+            {
+                var ended = snapshot with
+                {
+                    RecurrenceUntil = DateTimeOffset.UtcNow,
+                    IsCompleted = true,
+                    CompletedAt = DateTimeOffset.UtcNow,
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                };
+                offlineStore.EnqueueDelete(id, ended);
+                UpsertItem(ended);
+                ShowStatus("Future occurrences removed offline · will sync when connected.", false);
+            }
+            else
+            {
+                offlineStore.EnqueueDelete(id);
+                RemoveItem(id);
+                ShowStatus("Reminder deleted offline · will sync when connected.", false);
             }
         }
         catch (PcConnectApiException ex)
@@ -2116,56 +2278,90 @@ public partial class RemindersViewModel(
                 localCandidate = DateTime.SpecifyKind(now.AddHours(1), DateTimeKind.Local);
             }
 
+            var dueUtc = new DateTimeOffset(localCandidate).ToUniversalTime();
             var updateReq = new UpdateReminderRequest(
                 Body: item.Body,
-                DueAt: new DateTimeOffset(localCandidate).ToUniversalTime(),
+                DueAt: dueUtc,
                 Timezone: item.Timezone,
                 Rrule: item.Rrule ?? string.Empty,
                 RecurrenceUntil: item.RecurrenceUntil,
                 DeviceIds: item.DeviceIds);
 
-            var updated = await api.UpdateReminderAsync(item.Id, updateReq);
-            if (updated is not null)
+            ReminderResponse BuildOptimisticRescheduled() => item with
             {
-                var reopened = await api.CompleteReminderAsync(item.Id, false);
-                UpsertItem(reopened ?? updated);
-                ShowStatus(
-                    $"Reminder rescheduled for today at {TimeFormatting.FormatTime(localCandidate, Use24HourClock)}.",
-                    false,
-                    async () =>
-                    {
-                        var revertReq = new UpdateReminderRequest(
-                            Body: item.Body,
-                            DueAt: item.DueAt,
-                            Timezone: item.Timezone,
-                            Rrule: item.Rrule ?? string.Empty,
-                            RecurrenceUntil: item.RecurrenceUntil,
-                            DeviceIds: item.DeviceIds);
-                        var reverted = await api.UpdateReminderAsync(item.Id, revertReq);
-                        if (reverted is not null)
+                DueAt = dueUtc,
+                DueLocalTime = TimeOnly.FromDateTime(localCandidate).ToString("HH:mm", CultureInfo.InvariantCulture),
+                IsCompleted = false,
+                CompletedAt = null,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+
+            if (offlineStore is not null && ReminderOfflineStore.IsLocalId(item.Id))
+            {
+                var optimistic = BuildOptimisticRescheduled();
+                offlineStore.EnqueueUpdate(item.Id, updateReq, optimistic);
+                offlineStore.EnqueueComplete(item.Id, false, null, optimistic);
+                UpsertItem(optimistic);
+                ShowStatus($"Reminder rescheduled offline for today at {TimeFormatting.FormatTime(localCandidate, Use24HourClock)} · will sync when connected.", false);
+                return;
+            }
+
+            try
+            {
+                var updated = await api.UpdateReminderAsync(item.Id, updateReq);
+                if (updated is not null)
+                {
+                    var reopened = await api.CompleteReminderAsync(item.Id, false);
+                    var finalItem = reopened ?? updated;
+                    offlineStore?.UpsertCachedReminder(finalItem);
+                    UpsertItem(finalItem);
+                    ShowStatus(
+                        $"Reminder rescheduled for today at {TimeFormatting.FormatTime(localCandidate, Use24HourClock)}.",
+                        false,
+                        async () =>
                         {
-                            if (item.IsCompleted)
+                            var revertReq = new UpdateReminderRequest(
+                                Body: item.Body,
+                                DueAt: item.DueAt,
+                                Timezone: item.Timezone,
+                                Rrule: item.Rrule ?? string.Empty,
+                                RecurrenceUntil: item.RecurrenceUntil,
+                                DeviceIds: item.DeviceIds);
+                            var reverted = await api.UpdateReminderAsync(item.Id, revertReq);
+                            if (reverted is not null)
                             {
-                                reverted = await api.CompleteReminderAsync(item.Id, true) ?? reverted;
-                            }
-
-                            if (previousSnooze is not null)
-                            {
-                                var remaining = previousSnooze.SnoozedUntil - DateTimeOffset.Now;
-                                if (remaining > TimeSpan.Zero)
+                                if (item.IsCompleted)
                                 {
-                                    snoozeService?.Snooze(reverted.Id, reverted.Body, reverted.DueAt, remaining);
+                                    reverted = await api.CompleteReminderAsync(item.Id, true) ?? reverted;
                                 }
-                            }
-                            else if (wasDismissed)
-                            {
-                                snoozeService?.MarkDismissed(reverted.Id);
-                            }
 
-                            UpsertItem(reverted);
-                            ShowStatus("Changes undone.", false);
-                        }
-                    });
+                                if (previousSnooze is not null)
+                                {
+                                    var remaining = previousSnooze.SnoozedUntil - DateTimeOffset.Now;
+                                    if (remaining > TimeSpan.Zero)
+                                    {
+                                        snoozeService?.Snooze(reverted.Id, reverted.Body, reverted.DueAt, remaining);
+                                    }
+                                }
+                                else if (wasDismissed)
+                                {
+                                    snoozeService?.MarkDismissed(reverted.Id);
+                                }
+
+                                offlineStore?.UpsertCachedReminder(reverted);
+                                UpsertItem(reverted);
+                                ShowStatus("Changes undone.", false);
+                            }
+                        });
+                }
+            }
+            catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+            {
+                var optimistic = BuildOptimisticRescheduled();
+                offlineStore.EnqueueUpdate(item.Id, updateReq, optimistic);
+                offlineStore.EnqueueComplete(item.Id, false, null, optimistic);
+                UpsertItem(optimistic);
+                ShowStatus($"Reminder rescheduled offline for today at {TimeFormatting.FormatTime(localCandidate, Use24HourClock)} · will sync when connected.", false);
             }
         }
         catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
@@ -2228,19 +2424,104 @@ public partial class RemindersViewModel(
             }
         }
 
+        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(id) && item is not null)
+        {
+            var optimistic = item with
+            {
+                IsCompleted = !wasCompleted,
+                CompletedAt = !wasCompleted ? DateTimeOffset.UtcNow : null,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            offlineStore.EnqueueComplete(id, !wasCompleted, null, optimistic);
+            UpsertItem(optimistic);
+            ShowStatus(wasCompleted ? "Reminder reopened offline · will sync when connected." : "Reminder completed offline · will sync when connected.", false);
+            return;
+        }
+
         try
         {
             var updated = await api.CompleteReminderAsync(id, !wasCompleted);
             if (updated is not null)
             {
+                offlineStore?.UpsertCachedReminder(updated);
                 UpsertItem(updated);
                 ShowStatus(wasCompleted ? "Reminder reopened." : "Reminder completed.", false);
             }
+        }
+        catch (Exception ex) when (offlineStore is not null && item is not null && ReminderOfflineStore.IsTransientOffline(ex))
+        {
+            var optimistic = item with
+            {
+                IsCompleted = !wasCompleted,
+                CompletedAt = !wasCompleted ? DateTimeOffset.UtcNow : null,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            offlineStore.EnqueueComplete(id, !wasCompleted, null, optimistic);
+            UpsertItem(optimistic);
+            ShowStatus(wasCompleted ? "Reminder reopened offline · will sync when connected." : "Reminder completed offline · will sync when connected.", false);
         }
         catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
         {
             ShowStatus("Could not update that reminder.", true);
             logger.LogWarning(ex, "Reminder completion failed");
+        }
+    }
+
+    /// <summary>
+    /// Marks a reminder or recurring occurrence completed from the full-screen
+    /// alert popup, succeeding optimistically offline and queuing for sync.
+    /// </summary>
+    public async Task CompleteFromAlertAsync(string reminderId, DateTimeOffset dueAt)
+    {
+        var item = Items.FirstOrDefault(r => string.Equals(r.Id, reminderId, StringComparison.Ordinal));
+        var isRecurring = item is not null && !string.IsNullOrEmpty(item.Rrule);
+
+        if (isRecurring)
+        {
+            UpsertOccurrence(new ReminderOccurrenceResponse(
+                Id: 0,
+                ReminderId: reminderId,
+                OccursAt: dueAt,
+                Status: "completed",
+                CompletedAt: DateTimeOffset.UtcNow,
+                CustomBody: null,
+                EffectiveBody: item!.Body));
+        }
+        else if (item is not null)
+        {
+            var optimistic = item with
+            {
+                IsCompleted = true,
+                CompletedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            offlineStore?.UpsertCachedReminder(optimistic);
+            UpsertItem(optimistic);
+        }
+
+        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(reminderId))
+        {
+            offlineStore.EnqueueComplete(reminderId, true, isRecurring ? dueAt : null);
+            return;
+        }
+
+        try
+        {
+            var updated = await api.CompleteReminderAsync(reminderId, completed: true, occurrenceAt: dueAt);
+            if (updated is not null)
+            {
+                offlineStore?.UpsertCachedReminder(updated);
+                UpsertItem(updated);
+            }
+        }
+        catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+        {
+            offlineStore.EnqueueComplete(reminderId, true, isRecurring ? dueAt : null);
+            logger.LogInformation("Queued offline completion for reminder {ReminderId}", reminderId);
+        }
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning(ex, "Could not mark reminder {ReminderId} as done", reminderId);
         }
     }
 

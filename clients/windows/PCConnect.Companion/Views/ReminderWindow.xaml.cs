@@ -147,16 +147,16 @@ public partial class ReminderWindow : Window
         CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnimation);
     }
 
-    private async void OnCompleted(object sender, RoutedEventArgs e)
+    private void OnCompleted(object sender, RoutedEventArgs e)
     {
         CompletedButton.IsEnabled = false;
-
-        if (_onDone is not null)
+        AnimateAndClose(() =>
         {
-            await _onDone();
-        }
-
-        AnimateAndClose();
+            if (_onDone is not null)
+            {
+                _ = _onDone();
+            }
+        });
     }
 
     private void OnSnoozeDefault(object sender, RoutedEventArgs e)

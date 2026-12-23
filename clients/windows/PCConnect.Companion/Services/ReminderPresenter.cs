@@ -1,31 +1,39 @@
-using System.Net.Http;
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using PCConnect.Client;
+using PCConnect.Companion.ViewModels;
 using PCConnect.Companion.Views;
 
 namespace PCConnect.Companion.Services;
 
 /// <summary>
-/// Shows the full-screen reminder when one comes due.
+/// Shows the full-screen reminder when one comes due — whether delivered live
+/// over SignalR from the server OR triggered locally from cached/offline
+/// reminders when the PC has no internet connection.
 ///
-/// The window is raised by a realtime event from the server, which is the
-/// authority on when a reminder fires — the client does not schedule anything
-/// locally, so a reminder is not missed because the PC's clock drifted or the
-/// app was restarted (05 §3).
+/// Both delivery paths share a minute-scoped occurrence deduplication set so an
+/// online reminder fires at the exact moment it comes due and never pops up
+/// twice.
 /// </summary>
 public sealed class ReminderPresenter(
     PcConnectRealtimeClient realtime,
-    PcConnectClient api,
+    RemindersViewModel reminders,
+    ShellViewModel shell,
     CompanionSettings settings,
     ReminderSnoozeService snoozeService,
     ILogger<ReminderPresenter> logger)
 {
-    private readonly HashSet<string> _shown = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _shownOccurrences = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _shownContentMinutes = new(StringComparer.Ordinal);
+    private DateTimeOffset _startedAtUtc = DateTimeOffset.UtcNow;
+    private DispatcherTimer? _localDueTimer;
 
     public void Start()
     {
+        _startedAtUtc = DateTimeOffset.UtcNow;
+        SeedAlreadyPastReminders(_startedAtUtc);
+
         snoozeService.ReminderSnoozeExpired += info => Application.Current.Dispatcher.InvokeAsync(() =>
         {
             Show(info.ReminderId, info.Body, info.DueAt, snoozedFor: info.Duration);
@@ -33,38 +41,157 @@ public sealed class ReminderPresenter(
 
         realtime.ReminderDue += due => Application.Current.Dispatcher.InvokeAsync(() =>
         {
-            if (snoozeService.IsSnoozed(due.ReminderId, out _))
-            {
-                return;
-            }
-
-            if (snoozeService.IsDismissed(due.ReminderId))
-            {
-                return;
-            }
-
-            // The same reminder can arrive twice if the socket reconnects mid
-            // delivery; showing it once is the point of the guard.
-            if (!_shown.Add(due.ReminderId))
-            {
-                return;
-            }
-
-            // The event is fanned out to the account, so this PC decides whether
-            // the reminder is for the screen it is sitting on. No targets means
-            // every PC. An unknown device id means show it: a reminder that
-            // silently never appears is the worse failure.
-            if (due.DeviceIds is { Count: > 0 } targets &&
-                settings.ThisDeviceId is { Length: > 0 } here &&
-                !targets.Contains(here, StringComparer.OrdinalIgnoreCase))
-            {
-                logger.LogDebug("Reminder {ReminderId} is not for this PC", due.ReminderId);
-                return;
-            }
-
-            Show(due.ReminderId, due.Body, due.DueAt, snoozedFor: null);
+            TryPresentDue(due.ReminderId, due.Body, due.DueAt, due.DeviceIds);
         }).Task;
+
+        reminders.ItemsChanged += () =>
+        {
+            if (Application.Current?.Dispatcher is { } dispatcher)
+            {
+                _ = dispatcher.InvokeAsync(() => EvaluateLocalDueReminders(DateTimeOffset.UtcNow));
+            }
+        };
+
+        if (Application.Current?.Dispatcher is { } uiDispatcher)
+        {
+            _localDueTimer = new DispatcherTimer(
+                TimeSpan.FromSeconds(2),
+                DispatcherPriority.Background,
+                (_, _) => EvaluateLocalDueReminders(DateTimeOffset.UtcNow),
+                uiDispatcher);
+            _localDueTimer.Start();
+        }
     }
+
+    private void SeedAlreadyPastReminders(DateTimeOffset nowUtc)
+    {
+        var cutoff = nowUtc.AddMinutes(-1);
+        foreach (var r in reminders.Items)
+        {
+            if (string.IsNullOrEmpty(r.Rrule) && r.DueAt < cutoff)
+            {
+                _shownOccurrences.Add(OccurrenceKey(r.Id, r.DueAt));
+                _shownContentMinutes.Add(ContentMinuteKey(r.Body, r.DueAt));
+            }
+        }
+    }
+
+    public void EvaluateLocalDueReminders(DateTimeOffset nowUtc)
+    {
+        if (!shell.IsSignedIn)
+        {
+            return;
+        }
+
+        var localToday = DateOnly.FromDateTime(nowUtc.ToLocalTime().Date);
+
+        foreach (var r in reminders.Items)
+        {
+            if (string.IsNullOrEmpty(r.Rrule))
+            {
+                if (r.IsCompleted || r.DueAt > nowUtc)
+                {
+                    continue;
+                }
+
+                // Trigger if due within the recent 5-minute window, or if just
+                // created/edited during this session for an earlier minute today.
+                var recentlyCreatedOrUpdated = r.UpdatedAt >= _startedAtUtc.AddSeconds(-10)
+                    || r.CreatedAt >= _startedAtUtc.AddSeconds(-10);
+
+                if (r.DueAt >= nowUtc.AddMinutes(-5) || recentlyCreatedOrUpdated)
+                {
+                    TryPresentDue(r.Id, r.Body, r.DueAt, r.DeviceIds);
+                }
+            }
+            else if (!RemindersViewModel.HasRecurringSeriesEnded(r))
+            {
+                var occurrencesToday = Recurrence.OccurrencesOn(
+                    r.Rrule,
+                    r.DueAt,
+                    localToday,
+                    r.RecurrenceUntil,
+                    r.Timezone);
+
+                foreach (var occ in occurrencesToday)
+                {
+                    if (occ > nowUtc || occ < nowUtc.AddMinutes(-2))
+                    {
+                        continue;
+                    }
+
+                    var effectiveBody = r.Body;
+                    if (reminders.TryGetOccurrence(r.Id, occ, out var cachedOcc) && cachedOcc is not null)
+                    {
+                        if (string.Equals(cachedOcc.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(cachedOcc.Status, "skipped", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(cachedOcc.EffectiveBody))
+                        {
+                            effectiveBody = cachedOcc.EffectiveBody;
+                        }
+                    }
+
+                    TryPresentDue(r.Id, effectiveBody, occ, r.DeviceIds);
+                }
+            }
+        }
+    }
+
+    private void TryPresentDue(
+        string reminderId,
+        string body,
+        DateTimeOffset dueAt,
+        IReadOnlyList<string>? targetDeviceIds)
+    {
+        if (snoozeService.IsSnoozed(reminderId, out _))
+        {
+            return;
+        }
+
+        if (snoozeService.IsDismissed(reminderId))
+        {
+            return;
+        }
+
+        if (!IsTargetedToThisPc(targetDeviceIds))
+        {
+            logger.LogDebug("Reminder {ReminderId} is not for this PC", reminderId);
+            return;
+        }
+
+        var occKey = OccurrenceKey(reminderId, dueAt);
+        var contentKey = ContentMinuteKey(body, dueAt);
+
+        if (_shownOccurrences.Contains(occKey) || _shownContentMinutes.Contains(contentKey))
+        {
+            return;
+        }
+
+        _shownOccurrences.Add(occKey);
+        _shownContentMinutes.Add(contentKey);
+
+        Show(reminderId, body, dueAt, snoozedFor: null);
+    }
+
+    private bool IsTargetedToThisPc(IReadOnlyList<string>? targets)
+    {
+        if (targets is not { Count: > 0 } || settings.ThisDeviceId is not { Length: > 0 } here)
+        {
+            return true;
+        }
+
+        return targets.Contains(here, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string OccurrenceKey(string reminderId, DateTimeOffset dueAt) =>
+        $"{reminderId}@{dueAt.ToUniversalTime().ToUnixTimeSeconds() / 60}";
+
+    private static string ContentMinuteKey(string body, DateTimeOffset dueAt) =>
+        $"{dueAt.ToUniversalTime().ToUnixTimeSeconds() / 60}:{body.Trim()}";
 
     private void Show(string reminderId, string body, DateTimeOffset dueAt, TimeSpan? snoozedFor)
     {
@@ -75,19 +202,12 @@ public sealed class ReminderPresenter(
             dueAt,
             settings.ReminderBackground,
             settings.ReminderForeground,
-            Environment.MachineName,
+            settings.PcName,
             async () =>
             {
                 snoozeService.CancelSnooze(reminderId);
                 snoozeService.ClearDismissed(reminderId);
-                try
-                {
-                    await api.CompleteReminderAsync(reminderId, completed: true, occurrenceAt: dueAt);
-                }
-                catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
-                {
-                    logger.LogWarning(ex, "Could not mark reminder {ReminderId} as done", reminderId);
-                }
+                await reminders.CompleteFromAlertAsync(reminderId, dueAt);
             },
             duration =>
             {

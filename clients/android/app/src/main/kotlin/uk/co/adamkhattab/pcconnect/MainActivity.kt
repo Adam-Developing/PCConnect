@@ -25,7 +25,11 @@ class MainActivity : FragmentActivity() {
 
         ViewModelProvider(
             this,
-            viewModelFactory { initializer { AppViewModel(application.api, application.tokenStore) } },
+            viewModelFactory {
+                initializer {
+                    AppViewModel(application.api, application.tokenStore, application.offlineStore)
+                }
+            },
         )[AppViewModel::class.java]
     }
 

@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uk.co.adamkhattab.pcconnect.data.ApiException
 import uk.co.adamkhattab.pcconnect.data.AppLog
 import uk.co.adamkhattab.pcconnect.data.Capabilities
@@ -23,9 +25,10 @@ import uk.co.adamkhattab.pcconnect.data.PcConnectApi
 import uk.co.adamkhattab.pcconnect.data.Profile
 import uk.co.adamkhattab.pcconnect.data.RealtimeClient
 import uk.co.adamkhattab.pcconnect.data.RegisterRequest
-import uk.co.adamkhattab.pcconnect.data.StepUpMethods
 import uk.co.adamkhattab.pcconnect.data.Reminder
 import uk.co.adamkhattab.pcconnect.data.ReminderOccurrenceResponse
+import uk.co.adamkhattab.pcconnect.data.ReminderOfflineStore
+import uk.co.adamkhattab.pcconnect.data.StepUpMethods
 import uk.co.adamkhattab.pcconnect.data.TokenStore
 import uk.co.adamkhattab.pcconnect.data.UpdateDeviceRequest
 import uk.co.adamkhattab.pcconnect.data.UpdateReminderOccurrenceRequest
@@ -75,6 +78,7 @@ data class AppState(
 class AppViewModel(
     private val api: PcConnectApi,
     private val tokens: TokenStore,
+    private val offlineStore: ReminderOfflineStore? = null,
 ) : ViewModel() {
 
     private sealed interface PendingReminderUndo {
@@ -85,6 +89,7 @@ class AppViewModel(
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
 
+    private val flushMutex = Mutex()
     private var pendingUndo: PendingReminderUndo? = null
     private var nextMessageId: Long = 1L
 
@@ -93,20 +98,33 @@ class AppViewModel(
     fun device(deviceId: String?): Device? = _state.value.devices.firstOrNull { it.id == deviceId }
 
     init {
+        val initiallySignedIn = api.isSignedIn
         _state.update {
             it.copy(
+                isSignedIn = initiallySignedIn,
                 biometricEnabled = tokens.requireBiometricForDestructive,
                 mobileProtectedCommands = tokens.mobileProtectedCommands,
+                remindersTargetable = offlineStore?.getRemindersTargetable() ?: false,
+                profile = if (initiallySignedIn) offlineStore?.getProfile() else null,
+                devices = if (initiallySignedIn) offlineStore?.getDevices().orEmpty() else emptyList(),
+                reminders = if (initiallySignedIn) offlineStore?.getReminders().orEmpty() else emptyList(),
             )
         }
 
         viewModelScope.launch {
             checkVersion()
-            if (api.isSignedIn && api.accessToken() != null) onSignedIn()
+            if (api.isSignedIn) onSignedIn()
         }
 
         viewModelScope.launch {
-            realtime.connected.collect { connected -> _state.update { it.copy(realtimeConnected = connected) } }
+            var wasConnected = false
+            realtime.connected.collect { connected ->
+                _state.update { it.copy(realtimeConnected = connected) }
+                if (connected && !wasConnected && _state.value.isSignedIn) {
+                    runCatching { syncOfflineAndRefresh() }
+                }
+                wasConnected = connected
+            }
         }
 
         viewModelScope.launch {
@@ -174,6 +192,7 @@ class AppViewModel(
                 AppLog.i(TAG, "reminder ${event.reminderId.take(8)} ${event.type} elsewhere")
                 when {
                     event.type.equals("deleted", ignoreCase = true) -> {
+                        offlineStore?.removeCachedReminder(event.reminderId)
                         _state.update { state ->
                             if (state.reminders.none { it.id == event.reminderId }) state
                             else state.copy(reminders = state.reminders.removeById(event.reminderId))
@@ -181,6 +200,7 @@ class AppViewModel(
                     }
                     event.reminder != null -> {
                         val incoming = event.reminder
+                        offlineStore?.upsertCachedReminder(incoming)
                         _state.update { state ->
                             if (state.reminders.firstOrNull { it.id == incoming.id } == incoming) state
                             else state.copy(reminders = state.reminders.upsert(incoming))
@@ -201,10 +221,12 @@ class AppViewModel(
 
     private suspend fun checkVersion() {
         val discovery = runCatching { api.discovery() }.getOrNull() ?: return
+        val targetable = Capabilities.REMINDER_TARGETS in discovery.capabilities
+        offlineStore?.saveRemindersTargetable(targetable)
 
         _state.update {
             it.copy(
-                remindersTargetable = Capabilities.REMINDER_TARGETS in discovery.capabilities,
+                remindersTargetable = targetable,
                 updateNotice = if (PcConnectApi.isBelowMinimum(discovery, uk.co.adamkhattab.pcconnect.BuildConfig.VERSION_NAME)) {
                     "This version of PCConnect is no longer supported. " +
                         "Update to ${discovery.recommendedClient["mobile"] ?: "the latest version"} to keep using it."
@@ -247,7 +269,13 @@ class AppViewModel(
         AppLog.clear()
         realtime.stop()
         api.signOut()
-        _state.value = AppState(message = "Signed out.", remindersTargetable = _state.value.remindersTargetable)
+        offlineStore?.clear()
+        _state.value = AppState(
+            message = "Signed out.",
+            remindersTargetable = _state.value.remindersTargetable,
+            biometricEnabled = tokens.requireBiometricForDestructive,
+            mobileProtectedCommands = tokens.mobileProtectedCommands,
+        )
     }
 
     fun changePassword(current: String, replacement: String) = launchWithMessage {
@@ -262,36 +290,124 @@ class AppViewModel(
     }
 
     private suspend fun onSignedIn() {
-        _state.update { it.copy(isSignedIn = true) }
+        _state.update {
+            it.copy(
+                isSignedIn = true,
+                profile = it.profile ?: offlineStore?.getProfile(),
+                devices = it.devices.ifEmpty { offlineStore?.getDevices().orEmpty() },
+                reminders = it.reminders.ifEmpty { offlineStore?.getReminders().orEmpty() },
+            )
+        }
 
-        refreshAll()
+        val token = runCatching { api.accessToken() }.getOrNull()
+        if (!api.isSignedIn) {
+            // The server explicitly rejected the refresh token with 401.
+            offlineStore?.clear()
+            _state.value = AppState(
+                remindersTargetable = _state.value.remindersTargetable,
+                biometricEnabled = tokens.requireBiometricForDestructive,
+                mobileProtectedCommands = tokens.mobileProtectedCommands,
+            )
+            return
+        }
+
+        if (token != null) {
+            runCatching { syncOfflineAndRefresh() }
+        }
+
         realtime.start()
 
         // Push is the mechanism; this is the safety net for a phone that has
-        // just come off a captive portal or out of a tunnel (05 §5).
-        realtime.startFallbackLoop { refreshAll() }
+        // just come off a captive portal, airplane mode, or out of a tunnel (05 §5).
+        realtime.startFallbackLoop { syncOfflineAndRefresh() }
     }
 
     // ── data ─────────────────────────────────────────────────────────────────
 
-    fun refresh() = launchWithMessage { refreshAll() }
+    fun refresh() = launchWithMessage {
+        try {
+            flushOfflineOutbox()
+            refreshAll()
+        } catch (error: Throwable) {
+            if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
+                emitMessage("Offline — showing saved reminders. Changes will sync when connected.")
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private suspend fun flushOfflineOutbox(): Boolean {
+        val store = offlineStore ?: return false
+        if (!store.hasPendingMutations) return false
+
+        return flushMutex.withLock {
+            if (!store.hasPendingMutations) return@withLock false
+            store.flush(api) { localId, created ->
+                _state.update { current ->
+                    current.copy(
+                        reminders = current.reminders
+                            .filterNot { it.id == localId || it.id == created.id }
+                            .plus(created)
+                            .sortedBy { it.dueAt },
+                    )
+                }
+                when (val undo = pendingUndo) {
+                    is PendingReminderUndo.Edited -> {
+                        if (undo.previous.id == localId || undo.updated.id == localId) {
+                            pendingUndo = PendingReminderUndo.Edited(
+                                previous = if (undo.previous.id == localId) undo.previous.copy(id = created.id) else undo.previous,
+                                updated = if (undo.updated.id == localId) created else undo.updated,
+                            )
+                        }
+                    }
+                    is PendingReminderUndo.Deleted -> {
+                        if (undo.snapshot.id == localId) {
+                            pendingUndo = PendingReminderUndo.Deleted(undo.snapshot.copy(id = created.id))
+                        }
+                    }
+                    null -> {}
+                }
+            }
+        }
+    }
+
+    private suspend fun syncOfflineAndRefresh() {
+        flushOfflineOutbox()
+        refreshAll()
+    }
 
     private suspend fun refreshAll() {
         val devices = api.devices()
+        offlineStore?.saveDevices(devices)
+
+        val profile = runCatching { api.profile() }.getOrNull()
+        if (profile != null) {
+            offlineStore?.saveProfile(profile)
+        }
+
+        val serverReminders = runCatching { api.reminders() }.getOrNull()
+        val mergedReminders = if (serverReminders != null) {
+            offlineStore?.saveServerReminders(serverReminders) ?: serverReminders.sortedBy { it.dueAt }
+        } else {
+            null
+        }
 
         _state.update {
             it.copy(
-                profile = runCatching { api.profile() }.getOrNull() ?: it.profile,
+                profile = profile ?: it.profile,
                 devices = devices,
                 commands = runCatching { api.commands() }.getOrDefault(it.commands),
-                reminders = runCatching { api.reminders() }.getOrDefault(it.reminders),
+                reminders = mergedReminders ?: it.reminders,
             )
         }
     }
 
     private suspend fun refreshReminders() {
-        runCatching { api.reminders() }.onSuccess { reminders ->
-            _state.update { it.copy(reminders = reminders.sortedBy { r -> r.dueAt }) }
+        flushOfflineOutbox()
+        runCatching { api.reminders() }.onSuccess { serverReminders ->
+            val merged = offlineStore?.saveServerReminders(serverReminders) ?: serverReminders.sortedBy { r -> r.dueAt }
+            _state.update { it.copy(reminders = merged) }
         }
     }
 
@@ -300,6 +416,7 @@ class AppViewModel(
      * clobbering any active snackbar message or pending undo state.
      */
     private suspend fun syncAfterAction() {
+        runCatching { flushOfflineOutbox() }
         coroutineScope {
             val devicesDeferred = async { runCatching { api.devices() }.getOrNull() }
             val commandsDeferred = async { runCatching { api.commands() }.getOrNull() }
@@ -307,11 +424,17 @@ class AppViewModel(
             val devices = devicesDeferred.await()
             val commands = commandsDeferred.await()
             val reminders = remindersDeferred.await()
+            if (devices != null) offlineStore?.saveDevices(devices)
+            val mergedReminders = if (reminders != null) {
+                offlineStore?.saveServerReminders(reminders) ?: reminders.sortedBy { r -> r.dueAt }
+            } else {
+                null
+            }
             _state.update { current ->
                 current.copy(
                     devices = devices ?: current.devices,
                     commands = commands ?: current.commands,
-                    reminders = reminders?.sortedBy { r -> r.dueAt } ?: current.reminders,
+                    reminders = mergedReminders ?: current.reminders,
                 )
             }
         }
@@ -467,21 +590,57 @@ class AppViewModel(
             deviceIds = schedule.targetDeviceIds,
         )
 
-        val created = if (sortedTimes.size <= 1) {
-            sortedTimes.map { time -> api.createReminder(requestFor(time)) }
-        } else {
-            api.accessToken()
-            coroutineScope {
-                sortedTimes.map { time -> async { api.createReminder(requestFor(time)) } }.awaitAll()
+        try {
+            val created = if (sortedTimes.size <= 1) {
+                sortedTimes.map { time -> api.createReminder(requestFor(time)) }
+            } else {
+                api.accessToken()
+                coroutineScope {
+                    sortedTimes.map { time -> async { api.createReminder(requestFor(time)) } }.awaitAll()
+                }
+            }
+
+            created.forEach { offlineStore?.upsertCachedReminder(it) }
+            emitMessage(
+                text = if (created.size == 1) "Reminder added." else "${created.size} reminders added.",
+            ) { state ->
+                state.copy(reminders = state.reminders.upsertAll(created))
+            }
+            syncAfterAction()
+        } catch (error: Throwable) {
+            if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
+
+            val nowIso = Instant.now().toString()
+            val localCreated = sortedTimes.map { time ->
+                val req = requestFor(time)
+                val optimistic = Reminder(
+                    id = ReminderOfflineStore.createLocalId(),
+                    body = req.body,
+                    dueAt = req.dueAt,
+                    dueLocalTime = time.format(TimeOnly24),
+                    timezone = req.timezone ?: schedule.zone.id,
+                    rrule = req.rrule,
+                    recurrenceUntil = req.recurrenceUntil,
+                    isCompleted = false,
+                    completedAt = null,
+                    createdAt = nowIso,
+                    updatedAt = nowIso,
+                    deviceIds = req.deviceIds,
+                )
+                offlineStore.enqueueCreate(optimistic, req)
+                optimistic
+            }
+
+            emitMessage(
+                text = if (localCreated.size == 1) {
+                    "Reminder saved offline — will sync when connected."
+                } else {
+                    "${localCreated.size} reminders saved offline — will sync when connected."
+                },
+            ) { state ->
+                state.copy(reminders = state.reminders.upsertAll(localCreated))
             }
         }
-
-        emitMessage(
-            text = if (created.size == 1) "Reminder added." else "${created.size} reminders added.",
-        ) { state ->
-            state.copy(reminders = state.reminders.upsertAll(created))
-        }
-        syncAfterAction()
     }
 
     fun updateReminder(
@@ -494,55 +653,178 @@ class AppViewModel(
     ) = launchWithMessage {
         val previous = _state.value.reminders.firstOrNull { it.id == id }
         val schedule = buildSchedule(date, repeat, deviceIds)
-        val updated = api.updateReminder(
-            id,
-            UpdateReminderRequest(
-                body = body.trim(),
-                dueAt = schedule.dueAtIso(date, time),
-                timezone = schedule.zone.id,
-                rrule = schedule.rrule ?: "",
-                recurrenceUntil = schedule.until,
-                deviceIds = schedule.targetDeviceIds,
-                clearDeviceIds = if (schedule.targetDeviceIds == null && !previous?.deviceIds.isNullOrEmpty()) true else null,
-            ),
+        val trimmedBody = body.trim()
+        val dueIso = schedule.dueAtIso(date, time)
+        val updateReq = UpdateReminderRequest(
+            body = trimmedBody,
+            dueAt = dueIso,
+            timezone = schedule.zone.id,
+            rrule = schedule.rrule ?: "",
+            recurrenceUntil = schedule.until,
+            deviceIds = schedule.targetDeviceIds,
+            clearDeviceIds = if (schedule.targetDeviceIds == null && !previous?.deviceIds.isNullOrEmpty()) true else null,
         )
 
-        emitMessage(
-            text = "Reminder updated.",
-            undo = previous?.let { PendingReminderUndo.Edited(it, updated) },
-        ) { state ->
-            state.copy(reminders = state.reminders.upsert(updated))
+        fun buildOptimistic(): Reminder {
+            val nowIso = Instant.now().toString()
+            return Reminder(
+                id = id,
+                body = trimmedBody,
+                dueAt = dueIso,
+                dueLocalTime = time.format(TimeOnly24),
+                timezone = schedule.zone.id,
+                rrule = schedule.rrule,
+                recurrenceUntil = schedule.until,
+                isCompleted = previous?.isCompleted ?: false,
+                completedAt = previous?.completedAt,
+                createdAt = previous?.createdAt ?: nowIso,
+                updatedAt = nowIso,
+                deviceIds = schedule.targetDeviceIds,
+            )
         }
-        syncAfterAction()
+
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(id)) {
+            val optimistic = buildOptimistic()
+            offlineStore.enqueueUpdate(id, updateReq, optimistic)
+            emitMessage(
+                text = "Reminder updated offline — will sync when connected.",
+                undo = previous?.let { PendingReminderUndo.Edited(it, optimistic) },
+            ) { state ->
+                state.copy(reminders = state.reminders.upsert(optimistic))
+            }
+            return@launchWithMessage
+        }
+
+        try {
+            val updated = api.updateReminder(id, updateReq)
+            offlineStore?.upsertCachedReminder(updated)
+            emitMessage(
+                text = "Reminder updated.",
+                undo = previous?.let { PendingReminderUndo.Edited(it, updated) },
+            ) { state ->
+                state.copy(reminders = state.reminders.upsert(updated))
+            }
+            syncAfterAction()
+        } catch (error: Throwable) {
+            if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
+
+            val optimistic = buildOptimistic()
+            offlineStore.enqueueUpdate(id, updateReq, optimistic)
+            emitMessage(
+                text = "Reminder updated offline — will sync when connected.",
+                undo = previous?.let { PendingReminderUndo.Edited(it, optimistic) },
+            ) { state ->
+                state.copy(reminders = state.reminders.upsert(optimistic))
+            }
+        }
     }
 
     fun toggleReminder(reminder: Reminder) = launchWithMessage {
-        val updated = api.completeReminder(reminder.id, !reminder.isCompleted)
-        _state.update { state -> state.copy(reminders = state.reminders.upsert(updated)) }
-        syncAfterAction()
+        val nextCompleted = !reminder.isCompleted
+        val nowIso = Instant.now().toString()
+        val optimistic = reminder.copy(
+            isCompleted = nextCompleted,
+            completedAt = if (nextCompleted) nowIso else null,
+            updatedAt = nowIso,
+        )
+
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(reminder.id)) {
+            offlineStore.enqueueComplete(reminder.id, nextCompleted, null, optimistic)
+            _state.update { state -> state.copy(reminders = state.reminders.upsert(optimistic)) }
+            return@launchWithMessage
+        }
+
+        try {
+            val updated = api.completeReminder(reminder.id, nextCompleted)
+            offlineStore?.upsertCachedReminder(updated)
+            _state.update { state -> state.copy(reminders = state.reminders.upsert(updated)) }
+            syncAfterAction()
+        } catch (error: Throwable) {
+            if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
+
+            offlineStore.enqueueComplete(reminder.id, nextCompleted, null, optimistic)
+            emitMessage(
+                text = if (nextCompleted) {
+                    "Completed offline — will sync when connected."
+                } else {
+                    "Reopened offline — will sync when connected."
+                },
+            ) { state ->
+                state.copy(reminders = state.reminders.upsert(optimistic))
+            }
+        }
     }
 
     fun deleteReminder(reminder: Reminder) = launchWithMessage {
-        api.deleteReminder(reminder.id)
         val hasPastOccurrences = runCatching { Instant.parse(reminder.dueAt).isBefore(Instant.now()) }.getOrDefault(false)
         val isRecurringActiveWithPast = !reminder.rrule.isNullOrBlank() && hasPastOccurrences && !reminder.hasHitEndDate()
-        val msg = if (isRecurringActiveWithPast) "Future occurrences removed." else "Reminder deleted."
-        emitMessage(
-            text = msg,
-            undo = PendingReminderUndo.Deleted(reminder),
-        ) { state ->
-            if (isRecurringActiveWithPast) {
-                val ended = reminder.copy(
-                    recurrenceUntil = Instant.now().toString(),
-                    isCompleted = true,
-                    completedAt = Instant.now().toString(),
-                )
-                state.copy(reminders = state.reminders.upsert(ended))
-            } else {
+
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(reminder.id)) {
+            offlineStore.enqueueDelete(reminder.id)
+            emitMessage(text = "Reminder deleted.") { state ->
                 state.copy(reminders = state.reminders.removeById(reminder.id))
             }
+            return@launchWithMessage
         }
-        syncAfterAction()
+
+        try {
+            api.deleteReminder(reminder.id)
+            val nowIso = Instant.now().toString()
+            val ended = if (isRecurringActiveWithPast) {
+                reminder.copy(
+                    recurrenceUntil = nowIso,
+                    isCompleted = true,
+                    completedAt = nowIso,
+                    updatedAt = nowIso,
+                )
+            } else {
+                null
+            }
+            if (ended != null) {
+                offlineStore?.upsertCachedReminder(ended)
+            } else {
+                offlineStore?.removeCachedReminder(reminder.id)
+            }
+            val msg = if (isRecurringActiveWithPast) "Future occurrences removed." else "Reminder deleted."
+            emitMessage(
+                text = msg,
+                undo = PendingReminderUndo.Deleted(reminder),
+            ) { state ->
+                if (ended != null) {
+                    state.copy(reminders = state.reminders.upsert(ended))
+                } else {
+                    state.copy(reminders = state.reminders.removeById(reminder.id))
+                }
+            }
+            syncAfterAction()
+        } catch (error: Throwable) {
+            if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
+
+            val nowIso = Instant.now().toString()
+            val ended = if (isRecurringActiveWithPast) {
+                reminder.copy(
+                    recurrenceUntil = nowIso,
+                    isCompleted = true,
+                    completedAt = nowIso,
+                    updatedAt = nowIso,
+                )
+            } else {
+                null
+            }
+            offlineStore.enqueueDelete(reminder.id, ended)
+            val msg = if (isRecurringActiveWithPast) {
+                "Future occurrences removed offline — will sync when connected."
+            } else {
+                "Reminder deleted offline — will sync when connected."
+            }
+            emitMessage(text = msg) { state ->
+                if (ended != null) {
+                    state.copy(reminders = state.reminders.upsert(ended))
+                } else {
+                    state.copy(reminders = state.reminders.removeById(reminder.id))
+                }
+            }
+        }
     }
 
     fun undoReminderChange() {
@@ -590,6 +872,7 @@ class AppViewModel(
                             }
                         }
                     }
+                    offlineStore?.upsertCachedReminder(restored)
                     emitMessage("Reminder restored.") { state ->
                         state.copy(reminders = state.reminders.upsert(restored))
                     }
@@ -598,22 +881,36 @@ class AppViewModel(
 
                 is PendingReminderUndo.Edited -> {
                     val prev = undo.previous
-                    val reverted = api.updateReminder(
-                        prev.id,
-                        UpdateReminderRequest(
-                            body = prev.body,
-                            dueAt = prev.dueAt,
-                            timezone = prev.timezone,
-                            rrule = prev.rrule ?: "",
-                            recurrenceUntil = prev.recurrenceUntil,
-                            deviceIds = prev.deviceIds,
-                            clearDeviceIds = if (prev.deviceIds == null && !undo.updated.deviceIds.isNullOrEmpty()) true else null,
-                        ),
+                    val revertReq = UpdateReminderRequest(
+                        body = prev.body,
+                        dueAt = prev.dueAt,
+                        timezone = prev.timezone,
+                        rrule = prev.rrule ?: "",
+                        recurrenceUntil = prev.recurrenceUntil,
+                        deviceIds = prev.deviceIds,
+                        clearDeviceIds = if (prev.deviceIds == null && !undo.updated.deviceIds.isNullOrEmpty()) true else null,
                     )
-                    emitMessage("Changes undone.") { state ->
-                        state.copy(reminders = state.reminders.upsert(reverted))
+                    if (offlineStore != null && ReminderOfflineStore.isLocalId(prev.id)) {
+                        offlineStore.enqueueUpdate(prev.id, revertReq, prev)
+                        emitMessage("Changes undone.") { state ->
+                            state.copy(reminders = state.reminders.upsert(prev))
+                        }
+                        return@launchWithMessage
                     }
-                    syncAfterAction()
+                    try {
+                        val reverted = api.updateReminder(prev.id, revertReq)
+                        offlineStore?.upsertCachedReminder(reverted)
+                        emitMessage("Changes undone.") { state ->
+                            state.copy(reminders = state.reminders.upsert(reverted))
+                        }
+                        syncAfterAction()
+                    } catch (error: Throwable) {
+                        if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
+                        offlineStore.enqueueUpdate(prev.id, revertReq, prev)
+                        emitMessage("Changes undone offline — will sync when connected.") { state ->
+                            state.copy(reminders = state.reminders.upsert(prev))
+                        }
+                    }
                 }
             }
         }
@@ -652,55 +949,121 @@ class AppViewModel(
         filterNot { it.id == id }
 
     suspend fun getOccurrences(reminder: Reminder): List<ReminderOccurrenceResponse> {
-        val serverList = runCatching {
-            api.getReminderOccurrences(reminder.id)
-        }.getOrNull()
-
-        if (!serverList.isNullOrEmpty()) {
-            return sortOccurrencesOldestToNewest(serverList)
+        val serverList = if (ReminderOfflineStore.isLocalId(reminder.id)) {
+            null
+        } else {
+            runCatching { api.getReminderOccurrences(reminder.id) }.getOrNull()
         }
 
-        return generateLocalOccurrences(reminder)
+        val baseList = if (!serverList.isNullOrEmpty()) {
+            serverList
+        } else {
+            generateLocalOccurrences(reminder)
+        }
+        val merged = offlineStore?.applyPendingOccurrenceOverrides(reminder, baseList) ?: baseList
+        return sortOccurrencesOldestToNewest(merged)
     }
 
     private fun generateLocalOccurrences(reminder: Reminder): List<ReminderOccurrenceResponse> =
         generateLocalOccurrencesFor(reminder)
 
+    private fun seriesBodyFor(reminderId: String): String =
+        _state.value.reminders.firstOrNull { it.id == reminderId }?.body.orEmpty()
+
     suspend fun toggleOccurrence(reminderId: String, occursAt: String, currentStatus: String): ReminderOccurrenceResponse {
         val willComplete = currentStatus != "completed"
-        val updated = api.updateReminderOccurrence(
-            reminderId,
-            UpdateReminderOccurrenceRequest(
-                occursAt = occursAt,
-                status = if (willComplete) "completed" else "pending",
-            )
+        val nextStatus = if (willComplete) "completed" else "pending"
+        val req = UpdateReminderOccurrenceRequest(
+            occursAt = occursAt,
+            status = nextStatus,
         )
-        syncAfterAction()
-        return updated
+        val optimistic = ReminderOccurrenceResponse(
+            reminderId = reminderId,
+            occursAt = occursAt,
+            status = nextStatus,
+            completedAt = if (willComplete) Instant.now().toString() else null,
+            effectiveBody = seriesBodyFor(reminderId),
+        )
+
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(reminderId)) {
+            offlineStore.enqueueUpdateOccurrence(reminderId, req)
+            return optimistic
+        }
+
+        return try {
+            val updated = api.updateReminderOccurrence(reminderId, req)
+            syncAfterAction()
+            updated
+        } catch (error: Throwable) {
+            if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
+                offlineStore.enqueueUpdateOccurrence(reminderId, req)
+                optimistic
+            } else {
+                throw error
+            }
+        }
     }
 
     suspend fun modifyOccurrenceText(reminderId: String, occursAt: String, newText: String): ReminderOccurrenceResponse {
-        val updated = api.updateReminderOccurrence(
-            reminderId,
-            UpdateReminderOccurrenceRequest(
-                occursAt = occursAt,
-                customBody = newText,
-            )
+        val req = UpdateReminderOccurrenceRequest(
+            occursAt = occursAt,
+            customBody = newText,
         )
-        syncAfterAction()
-        return updated
+        val optimistic = ReminderOccurrenceResponse(
+            reminderId = reminderId,
+            occursAt = occursAt,
+            customBody = newText,
+            effectiveBody = newText,
+        )
+
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(reminderId)) {
+            offlineStore.enqueueUpdateOccurrence(reminderId, req)
+            return optimistic
+        }
+
+        return try {
+            val updated = api.updateReminderOccurrence(reminderId, req)
+            syncAfterAction()
+            updated
+        } catch (error: Throwable) {
+            if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
+                offlineStore.enqueueUpdateOccurrence(reminderId, req)
+                optimistic
+            } else {
+                throw error
+            }
+        }
     }
 
     suspend fun resetOccurrenceText(reminderId: String, occursAt: String): ReminderOccurrenceResponse {
-        val updated = api.updateReminderOccurrence(
-            reminderId,
-            UpdateReminderOccurrenceRequest(
-                occursAt = occursAt,
-                clearCustomBody = true,
-            )
+        val req = UpdateReminderOccurrenceRequest(
+            occursAt = occursAt,
+            clearCustomBody = true,
         )
-        syncAfterAction()
-        return updated
+        val optimistic = ReminderOccurrenceResponse(
+            reminderId = reminderId,
+            occursAt = occursAt,
+            customBody = null,
+            effectiveBody = seriesBodyFor(reminderId),
+        )
+
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(reminderId)) {
+            offlineStore.enqueueUpdateOccurrence(reminderId, req)
+            return optimistic
+        }
+
+        return try {
+            val updated = api.updateReminderOccurrence(reminderId, req)
+            syncAfterAction()
+            updated
+        } catch (error: Throwable) {
+            if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
+                offlineStore.enqueueUpdateOccurrence(reminderId, req)
+                optimistic
+            } else {
+                throw error
+            }
+        }
     }
 
     suspend fun revertOccurrence(
@@ -710,34 +1073,87 @@ class AppViewModel(
         customBody: String? = null,
         clearCustomBody: Boolean = false,
     ): ReminderOccurrenceResponse {
-        val updated = api.updateReminderOccurrence(
-            reminderId,
-            UpdateReminderOccurrenceRequest(
-                occursAt = occursAt,
-                status = status,
-                customBody = customBody,
-                clearCustomBody = clearCustomBody,
-            )
+        val req = UpdateReminderOccurrenceRequest(
+            occursAt = occursAt,
+            status = status,
+            customBody = customBody,
+            clearCustomBody = clearCustomBody,
         )
-        syncAfterAction()
-        return updated
+        val effectiveCustom = if (clearCustomBody) null else customBody
+        val optimistic = ReminderOccurrenceResponse(
+            reminderId = reminderId,
+            occursAt = occursAt,
+            status = status ?: "pending",
+            customBody = effectiveCustom,
+            effectiveBody = effectiveCustom ?: seriesBodyFor(reminderId),
+        )
+
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(reminderId)) {
+            offlineStore.enqueueUpdateOccurrence(reminderId, req)
+            return optimistic
+        }
+
+        return try {
+            val updated = api.updateReminderOccurrence(reminderId, req)
+            syncAfterAction()
+            updated
+        } catch (error: Throwable) {
+            if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
+                offlineStore.enqueueUpdateOccurrence(reminderId, req)
+                optimistic
+            } else {
+                throw error
+            }
+        }
     }
 
     suspend fun stopOccurrence(reminderId: String, occursAt: String) {
-        api.deleteReminderOccurrence(reminderId, occursAt)
-        syncAfterAction()
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(reminderId)) {
+            offlineStore.enqueueDeleteOccurrence(reminderId, occursAt)
+            return
+        }
+
+        try {
+            api.deleteReminderOccurrence(reminderId, occursAt)
+            syncAfterAction()
+        } catch (error: Throwable) {
+            if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
+                offlineStore.enqueueDeleteOccurrence(reminderId, occursAt)
+            } else {
+                throw error
+            }
+        }
     }
 
     suspend fun restoreOccurrence(reminderId: String, occursAt: String): ReminderOccurrenceResponse {
-        val updated = api.updateReminderOccurrence(
-            reminderId,
-            UpdateReminderOccurrenceRequest(
-                occursAt = occursAt,
-                status = "pending",
-            )
+        val req = UpdateReminderOccurrenceRequest(
+            occursAt = occursAt,
+            status = "pending",
         )
-        syncAfterAction()
-        return updated
+        val optimistic = ReminderOccurrenceResponse(
+            reminderId = reminderId,
+            occursAt = occursAt,
+            status = "pending",
+            effectiveBody = seriesBodyFor(reminderId),
+        )
+
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(reminderId)) {
+            offlineStore.enqueueUpdateOccurrence(reminderId, req)
+            return optimistic
+        }
+
+        return try {
+            val updated = api.updateReminderOccurrence(reminderId, req)
+            syncAfterAction()
+            updated
+        } catch (error: Throwable) {
+            if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
+                offlineStore.enqueueUpdateOccurrence(reminderId, req)
+                optimistic
+            } else {
+                throw error
+            }
+        }
     }
 
     // ── settings ─────────────────────────────────────────────────────────────

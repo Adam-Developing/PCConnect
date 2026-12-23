@@ -162,6 +162,8 @@ public sealed class ReminderService(
         await realtime.ReminderChangedAsync(caller.UserPublicId,
             new ReminderChangedEvent("created", response, response.Id), ct);
 
+        await DispatchIfAlreadyDueAsync(caller.UserPublicId, response, ct);
+
         return response;
     }
 
@@ -190,6 +192,7 @@ public sealed class ReminderService(
                     : await ResolveTimezoneAsync(connection, tx, caller.UserId, request.Timezone, ct);
 
                 var dueAt = (request.DueAt ?? row.DueAtUtc).ToUniversalTime();
+                var dueChanged = dueAt != row.DueAtUtc;
                 var rrule = request.Rrule is null ? row.Rrule : ValidateRrule(request.Rrule, dueAt);
                 var until = request.Rrule is null
                     ? (request.RecurrenceUntil?.ToUniversalTime() ?? row.RecurrenceUntil)
@@ -204,6 +207,7 @@ public sealed class ReminderService(
                            timezone = @Timezone,
                            rrule = @Rrule,
                            recurrence_until = @Until,
+                           notified_at = CASE WHEN @DueChanged THEN NULL ELSE notified_at END,
                            updated_at = now()
                      WHERE id = @Id
                     RETURNING {ReturningColumnsSql}
@@ -213,6 +217,7 @@ public sealed class ReminderService(
                         Body = request.Body is null ? null : envelope.Encrypt(dek!, request.Body, AssociatedData(caller.UserId)),
                         DekId = envelope.CurrentKekId,
                         DueAt = dueAt,
+                        DueChanged = dueChanged,
                         LocalTime = ToLocalTime(dueAt, timezone),
                         Timezone = timezone,
                         Rrule = rrule,
@@ -258,7 +263,54 @@ public sealed class ReminderService(
         await realtime.ReminderChangedAsync(caller.UserPublicId,
             new ReminderChangedEvent("updated", response, response.Id), ct);
 
+        await DispatchIfAlreadyDueAsync(caller.UserPublicId, response, ct);
+
         return response;
+    }
+
+    private async Task DispatchIfAlreadyDueAsync(Guid userPublicId, ReminderResponse reminder, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        if (reminder.IsCompleted || reminder.DueAt > now || !Guid.TryParse(reminder.Id, out var publicId))
+        {
+            return;
+        }
+
+        await using var connection = await db.OpenAsync(ct);
+        int claimed;
+
+        if (string.IsNullOrEmpty(reminder.Rrule))
+        {
+            claimed = await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE reminders
+                   SET notified_at = now()
+                 WHERE public_id = @PublicId
+                   AND deleted_at IS NULL
+                   AND is_completed = false
+                   AND rrule IS NULL
+                   AND due_at_utc <= @Now
+                   AND notified_at IS NULL
+                """, new { PublicId = publicId, Now = now }, cancellationToken: ct));
+        }
+        else
+        {
+            claimed = await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE reminder_occurrences o
+                   SET status = 'notified', notified_at = now()
+                  FROM reminders r
+                 WHERE o.reminder_id = r.id
+                   AND r.public_id = @PublicId
+                   AND r.deleted_at IS NULL
+                   AND o.status = 'pending'
+                   AND o.occurs_at_utc <= @Now
+                """, new { PublicId = publicId, Now = now }, cancellationToken: ct));
+        }
+
+        if (claimed > 0)
+        {
+            await realtime.ReminderDueAsync(userPublicId,
+                new ReminderDueEvent(reminder.Id, reminder.Body, reminder.DueAt, reminder.DeviceIds), ct);
+        }
     }
 
     public async Task<ReminderResponse> CompleteAsync(
@@ -480,6 +532,8 @@ public sealed class ReminderService(
 
         await realtime.ReminderChangedAsync(caller.UserPublicId,
             new ReminderChangedEvent("created", response, response.Id), ct);
+
+        await DispatchIfAlreadyDueAsync(caller.UserPublicId, response, ct);
 
         return response;
     }

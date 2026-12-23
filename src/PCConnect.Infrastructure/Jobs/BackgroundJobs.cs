@@ -22,7 +22,7 @@ public sealed class WorkerOptions
     /// </summary>
     public int CommandSweepSeconds { get; set; } = 5;
 
-    public int ReminderTickSeconds { get; set; } = 30;
+    public int ReminderTickSeconds { get; set; } = 5;
 
     public int RecurrenceHorizonMinutes { get; set; } = 60;
 

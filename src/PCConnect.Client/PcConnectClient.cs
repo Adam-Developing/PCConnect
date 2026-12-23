@@ -85,6 +85,12 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
 
     public string? AccessToken => _accessToken;
 
+    public async Task<bool> HasStoredSessionAsync(CancellationToken ct = default)
+    {
+        var stored = await tokens.ReadAsync(ct);
+        return !string.IsNullOrWhiteSpace(stored?.RefreshToken);
+    }
+
     /// <summary>Raised when the session ends and the user has to sign in again.</summary>
     public event Action? SignedOut;
 

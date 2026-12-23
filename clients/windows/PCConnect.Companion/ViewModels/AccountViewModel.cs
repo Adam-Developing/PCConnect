@@ -2,13 +2,15 @@ using System.Net.Http;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
 using PCConnect.Client;
+using PCConnect.Companion.Services;
 using PCConnect.Core.Contracts;
 
 namespace PCConnect.Companion.ViewModels;
 
 public partial class AccountViewModel(
     PcConnectClient api,
-    ILogger<AccountViewModel> logger) : ObservableObject
+    ILogger<AccountViewModel> logger,
+    ReminderOfflineStore? offlineStore = null) : ObservableObject
 {
     [ObservableProperty]
     private string _firstName = string.Empty;
@@ -47,14 +49,20 @@ public partial class AccountViewModel(
 
     public async Task LoadAsync()
     {
+        if (string.IsNullOrEmpty(Email) && offlineStore?.GetProfile() is { } cached)
+        {
+            Apply(cached);
+        }
+
         try
         {
             if (await api.GetProfileAsync() is { } profile)
             {
+                offlineStore?.SaveProfile(profile);
                 Apply(profile);
             }
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
             logger.LogWarning(ex, "Profile load failed");
         }

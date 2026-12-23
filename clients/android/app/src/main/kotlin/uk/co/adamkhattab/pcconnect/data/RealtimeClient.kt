@@ -6,6 +6,7 @@ import com.microsoft.signalr.HubConnectionBuilder
 import com.microsoft.signalr.HubConnectionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +70,7 @@ class RealtimeClient(
     private val policy = FallbackPollingPolicy()
 
     private var connection: HubConnection? = null
+    private var fallbackJob: Job? = null
 
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -197,7 +199,8 @@ class RealtimeClient(
      * does not poll at all.
      */
     fun startFallbackLoop(onPoll: suspend () -> Unit) {
-        scope.launch {
+        fallbackJob?.cancel()
+        fallbackJob = scope.launch {
             while (isActive) {
                 val wait = if (FallbackPollingPolicy.shouldPoll(_connected.value)) {
                     runCatching { onPoll() }
@@ -236,6 +239,8 @@ class RealtimeClient(
     }
 
     suspend fun stop() {
+        fallbackJob?.cancel()
+        fallbackJob = null
         withContext(Dispatchers.IO) {
             runCatching { connection?.stop()?.blockingAwait() }
         }

@@ -24,7 +24,8 @@ public partial class ShellViewModel(
     AccountViewModel account,
     SettingsViewModel appSettings,
     ILogger<ShellViewModel> logger,
-    ReminderSnoozeService? snoozeService = null) : ObservableObject
+    ReminderSnoozeService? snoozeService = null,
+    ReminderOfflineStore? offlineStore = null) : ObservableObject
 {
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowFloatingReminderToast))]
@@ -234,18 +235,35 @@ public partial class ShellViewModel(
         try
         {
             // Restoring a session needs the network, so it fails the same way
-            // discovery does when the server is unreachable. Left unguarded it
-            // took the whole app down on startup rather than showing the sign-in
-            // screen and the reason.
+            // discovery does when the server is unreachable. When offline with a
+            // saved DPAPI refresh token, open into offline mode using cached data
+            // and auto-sync when internet returns.
             if (await api.GetAccessTokenAsync() is not null)
             {
+                StatusMessage = string.Empty;
+                await OnSignedInAsync();
+            }
+            else if (offlineStore is not null && await api.HasStoredSessionAsync())
+            {
+                StatusMessage = "Offline — reminders remain available and will sync when connected.";
                 await OnSignedInAsync();
             }
         }
         catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
-            StatusMessage = "Could not reach the PCConnect server.";
-            logger.LogWarning(ex, "Could not restore the session at startup");
+            if (offlineStore is not null &&
+                ReminderOfflineStore.IsTransientOffline(ex) &&
+                await api.HasStoredSessionAsync())
+            {
+                logger.LogInformation("Starting companion in offline mode from cached session");
+                StatusMessage = "Offline — reminders remain available and will sync when connected.";
+                await OnSignedInAsync();
+            }
+            else
+            {
+                StatusMessage = "Could not reach the PCConnect server.";
+                logger.LogWarning(ex, "Could not restore the session at startup");
+            }
         }
     }
 
@@ -355,9 +373,47 @@ public partial class ShellViewModel(
     private async Task SignOutAsync()
     {
         await api.LogoutAsync();
+        offlineStore?.Clear();
         IsSignedIn = false;
         IsAccountMenuOpen = false;
         StatusMessage = "Signed out.";
+    }
+
+    public async Task RunOfflineSyncLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+                if (!IsSignedIn || offlineStore is not { HasPendingMutations: true })
+                {
+                    continue;
+                }
+
+                if (await reminders.FlushOfflineAsync(ct).ConfigureAwait(false))
+                {
+                    await UiDispatcher.RunAsync(async () =>
+                    {
+                        if (StatusMessage.StartsWith("Offline", StringComparison.OrdinalIgnoreCase))
+                        {
+                            StatusMessage = string.Empty;
+                        }
+                        await reminders.LoadAsync();
+                        await RefreshWeekOccurrencesAsync();
+                        RebuildWeek();
+                    });
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Periodic offline sync attempt did not complete");
+            }
+        }
     }
 
     private async Task OnSignedInAsync()
@@ -419,7 +475,24 @@ public partial class ShellViewModel(
 
             // Subscribed before connecting, so the first transition is not missed.
             realtime.ConnectionStateChanged += connected =>
-                UiDispatcher.Run(() => IsRealtimeConnected = connected);
+                UiDispatcher.RunAsync(async () =>
+                {
+                    IsRealtimeConnected = connected;
+                    if (connected)
+                    {
+                        if (StatusMessage.StartsWith("Offline", StringComparison.OrdinalIgnoreCase))
+                        {
+                            StatusMessage = string.Empty;
+                        }
+                        if (offlineStore is { HasPendingMutations: true })
+                        {
+                            await reminders.FlushOfflineAsync();
+                            await reminders.LoadAsync();
+                            await RefreshWeekOccurrencesAsync();
+                            RebuildWeek();
+                        }
+                    }
+                });
 
             realtime.DevicePresenceChanged += presence =>
                 UiDispatcher.RunAsync(() =>
@@ -1056,14 +1129,25 @@ public partial class ShellViewModel(
         item.Status = nextStatus;
         SyncCachedOccurrence(item);
 
+        var request = new UpdateReminderOccurrenceRequest(item.OccursAt, Status: nextStatus);
+        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(item.ReminderId))
+        {
+            offlineStore.EnqueueUpdateOccurrence(item.ReminderId, request);
+            return;
+        }
+
         try
         {
-            var updated = await api.UpdateReminderOccurrenceAsync(item.ReminderId,
-                new UpdateReminderOccurrenceRequest(item.OccursAt, Status: nextStatus));
+            var updated = await api.UpdateReminderOccurrenceAsync(item.ReminderId, request);
             if (updated is not null)
             {
                 reminders.UpsertOccurrence(updated);
             }
+        }
+        catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+        {
+            offlineStore.EnqueueUpdateOccurrence(item.ReminderId, request);
+            reminders.ShowStatus("Occurrence updated offline · will sync when connected.", false);
         }
         catch (Exception ex)
         {
@@ -1100,10 +1184,17 @@ public partial class ShellViewModel(
         item.IsEditing = false;
         SyncCachedOccurrence(item);
 
+        var editRequest = new UpdateReminderOccurrenceRequest(item.OccursAt, CustomBody: newText);
+        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(item.ReminderId))
+        {
+            offlineStore.EnqueueUpdateOccurrence(item.ReminderId, editRequest);
+            reminders.ShowStatus("Occurrence updated offline · will sync when connected.", false);
+            return;
+        }
+
         try
         {
-            var saved = await api.UpdateReminderOccurrenceAsync(item.ReminderId,
-                new UpdateReminderOccurrenceRequest(item.OccursAt, CustomBody: newText));
+            var saved = await api.UpdateReminderOccurrenceAsync(item.ReminderId, editRequest);
             if (saved is not null)
             {
                 reminders.UpsertOccurrence(saved);
@@ -1130,6 +1221,11 @@ public partial class ShellViewModel(
                 reminders.ShowStatus("Changes undone.", false);
             });
         }
+        catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+        {
+            offlineStore.EnqueueUpdateOccurrence(item.ReminderId, editRequest);
+            reminders.ShowStatus("Occurrence updated offline · will sync when connected.", false);
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to save occurrence text for {ReminderId}", item.ReminderId);
@@ -1153,10 +1249,17 @@ public partial class ShellViewModel(
         item.IsEditing = false;
         SyncCachedOccurrence(item);
 
+        var resetRequest = new UpdateReminderOccurrenceRequest(item.OccursAt, ClearCustomBody: true);
+        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(item.ReminderId))
+        {
+            offlineStore.EnqueueUpdateOccurrence(item.ReminderId, resetRequest);
+            reminders.ShowStatus("Occurrence reset offline · will sync when connected.", false);
+            return;
+        }
+
         try
         {
-            var reset = await api.UpdateReminderOccurrenceAsync(item.ReminderId,
-                new UpdateReminderOccurrenceRequest(item.OccursAt, ClearCustomBody: true));
+            var reset = await api.UpdateReminderOccurrenceAsync(item.ReminderId, resetRequest);
             if (reset is not null)
             {
                 item.Body = reset.EffectiveBody;
@@ -1182,6 +1285,11 @@ public partial class ShellViewModel(
                 reminders.ShowStatus("Changes undone.", false);
             });
         }
+        catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+        {
+            offlineStore.EnqueueUpdateOccurrence(item.ReminderId, resetRequest);
+            reminders.ShowStatus("Occurrence reset offline · will sync when connected.", false);
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to reset occurrence text for {ReminderId}", item.ReminderId);
@@ -1203,6 +1311,13 @@ public partial class ShellViewModel(
         EnsureRemindersHooked();
         item.Status = "skipped";
         SyncCachedOccurrence(item);
+
+        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(item.ReminderId))
+        {
+            offlineStore.EnqueueDeleteOccurrence(item.ReminderId, item.OccursAt);
+            reminders.ShowStatus("Occurrence stopped offline · will sync when connected.", false);
+            return;
+        }
 
         try
         {
@@ -1227,6 +1342,11 @@ public partial class ShellViewModel(
                 reminders.ShowStatus("Occurrence restored.", false);
             });
         }
+        catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+        {
+            offlineStore.EnqueueDeleteOccurrence(item.ReminderId, item.OccursAt);
+            reminders.ShowStatus("Occurrence stopped offline · will sync when connected.", false);
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to stop occurrence for {ReminderId}", item.ReminderId);
@@ -1241,14 +1361,24 @@ public partial class ShellViewModel(
         item.Status = "pending";
         SyncCachedOccurrence(item);
 
+        var restoreRequest = new UpdateReminderOccurrenceRequest(item.OccursAt, Status: "pending");
+        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(item.ReminderId))
+        {
+            offlineStore.EnqueueUpdateOccurrence(item.ReminderId, restoreRequest);
+            return;
+        }
+
         try
         {
-            var restored = await api.UpdateReminderOccurrenceAsync(item.ReminderId,
-                new UpdateReminderOccurrenceRequest(item.OccursAt, Status: "pending"));
+            var restored = await api.UpdateReminderOccurrenceAsync(item.ReminderId, restoreRequest);
             if (restored is not null)
             {
                 reminders.UpsertOccurrence(restored);
             }
+        }
+        catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+        {
+            offlineStore.EnqueueUpdateOccurrence(item.ReminderId, restoreRequest);
         }
         catch (Exception ex)
         {
@@ -1338,7 +1468,8 @@ public partial class ShellViewModel(
 
 public partial class DevicesViewModel(
     PcConnectClient api,
-    ILogger<DevicesViewModel> logger) : ObservableObject
+    ILogger<DevicesViewModel> logger,
+    ReminderOfflineStore? offlineStore = null) : ObservableObject
 {
     private string? _thisPcId;
 
@@ -1394,9 +1525,20 @@ public partial class DevicesViewModel(
 
     public async Task LoadAsync()
     {
+        if (Items.Count == 0 && offlineStore?.GetDevices() is { Count: > 0 } cachedDevices)
+        {
+            foreach (var device in cachedDevices)
+            {
+                Items.Add(new DeviceItem(device));
+            }
+            RebuildOthers();
+            RebuildSelectedDetail();
+        }
+
         try
         {
             var list = await api.ListDevicesAsync();
+            offlineStore?.SaveDevices(list);
 
             // Remember which PC was chosen, not which object represented it.
             // Rebuilding the collection leaves SelectedDevice pointing at an item
@@ -1425,9 +1567,12 @@ public partial class DevicesViewModel(
             RebuildSelectedDetail();
             Refreshed?.Invoke();
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
-            StatusMessage = "Could not load your PCs.";
+            if (offlineStore is null)
+            {
+                StatusMessage = "Could not load your PCs.";
+            }
             logger.LogWarning(ex, "Device list failed");
         }
     }

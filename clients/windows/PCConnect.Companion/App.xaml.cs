@@ -61,6 +61,7 @@ public partial class App : Application
         builder.Services.AddSingleton<ProvisioningPipeClient>();
         builder.Services.AddSingleton<CompanionSettings>();
         builder.Services.AddSingleton<StartupRegistration>();
+        builder.Services.AddSingleton<ReminderOfflineStore>();
 
         builder.Services.AddSingleton<ReminderSnoozeService>();
         builder.Services.AddSingleton<ShellViewModel>();
@@ -84,6 +85,7 @@ public partial class App : Application
 
         var api = _host.Services.GetRequiredService<PcConnectClient>();
         _ = Task.Run(() => api.RunProactiveRefreshLoopAsync(_sessionServerCts!.Token));
+        _ = Task.Run(() => shell.RunOfflineSyncLoopAsync(_sessionServerCts!.Token));
 
         _host.Services.GetRequiredService<ReminderPresenter>().Start();
         _host.Services.GetRequiredService<TrayIcon>().Show(ShowMainWindow, Shutdown);

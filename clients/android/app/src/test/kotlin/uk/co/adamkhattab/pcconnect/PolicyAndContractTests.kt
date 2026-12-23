@@ -1,19 +1,24 @@
 package uk.co.adamkhattab.pcconnect
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uk.co.adamkhattab.pcconnect.data.ApiException
 import uk.co.adamkhattab.pcconnect.data.CommandPolicy
 import uk.co.adamkhattab.pcconnect.data.CommandTypes
+import uk.co.adamkhattab.pcconnect.data.CreateReminderRequest
 import uk.co.adamkhattab.pcconnect.data.Device
 import uk.co.adamkhattab.pcconnect.data.Discovery
 import uk.co.adamkhattab.pcconnect.data.FallbackPollingPolicy
 import uk.co.adamkhattab.pcconnect.data.PcConnectApi
 import uk.co.adamkhattab.pcconnect.data.Reminder
 import uk.co.adamkhattab.pcconnect.data.ReminderOccurrenceResponse
+import uk.co.adamkhattab.pcconnect.data.ReminderOfflineStore
 import uk.co.adamkhattab.pcconnect.data.UpdateReminderOccurrenceRequest
+import uk.co.adamkhattab.pcconnect.data.UpdateReminderRequest
 import uk.co.adamkhattab.pcconnect.ui.AppViewModel
 import uk.co.adamkhattab.pcconnect.ui.RepeatKind
 import uk.co.adamkhattab.pcconnect.ui.RepeatSpec
@@ -540,5 +545,159 @@ class RecurrenceDescriptionTest {
         // 4. Mobile can still add phone-side confirmation for an allowed, desktop-unprotected command
         assertTrue(CommandPolicy.isCommandProtected(officePc, "lock", mobileProtected))
         assertFalse(CommandPolicy.isCommandProtected(officePc, "sleep", mobileProtected))
+    }
+}
+
+class ReminderOfflineStoreTest {
+
+    @Test
+    fun `offline create coalesces edits and remaps local id across queued mutations on flush`() = runBlocking {
+        val storage = ReminderOfflineStore.InMemoryStorage()
+        val store = ReminderOfflineStore(storage)
+        val localId = ReminderOfflineStore.createLocalId()
+        val dueIso = "2026-12-25T10:00:00Z"
+
+        val initial = Reminder(
+            id = localId,
+            body = "Draft gift list",
+            dueAt = dueIso,
+            dueLocalTime = "10:00",
+            timezone = "Europe/London",
+            isCompleted = false,
+            createdAt = dueIso,
+            updatedAt = dueIso,
+        )
+        store.enqueueCreate(
+            initial,
+            CreateReminderRequest(body = "Draft gift list", dueAt = dueIso, timezone = "Europe/London"),
+        )
+        assertEquals(1, store.pendingCount)
+
+        // Editing while still offline coalesces into the single pending create
+        val edited = initial.copy(body = "Final gift list", dueAt = "2026-12-25T11:30:00Z", dueLocalTime = "11:30")
+        store.enqueueUpdate(
+            localId,
+            UpdateReminderRequest(body = "Final gift list", dueAt = "2026-12-25T11:30:00Z", timezone = "Europe/London"),
+            edited,
+        )
+        assertEquals(1, store.pendingCount)
+
+        // Completing while still offline queues a second mutation referencing localId
+        val completed = edited.copy(isCompleted = true, completedAt = "2026-12-25T11:35:00Z")
+        store.enqueueComplete(localId, completed = true, occurrenceAt = null, optimistic = completed)
+        assertEquals(2, store.pendingCount)
+
+        // Reloading from backing storage preserves cached reminders and outbox
+        val reloaded = ReminderOfflineStore(storage)
+        assertEquals(2, reloaded.pendingCount)
+        assertEquals("Final gift list", reloaded.getReminders().single().body)
+        assertTrue(reloaded.getReminders().single().isCompleted)
+
+        val calls = mutableListOf<String>()
+        var isOffline = true
+        val executor = object : ReminderOfflineStore.MutationExecutor {
+            override suspend fun createReminder(request: CreateReminderRequest): Reminder {
+                if (isOffline) throw ApiException(0, "network.unavailable", "Offline")
+                calls += "create:${request.body}:${request.dueAt}"
+                return Reminder(
+                    id = "server-uuid-99",
+                    body = request.body,
+                    dueAt = request.dueAt,
+                    dueLocalTime = "11:30",
+                    timezone = request.timezone ?: "UTC",
+                    isCompleted = false,
+                    createdAt = request.dueAt,
+                    updatedAt = request.dueAt,
+                )
+            }
+
+            override suspend fun updateReminder(reminderId: String, request: UpdateReminderRequest): Reminder {
+                calls += "update:$reminderId"
+                throw AssertionError("Coalesced edit should not emit separate update")
+            }
+
+            override suspend fun completeReminder(
+                reminderId: String,
+                completed: Boolean,
+                occurrenceAt: String?,
+            ): Reminder {
+                calls += "complete:$reminderId:$completed"
+                return Reminder(
+                    id = reminderId,
+                    body = "Final gift list",
+                    dueAt = "2026-12-25T11:30:00Z",
+                    dueLocalTime = "11:30",
+                    timezone = "Europe/London",
+                    isCompleted = completed,
+                    completedAt = "2026-12-25T11:35:00Z",
+                    createdAt = "2026-12-25T11:30:00Z",
+                    updatedAt = "2026-12-25T11:35:00Z",
+                )
+            }
+
+            override suspend fun deleteReminder(reminderId: String) {
+                calls += "delete:$reminderId"
+            }
+
+            override suspend fun updateReminderOccurrence(
+                reminderId: String,
+                request: UpdateReminderOccurrenceRequest,
+            ): ReminderOccurrenceResponse {
+                calls += "occ:$reminderId"
+                return ReminderOccurrenceResponse(
+                    reminderId = reminderId,
+                    occursAt = request.occursAt,
+                    effectiveBody = request.customBody ?: "Final gift list",
+                )
+            }
+
+            override suspend fun deleteReminderOccurrence(reminderId: String, occursAt: String) {
+                calls += "delOcc:$reminderId"
+            }
+        }
+
+        // Flushing while still offline pauses cleanly without losing queued operations
+        assertFalse(reloaded.flush(executor))
+        assertEquals(2, reloaded.pendingCount)
+
+        // Once reconnected, create runs first and remaps localId -> server-uuid-99 for the queued completion
+        isOffline = false
+        val mapped = mutableListOf<Pair<String, String>>()
+        assertTrue(reloaded.flush(executor) { fromId, created -> mapped += fromId to created.id })
+        assertFalse(reloaded.hasPendingMutations)
+        assertEquals(listOf(localId to "server-uuid-99"), mapped)
+        assertEquals(
+            listOf(
+                "create:Final gift list:2026-12-25T11:30:00Z",
+                "complete:server-uuid-99:true",
+            ),
+            calls,
+        )
+        assertEquals("server-uuid-99", reloaded.getReminders().single().id)
+        assertTrue(reloaded.getReminders().single().isCompleted)
+    }
+
+    @Test
+    fun `deleting an unsynced local reminder cancels its pending create`() {
+        val store = ReminderOfflineStore(ReminderOfflineStore.InMemoryStorage())
+        val localId = ReminderOfflineStore.createLocalId()
+        val dueIso = "2026-12-26T09:00:00Z"
+        val item = Reminder(
+            id = localId,
+            body = "Temporary offline note",
+            dueAt = dueIso,
+            dueLocalTime = "09:00",
+            timezone = "UTC",
+            isCompleted = false,
+            createdAt = dueIso,
+            updatedAt = dueIso,
+        )
+
+        store.enqueueCreate(item, CreateReminderRequest(body = item.body, dueAt = dueIso, timezone = "UTC"))
+        assertTrue(store.hasPendingMutations)
+
+        store.enqueueDelete(localId)
+        assertFalse(store.hasPendingMutations)
+        assertTrue(store.getReminders().isEmpty())
     }
 }
