@@ -24,6 +24,7 @@ import uk.co.adamkhattab.pcconnect.ui.RepeatKind
 import uk.co.adamkhattab.pcconnect.ui.RepeatSpec
 import uk.co.adamkhattab.pcconnect.ui.describeRecurrence
 import uk.co.adamkhattab.pcconnect.ui.describeRrule
+import uk.co.adamkhattab.pcconnect.ui.filterRemindersByQuery
 import uk.co.adamkhattab.pcconnect.ui.formatNaturalTime
 import uk.co.adamkhattab.pcconnect.ui.isActiveReminder
 import uk.co.adamkhattab.pcconnect.ui.rruleFor
@@ -699,5 +700,86 @@ class ReminderOfflineStoreTest {
         store.enqueueDelete(localId)
         assertFalse(store.hasPendingMutations)
         assertTrue(store.getReminders().isEmpty())
+    }
+}
+
+class ReminderSearchTest {
+
+    private val zone = ZoneId.of("UTC")
+    private val now = Instant.parse("2026-12-23T12:00:00Z")
+
+    private val devices = listOf(
+        Device(
+            id = "pc-office",
+            displayName = "Office Desktop",
+            platform = "windows",
+            osVersion = "Windows 11",
+            agentVersion = "5.0.0",
+            status = "active",
+            isOnline = true,
+            pairedAt = "2026-12-01T00:00:00Z",
+            allowedCommands = emptyList(),
+            passwordRequiredCommands = emptyList(),
+        ),
+    )
+
+    private val reminders = listOf(
+        Reminder(
+            id = "r1",
+            body = "Buy milk and eggs",
+            dueAt = "2026-12-24T09:00:00Z",
+            dueLocalTime = "09:00",
+            timezone = "UTC",
+            isCompleted = false,
+            createdAt = "2026-12-23T08:00:00Z",
+            updatedAt = "2026-12-23T08:00:00Z",
+            deviceIds = listOf("pc-office"),
+        ),
+        Reminder(
+            id = "r2",
+            body = "Submit VAT return",
+            dueAt = "2026-12-20T15:00:00Z",
+            dueLocalTime = "15:00",
+            timezone = "UTC",
+            isCompleted = true,
+            completedAt = "2026-12-20T16:00:00Z",
+            createdAt = "2026-12-19T08:00:00Z",
+            updatedAt = "2026-12-20T16:00:00Z",
+        ),
+        Reminder(
+            id = "r3",
+            body = "Stand-up meeting",
+            dueAt = "2026-12-25T10:00:00Z",
+            dueLocalTime = "10:00",
+            timezone = "UTC",
+            rrule = "FREQ=DAILY",
+            isCompleted = false,
+            createdAt = "2026-12-23T08:00:00Z",
+            updatedAt = "2026-12-23T08:00:00Z",
+        ),
+    )
+
+    @Test
+    fun `blank query returns all reminders`() {
+        assertEquals(reminders, filterRemindersByQuery(reminders, "   ", devices, true, zone, now))
+    }
+
+    @Test
+    fun `search matches body, target pc, recurrence, and status tokens`() {
+        assertEquals(
+            listOf("r1"),
+            filterRemindersByQuery(reminders, "MILK office", devices, true, zone, now).map { it.id },
+        )
+        assertEquals(
+            listOf("r2"),
+            filterRemindersByQuery(reminders, "done vat", devices, true, zone, now).map { it.id },
+        )
+        assertEquals(
+            listOf("r3"),
+            filterRemindersByQuery(reminders, "every day recurring", devices, true, zone, now).map { it.id },
+        )
+        assertTrue(
+            filterRemindersByQuery(reminders, "no-such-reminder", devices, true, zone, now).isEmpty(),
+        )
     }
 }

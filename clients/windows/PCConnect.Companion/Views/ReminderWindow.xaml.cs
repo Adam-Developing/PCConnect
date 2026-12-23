@@ -96,6 +96,19 @@ public partial class ReminderWindow : Window
                 }
             }
         };
+
+        PreviewMouseWheel += (_, e) =>
+        {
+            if (e.Handled || e.Delta == 0 || BodyScrollViewer.ScrollableHeight <= 0.5)
+            {
+                return;
+            }
+
+            var notches = (double)e.Delta / Mouse.MouseWheelDeltaForOneLine;
+            var target = Math.Clamp(BodyScrollViewer.VerticalOffset - (48.0 * notches), 0.0, BodyScrollViewer.ScrollableHeight);
+            BodyScrollViewer.ScrollToVerticalOffset(target);
+            e.Handled = true;
+        };
     }
 
     private static string Describe(DateTimeOffset dueAt)

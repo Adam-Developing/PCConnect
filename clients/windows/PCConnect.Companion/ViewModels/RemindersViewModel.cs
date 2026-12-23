@@ -161,6 +161,22 @@ public partial class RemindersViewModel(
     private string _listSummary = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSearchQuery))]
+    [NotifyPropertyChangedFor(nameof(EmptyRowsMessage))]
+    private string _searchQuery = string.Empty;
+
+    public bool HasSearchQuery => !string.IsNullOrWhiteSpace(SearchQuery);
+
+    public string EmptyRowsMessage => HasSearchQuery
+        ? $"No reminders match \"{SearchQuery.Trim()}\"."
+        : (HasSelection ? "Nothing on these days." : "No reminders to show.");
+
+    partial void OnSearchQueryChanged(string value) => RebuildRows();
+
+    [RelayCommand]
+    private void ClearSearch() => SearchQuery = string.Empty;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CompletedRemindersButtonText))]
     [NotifyPropertyChangedFor(nameof(PastRemindersButtonText))]
     private bool _showCompletedReminders;
@@ -296,9 +312,9 @@ public partial class RemindersViewModel(
     [ObservableProperty]
     private bool _hasNonRecurringReminders;
 
-    public bool ShowRecurringSection => !HideRecurring && RecurringRows.Count > 0;
+    public bool ShowRecurringSection => (!HideRecurring || HasSearchQuery) && RecurringRows.Count > 0;
 
-    public bool ShowNonRecurringHeader => RecurringRows.Count > 0 && NonRecurringRows.Count > 0 && !HideRecurring;
+    public bool ShowNonRecurringHeader => RecurringRows.Count > 0 && NonRecurringRows.Count > 0 && (!HideRecurring || HasSearchQuery);
 
     public string NonRecurringSectionTitle => HasSelection ? "One-time" : "One-time reminders";
 
@@ -649,7 +665,7 @@ public partial class RemindersViewModel(
                 await FlushOfflineAsync();
             }
 
-            var list = await api.ListRemindersAsync(100);
+            var list = await api.ListAllRemindersAsync();
             var effective = offlineStore is not null ? offlineStore.SaveServerReminders(list) : list;
 
             Items.Clear();
@@ -1376,7 +1392,7 @@ public partial class RemindersViewModel(
                 if (isFilteredPast)
                 {
                     pastCount++;
-                    if (!ShowCompletedReminders)
+                    if (!ShowCompletedReminders && !HasSearchQuery)
                     {
                         continue;
                     }
@@ -1402,7 +1418,7 @@ public partial class RemindersViewModel(
                 if (hasHitEndDate)
                 {
                     pastCount++;
-                    if (!ShowCompletedReminders)
+                    if (!ShowCompletedReminders && !HasSearchQuery)
                     {
                         continue;
                     }
@@ -1427,6 +1443,14 @@ public partial class RemindersViewModel(
             OnPropertyChanged(nameof(HasPastReminders));
         }
 
+        if (HasSearchQuery)
+        {
+            var query = SearchQuery;
+            _allNonRecurringRows.RemoveAll(r => !MatchesSearch(r, query));
+            _allRecurringRows.RemoveAll(r => !MatchesSearch(r, query));
+            ListTitle = HasSelection ? $"{ListTitle} · search" : "Search results";
+        }
+
         HasRecurringReminders = _allRecurringRows.Count > 0;
         HasNonRecurringReminders = _allNonRecurringRows.Count > 0;
 
@@ -1440,7 +1464,7 @@ public partial class RemindersViewModel(
 
         _allRows.AddRange(_allNonRecurringRows);
 
-        var includeRecurring = !HideRecurring;
+        var includeRecurring = !HideRecurring || HasSearchQuery;
         foreach (var row in _allRecurringRows)
         {
             RecurringRows.Add(row);
@@ -1452,6 +1476,7 @@ public partial class RemindersViewModel(
         }
 
         UpdateListSummary();
+        OnPropertyChanged(nameof(EmptyRowsMessage));
         OnPropertyChanged(nameof(ShowRecurringSection));
         OnPropertyChanged(nameof(ShowNonRecurringHeader));
         OnPropertyChanged(nameof(NonRecurringSectionTitle));
@@ -1461,6 +1486,39 @@ public partial class RemindersViewModel(
         OnPropertyChanged(nameof(NoRows));
         OnPropertyChanged(nameof(HasMoreRows));
         RowsReset?.Invoke();
+    }
+
+    internal static bool MatchesSearch(ReminderRow row, string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return true;
+        }
+
+        var tokens = query.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0)
+        {
+            return true;
+        }
+
+        var haystack = string.Concat(
+            row.Body, " ",
+            row.Detail, " ",
+            row.Time, " ",
+            row.DayLabel, " ",
+            row.IsCompleted ? "done completed " : "active ",
+            row.IsRecurring ? "recurring " : string.Empty,
+            row.IsSnoozed ? "snoozed " : string.Empty);
+
+        foreach (var token in tokens)
+        {
+            if (!haystack.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private (bool IsSnoozed, ReminderSnoozeInfo? Info, bool IsDismissed) GetSnoozeState(string reminderId)
@@ -1516,8 +1574,16 @@ public partial class RemindersViewModel(
 
     private void UpdateListSummary()
     {
-        var total = _allNonRecurringRows.Count + (HideRecurring ? 0 : _allRecurringRows.Count);
-        ListSummary = total == 1 ? "1 reminder" : $"{total} reminders";
+        var includeRecurring = !HideRecurring || HasSearchQuery;
+        var total = _allNonRecurringRows.Count + (includeRecurring ? _allRecurringRows.Count : 0);
+        if (HasSearchQuery)
+        {
+            ListSummary = total == 1 ? "1 match" : $"{total} matches";
+        }
+        else
+        {
+            ListSummary = total == 1 ? "1 reminder" : $"{total} reminders";
+        }
     }
 
     internal Dictionary<string, string>? BuildDeviceLookup()

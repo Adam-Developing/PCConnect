@@ -50,6 +50,7 @@ object PcIcons {
     @DrawableRes val Refresh = R.drawable.ic_refresh_24
     @DrawableRes val RestartAlt = R.drawable.ic_restart_alt_24
     @DrawableRes val Schedule = R.drawable.ic_schedule_24
+    @DrawableRes val Search = R.drawable.ic_search_24
     @DrawableRes val Settings = R.drawable.ic_settings_24
     @DrawableRes val Sync = R.drawable.ic_sync_24
     @DrawableRes val Visibility = R.drawable.ic_visibility_24

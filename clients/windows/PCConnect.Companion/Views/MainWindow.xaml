@@ -94,8 +94,8 @@
                   </StackPanel>
                 </Border>
               </WrapPanel>
-              <TextBlock Text="{Binding Body}" Style="{StaticResource Body}" TextTrimming="CharacterEllipsis"
-                         TextWrapping="NoWrap" Margin="0,2,0,0"
+              <TextBlock Text="{Binding Body}" Style="{StaticResource Body}"
+                         TextWrapping="Wrap" Margin="0,2,0,0"
                          TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
               <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" TextWrapping="Wrap"
                          Margin="0,1,0,0"
@@ -258,7 +258,8 @@
     <!-- ══════════════════════════ signed out ══════════════════════════ -->
     <Grid Visibility="{Binding IsSignedIn, Converter={StaticResource NotBoolToVis}}"
           Background="{StaticResource Ground}">
-      <StackPanel Width="400" VerticalAlignment="Center" HorizontalAlignment="Center">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Width="400" Margin="0,24" VerticalAlignment="Center" HorizontalAlignment="Center">
         <Border Style="{StaticResource Card}" Padding="28">
           <StackPanel>
             <Image Source="pack://application:,,,/PCConnect.Companion;component/Resources/logo.png"
@@ -324,6 +325,7 @@
           </StackPanel>
         </Border>
       </StackPanel>
+      </ScrollViewer>
     </Grid>
 
     <!-- ══════════════════════════ signed in ═══════════════════════════ -->
@@ -640,72 +642,79 @@
                 </StackPanel>
               </Border>
 
-              <Border Grid.Column="1" Style="{StaticResource Card}" Margin="8,0,0,0" VerticalAlignment="Top">
-                <StackPanel>
-                  <TextBlock Text="Today" Style="{StaticResource CardTitle}" />
+              <Border x:Name="TodayCardBorder" Grid.Column="1" Style="{StaticResource Card}" Margin="8,0,0,0" VerticalAlignment="Top">
+                <DockPanel Background="Transparent">
+                  <TextBlock DockPanel.Dock="Top" Text="Today" Style="{StaticResource CardTitle}" />
 
-                  <ItemsControl ItemsSource="{Binding TodayColumn.Items}" Margin="0,8,0,0"
-                                Grid.IsSharedSizeScope="True">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate>
-                        <Button Command="{Binding DataContext.ShowEventDetailCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                CommandParameter="{Binding}"
-                                Background="Transparent" BorderThickness="0" Padding="0" Margin="0,2"
-                                HorizontalContentAlignment="Stretch" Cursor="Hand"
-                                ToolTip="Click to view details">
-                          <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                              <Border x:Name="TodayRowBd" Background="Transparent" CornerRadius="6" Padding="6,4">
-                                <Grid>
-                                  <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="TodayTime" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                  </Grid.ColumnDefinitions>
-                                  <TextBlock x:Name="TodayTimeTxt" Text="{Binding Time}" Style="{StaticResource Mono}"
-                                             Foreground="{StaticResource InkSoft}" Margin="0,0,12,0"
-                                             VerticalAlignment="Center"
-                                             TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
-                                  <TextBlock x:Name="TodayBodyTxt" Grid.Column="1" Text="{Binding Body}" Style="{StaticResource Body}"
-                                             VerticalAlignment="Center"
-                                             TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                             TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
-                                  <StackPanel Grid.Column="2" Orientation="Horizontal"
-                                              VerticalAlignment="Center" Margin="8,0,0,0"
-                                              Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}">
-                                    <Path Data="{StaticResource Icon.Check}" Fill="{StaticResource OnlineInk}"
-                                          Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,4,0" />
-                                    <TextBlock Text="Done" FontSize="11.5" FontWeight="SemiBold"
-                                               Foreground="{StaticResource OnlineInk}" VerticalAlignment="Center" />
-                                  </StackPanel>
-                                </Grid>
-                              </Border>
-                              <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                  <Setter TargetName="TodayRowBd" Property="Background" Value="{StaticResource Track}" />
-                                </Trigger>
-                                <DataTrigger Binding="{Binding IsCompleted}" Value="True">
-                                  <Setter TargetName="TodayTimeTxt" Property="Foreground" Value="{StaticResource InkFaint}" />
-                                  <Setter TargetName="TodayBodyTxt" Property="Foreground" Value="{StaticResource InkFaint}" />
-                                  <Setter TargetName="TodayRowBd" Property="ToolTip" Value="Completed · Click to view details" />
-                                </DataTrigger>
-                              </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                          </Button.Template>
-                        </Button>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-
-                  <TextBlock Text="Nothing on this screen today." Style="{StaticResource Caption}"
+                  <TextBlock DockPanel.Dock="Top" Text="Nothing on this screen today." Style="{StaticResource Caption}"
                              Margin="0,8,0,0"
                              Visibility="{Binding TodayColumn.IsEmpty, Converter={StaticResource BoolToVis}}" />
-                </StackPanel>
+
+                  <ScrollViewer Margin="0,8,0,0"
+                                MaxHeight="196"
+                                Padding="0,0,4,0"
+                                VerticalScrollBarVisibility="Auto"
+                                HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding TodayColumn.Items}"
+                                  Background="Transparent"
+                                  Grid.IsSharedSizeScope="True">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Button Command="{Binding DataContext.ShowEventDetailCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  CommandParameter="{Binding}"
+                                  Background="Transparent" BorderThickness="0" Padding="0" Margin="0,2"
+                                  HorizontalContentAlignment="Stretch" Cursor="Hand"
+                                  ToolTip="Click to view details">
+                            <Button.Template>
+                              <ControlTemplate TargetType="Button">
+                                <Border x:Name="TodayRowBd" Background="Transparent" CornerRadius="6" Padding="6,4">
+                                  <Grid>
+                                    <Grid.ColumnDefinitions>
+                                      <ColumnDefinition Width="Auto" SharedSizeGroup="TodayTime" />
+                                      <ColumnDefinition Width="*" />
+                                      <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="TodayTimeTxt" Text="{Binding Time}" Style="{StaticResource Mono}"
+                                               Foreground="{StaticResource InkSoft}" Margin="0,1,12,0"
+                                               VerticalAlignment="Top"
+                                               TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
+                                    <TextBlock x:Name="TodayBodyTxt" Grid.Column="1" Text="{Binding Body}" Style="{StaticResource Body}"
+                                               VerticalAlignment="Center"
+                                               TextWrapping="Wrap"
+                                               TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal"
+                                                VerticalAlignment="Top" Margin="8,2,0,0"
+                                                Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}">
+                                      <Path Data="{StaticResource Icon.Check}" Fill="{StaticResource OnlineInk}"
+                                            Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                      <TextBlock Text="Done" FontSize="11.5" FontWeight="SemiBold"
+                                                 Foreground="{StaticResource OnlineInk}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                  </Grid>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                  <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="TodayRowBd" Property="Background" Value="{StaticResource Track}" />
+                                  </Trigger>
+                                  <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                                    <Setter TargetName="TodayTimeTxt" Property="Foreground" Value="{StaticResource InkFaint}" />
+                                    <Setter TargetName="TodayBodyTxt" Property="Foreground" Value="{StaticResource InkFaint}" />
+                                    <Setter TargetName="TodayRowBd" Property="ToolTip" Value="Completed · Click to view details" />
+                                  </DataTrigger>
+                                </ControlTemplate.Triggers>
+                              </ControlTemplate>
+                            </Button.Template>
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                </DockPanel>
               </Border>
             </Grid>
             </StackPanel>
 
-            <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,16,0,0">
+            <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,16,0,0" MinHeight="170">
               <DockPanel>
                 <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,12">
                   <TextBlock Text="This Week" Style="{StaticResource CardTitle}"
@@ -729,9 +738,8 @@
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
                       <Border x:Name="Col" CornerRadius="10" Background="{StaticResource Track}"
-                              Padding="6,8,2,8" Margin="2,2"
-                              PreviewMouseWheel="OnDayColumnPreviewMouseWheel">
-                        <DockPanel LastChildFill="True">
+                              Padding="6,8,2,8" Margin="2,2">
+                        <DockPanel LastChildFill="True" Background="Transparent">
                           <Grid DockPanel.Dock="Top" Margin="2,0,2,8">
                             <Grid.ColumnDefinitions>
                               <ColumnDefinition Width="Auto" />
@@ -755,11 +763,21 @@
                                       <Grid Background="Transparent">
                                         <Track x:Name="PART_Track" IsDirectionReversed="True">
                                           <Track.Thumb>
-                                            <Thumb>
+                                            <Thumb MinHeight="20" Cursor="Hand">
                                               <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
-                                                  <Border Background="{StaticResource InkDisabled}" CornerRadius="2.5"
+                                                  <Border x:Name="DayThumbBd" Background="{StaticResource InkDisabled}" CornerRadius="2.5"
                                                           Width="4" HorizontalAlignment="Center" />
+                                                  <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                      <Setter TargetName="DayThumbBd" Property="Background" Value="{StaticResource InkFaint}" />
+                                                      <Setter TargetName="DayThumbBd" Property="Width" Value="5" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsDragging" Value="True">
+                                                      <Setter TargetName="DayThumbBd" Property="Background" Value="{StaticResource InkSoft}" />
+                                                      <Setter TargetName="DayThumbBd" Property="Width" Value="5" />
+                                                    </Trigger>
+                                                  </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                               </Thumb.Template>
                                             </Thumb>
@@ -777,8 +795,8 @@
                                 </Setter>
                               </Style>
                             </ScrollViewer.Resources>
-                            <StackPanel>
-                              <ItemsControl ItemsSource="{Binding Items}">
+                            <StackPanel Background="Transparent">
+                              <ItemsControl ItemsSource="{Binding Items}" Background="Transparent">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate>
                                 <Button Command="{Binding DataContext.ShowEventDetailCommand, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -800,7 +818,7 @@
                                           </StackPanel>
                                           <!-- Body -->
                                           <TextBlock x:Name="BodyTxt" Text="{Binding Body}" FontSize="12" TextWrapping="Wrap"
-                                                     MaxHeight="34" Foreground="{StaticResource Ink}" Margin="0,3,0,0" />
+                                                     Foreground="{StaticResource Ink}" Margin="0,3,0,0" />
                                         </StackPanel>
                                       </Border>
                                       <ControlTemplate.Triggers>
@@ -921,7 +939,9 @@
               </Grid.ColumnDefinitions>
 
               <DockPanel Margin="0,0,16,0">
-                <ListBox ItemsSource="{Binding Others}" SelectedItem="{Binding SelectedDevice}">
+                <ListBox ItemsSource="{Binding Others}" SelectedItem="{Binding SelectedDevice}"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.CanContentScroll="False">
                   <ListBox.ItemTemplate>
                     <DataTemplate>
                       <DockPanel>
@@ -963,8 +983,12 @@
               </Border>
 
               <!-- the selected PC -->
-              <DockPanel Grid.Column="1"
-                         Visibility="{Binding SelectedDevice, Converter={StaticResource NotNullToVis}}">
+              <ScrollViewer Grid.Column="1"
+                            VerticalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled"
+                            Padding="0,0,4,0"
+                            Visibility="{Binding SelectedDevice, Converter={StaticResource NotNullToVis}}">
+                <DockPanel>
                 <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,14">
                   <StackPanel>
                     <Grid>
@@ -1054,11 +1078,12 @@
                   </DockPanel>
                 </Border>
               </DockPanel>
+              </ScrollViewer>
             </Grid>
           </Grid>
 
           <!-- the activity log, over the page -->
-          <Grid Background="#730F172A" DataContext="{Binding Devices}"
+          <Grid x:Name="DeviceActivityModalOverlay" Background="#730F172A" DataContext="{Binding Devices}"
                 Visibility="{Binding IsLogOpen, Converter={StaticResource BoolToVis}}">
             <Grid Width="680" MaxWidth="680" MaxHeight="580" Margin="32" VerticalAlignment="Center" HorizontalAlignment="Center">
               <!-- Shadow Layer: childless border, avoids bitmap rasterization of text -->
@@ -1095,6 +1120,7 @@
 
                   <ScrollViewer Margin="0,14,0,0" VerticalScrollBarVisibility="Auto">
                     <ItemsControl ItemsSource="{Binding SelectedActivity}"
+                                  Background="Transparent"
                                   Padding="0,0,6,0"
                                   ItemTemplate="{StaticResource ActivityRowTemplate}" />
                   </ScrollViewer>
@@ -1169,6 +1195,31 @@
                       </StackPanel>
                     </Grid>
 
+                    <!-- Search bar -->
+                    <Grid DockPanel.Dock="Top" Margin="0,10,0,2">
+                      <TextBox x:Name="ReminderSearchBox"
+                               Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                               Tag="Search reminders..."
+                               Height="34"
+                               Padding="32,0,30,0"
+                               VerticalContentAlignment="Center" />
+                      <Path Data="{StaticResource Icon.Search}"
+                            Fill="{StaticResource InkFaint}"
+                            Width="15" Height="15" Stretch="Uniform"
+                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                            Margin="10,0,0,0" IsHitTestVisible="False" />
+                      <Button Command="{Binding ClearSearchCommand}"
+                              Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVis}}"
+                              Width="26" Height="26" Padding="0" Margin="0,0,4,0"
+                              HorizontalAlignment="Right" VerticalAlignment="Center"
+                              Background="Transparent" BorderThickness="0"
+                              ToolTip="Clear search" Cursor="Hand">
+                        <Path Data="{StaticResource Icon.Close}"
+                              Fill="{StaticResource InkSoft}"
+                              Width="12" Height="12" Stretch="Uniform" />
+                      </Button>
+                    </Grid>
+
                     <!-- Action bar for filtering reminders (completed and recurring) -->
                     <UniformGrid Rows="1" DockPanel.Dock="Top" Margin="0,8,0,2">
                       <Button Command="{Binding ToggleShowCompletedRemindersCommand}"
@@ -1237,8 +1288,8 @@
                     </UniformGrid>
 
                     <ScrollViewer x:Name="RemindersScrollViewer" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto"
-                                  ScrollChanged="OnRemindersScrollChanged" PreviewMouseWheel="OnRemindersPreviewMouseWheel">
-                      <StackPanel>
+                                  ScrollChanged="OnRemindersScrollChanged">
+                      <StackPanel Background="Transparent">
                         <!-- Non-recurring section header (shown when recurring reminders are also present and visible) -->
                         <Border Margin="0,4,0,4"
                                 Visibility="{Binding ShowNonRecurringHeader, Converter={StaticResource BoolToVis}}">
@@ -1274,14 +1325,18 @@
                                     Visibility="{Binding NoRows, Converter={StaticResource BoolToVis}}">
                           <Path Data="{StaticResource Icon.EventAvailable}" Fill="{StaticResource InkDisabled}"
                                 Width="28" Height="28" Stretch="Uniform" HorizontalAlignment="Center" />
-                          <TextBlock Text="Nothing on these days." Style="{StaticResource Subtle}"
-                                     HorizontalAlignment="Center" Margin="0,8,0,0" />
+                          <TextBlock Text="{Binding EmptyRowsMessage}" Style="{StaticResource Subtle}"
+                                     HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,0" />
+                          <Button Content="Clear search" Command="{Binding ClearSearchCommand}"
+                                  Style="{StaticResource LinkButton}"
+                                  HorizontalAlignment="Center" Margin="0,6,0,0"
+                                  Visibility="{Binding HasSearchQuery, Converter={StaticResource BoolToVis}}" />
                         </StackPanel>
                       </StackPanel>
                     </ScrollViewer>
                   </DockPanel>
 
-                  <StackPanel Grid.Column="1" PreviewMouseWheel="OnCalendarMouseWheel">
+                  <StackPanel x:Name="CalendarColumnPanel" Grid.Column="1" Background="Transparent" PreviewMouseWheel="OnCalendarMouseWheel">
                     <!-- Unified Calendar header: Left arrow, Title in middle (Month/Year/Decade), Right arrow -->
                     <Grid Margin="0,0,0,4">
                       <Grid.ColumnDefinitions>
@@ -1531,8 +1586,14 @@
                           <Path Data="{StaticResource Icon.EventRepeat}" Fill="{StaticResource Primary}"
                                 Width="14" Height="14" Stretch="Uniform" DockPanel.Dock="Left"
                                 VerticalAlignment="Center" Margin="0,0,8,0" />
-                          <TextBlock Text="{Binding ScheduleSummary}" Foreground="{StaticResource InkSoft}"
-                                     FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" LineHeight="16" />
+                          <ScrollViewer MaxHeight="52"
+                                        Padding="0,0,3,0"
+                                        VerticalScrollBarVisibility="Auto"
+                                        HorizontalScrollBarVisibility="Disabled">
+                            <TextBlock Text="{Binding ScheduleSummary}" Foreground="{StaticResource InkSoft}"
+                                       Background="Transparent"
+                                       FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" LineHeight="16" />
+                          </ScrollViewer>
                         </DockPanel>
                       </Border>
 
@@ -1678,7 +1739,7 @@
                   </Border>
 
                   <ScrollViewer Margin="0,10,4,6" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="18,0,14,4">
+                    <StackPanel Margin="18,0,14,4" Background="Transparent">
                       <TextBox Text="{Binding NewBody, UpdateSourceTrigger=PropertyChanged}"
                                Style="{StaticResource MultilineTextBox}"
                                Tag="What should it say?" />
@@ -1955,7 +2016,7 @@
               </Grid.ColumnDefinitions>
 
               <ScrollViewer Margin="0,0,16,0" VerticalScrollBarVisibility="Auto">
-                <StackPanel>
+                <StackPanel Background="Transparent">
                   <Border Style="{StaticResource Card}">
                     <StackPanel>
                       <TextBlock Text="Reminder appearance" Style="{StaticResource CardTitle}" />
@@ -2115,7 +2176,7 @@
               </ScrollViewer>
 
               <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
-              <DockPanel LastChildFill="False">
+              <DockPanel LastChildFill="False" Background="Transparent">
                 <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,14">
                   <StackPanel>
                     <StackPanel>
@@ -2302,7 +2363,7 @@
                       </Grid.Style>
 
                       <ScrollViewer Margin="0,12,0,0" VerticalScrollBarVisibility="Auto" MaxHeight="360">
-                        <StackPanel>
+                        <StackPanel Background="Transparent">
                           <TextBlock Text="there is no recent activity avilable "
                                      Style="{StaticResource Caption}"
                                      Foreground="{StaticResource InkSoft}"
@@ -2356,9 +2417,9 @@
                 TextOptions.TextFormattingMode="Display"
                 TextOptions.TextRenderingMode="ClearType"
                 UseLayoutRounding="True" SnapsToDevicePixels="True">
-          <StackPanel DataContext="{Binding ActiveEventDetail}">
+          <DockPanel DataContext="{Binding ActiveEventDetail}">
             <!-- Header with Close Button -->
-            <DockPanel LastChildFill="False" Margin="0,0,0,12">
+            <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,12">
               <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
                 <Path Data="{StaticResource Icon.Schedule}" Fill="{StaticResource Primary}"
                       Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -2373,9 +2434,54 @@
               </Button>
             </DockPanel>
 
-            <!-- Reminder Body / Title -->
-            <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold"
-                       Foreground="{StaticResource Ink}" TextWrapping="Wrap" Margin="0,0,0,14" />
+            <!-- Action Buttons pinned at bottom -->
+            <Grid DockPanel.Dock="Bottom" Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Command="{Binding DataContext.ToggleActiveEventCompleteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        Visibility="{Binding IsRecurring, Converter={StaticResource NotBoolToVis}}"
+                        Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand">
+                  <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                      <Setter Property="Content" Value="Mark as Complete" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                          <Setter Property="Content" Value="Reopen Reminder" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Button.Style>
+                </Button>
+
+                <Button Command="{Binding DataContext.EditActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        Content="Edit" Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand" />
+
+                <Button Command="{Binding DataContext.DeleteActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        Content="Delete" Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand"
+                        Foreground="{StaticResource DangerInk}" />
+              </WrapPanel>
+
+              <Button Grid.Column="1" Click="OnEventDetailCloseClick" Content="Close"
+                      VerticalAlignment="Center" Padding="14,0" Height="34" Margin="0,2,0,2" Cursor="Hand" />
+            </Grid>
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="0,0,4,0">
+              <StackPanel Background="Transparent">
+                <!-- Reminder Body / Title with dynamic scroll region for long notes -->
+                <ScrollViewer MaxHeight="132"
+                              Margin="0,0,0,14"
+                              Padding="0,0,4,0"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                  <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold"
+                             Background="Transparent"
+                             Foreground="{StaticResource Ink}" TextWrapping="Wrap" />
+                </ScrollViewer>
 
             <!-- Schedule Hero Card + Compact Info Tiles -->
             <StackPanel Margin="0,0,0,16">
@@ -2424,9 +2530,16 @@
                       <TextBlock Text="Shows on" Style="{StaticResource Caption}" FontSize="11.5"
                                  FontWeight="Medium" Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" />
                     </StackPanel>
-                    <TextBlock Text="{Binding Targets}" Style="{StaticResource Body}"
-                               FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}"
-                               Margin="0,5,0,0" TextWrapping="Wrap" />
+                    <ScrollViewer MaxHeight="68"
+                                  Margin="0,5,0,0"
+                                  Padding="0,0,3,0"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                      <TextBlock Text="{Binding Targets}" Style="{StaticResource Body}"
+                                 Background="Transparent"
+                                 FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}"
+                                 TextWrapping="Wrap" />
+                    </ScrollViewer>
                   </StackPanel>
                 </Border>
 
@@ -2496,15 +2609,18 @@
             </StackPanel>
 
             <!-- Occurrences Breakdown for Recurring Reminders -->
-            <StackPanel Visibility="{Binding IsRecurring, Converter={StaticResource BoolToVis}}" Margin="0,0,0,16">
+            <StackPanel x:Name="OccurrencesSectionPanel" Background="Transparent"
+                        Visibility="{Binding IsRecurring, Converter={StaticResource BoolToVis}}" Margin="0,0,0,16">
               <DockPanel Margin="0,0,0,8">
                 <TextBlock Text="Occurrences" Style="{StaticResource SectionLabel}" VerticalAlignment="Center" />
                 <TextBlock Text="Manage individual events" Style="{StaticResource Caption}" Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" Margin="8,0,0,0" />
               </DockPanel>
 
-              <Border Background="{StaticResource Track}" CornerRadius="10" Padding="8" MaxHeight="220">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                  <ItemsControl ItemsSource="{Binding Occurrences}">
+              <Border x:Name="OccurrencesTrackBorder" Background="{StaticResource Track}" CornerRadius="10" Padding="8" MaxHeight="220">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,3,0">
+                  <ItemsControl ItemsSource="{Binding Occurrences}" Background="Transparent">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
                         <Border Background="{StaticResource Surface}" CornerRadius="8" Padding="10,8" Margin="0,0,0,6"
@@ -2629,41 +2745,9 @@
                 </ScrollViewer>
               </Border>
             </StackPanel>
-
-            <!-- Action Buttons -->
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Command="{Binding DataContext.ToggleActiveEventCompleteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        Visibility="{Binding IsRecurring, Converter={StaticResource NotBoolToVis}}"
-                        Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand">
-                  <Button.Style>
-                    <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-                      <Setter Property="Content" Value="Mark as Complete" />
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsCompleted}" Value="True">
-                          <Setter Property="Content" Value="Reopen Reminder" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Button.Style>
-                </Button>
-
-                <Button Command="{Binding DataContext.EditActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        Content="Edit" Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand" />
-
-                <Button Command="{Binding DataContext.DeleteActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        Content="Delete" Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand"
-                        Foreground="{StaticResource DangerInk}" />
-              </WrapPanel>
-
-              <Button Grid.Column="1" Click="OnEventDetailCloseClick" Content="Close"
-                      VerticalAlignment="Center" Padding="14,0" Height="34" Margin="0,2,0,2" Cursor="Hand" />
-            </Grid>
-          </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
         </Border>
       </Grid>
     </Grid>

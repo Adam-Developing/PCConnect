@@ -180,8 +180,36 @@ class PcConnectApi(
 
     suspend fun command(commandId: String): Command = get("/v2/commands/$commandId")
 
-    suspend fun reminders(limit: Int = 100): List<Reminder> =
-        get<Page<Reminder>>("/v2/reminders?limit=$limit").items
+    suspend fun reminders(limit: Int = 200): List<Reminder> {
+        val pageSize = limit.coerceIn(1, 200)
+        val maxPages = 10
+        val results = mutableListOf<Reminder>()
+        val seenIds = HashSet<String>()
+        var cursor: String? = null
+
+        for (pageIndex in 0 until maxPages) {
+            val path = if (cursor.isNullOrBlank()) {
+                "/v2/reminders?limit=$pageSize"
+            } else {
+                "/v2/reminders?limit=$pageSize&cursor=${java.net.URLEncoder.encode(cursor, "UTF-8")}"
+            }
+
+            val page = get<Page<Reminder>>(path)
+            if (page.items.isEmpty()) break
+
+            for (item in page.items) {
+                if (seenIds.add(item.id)) {
+                    results.add(item)
+                }
+            }
+
+            val next = page.nextCursor
+            if (next.isNullOrBlank()) break
+            cursor = next
+        }
+
+        return results
+    }
 
     suspend fun reminder(reminderId: String): Reminder = get("/v2/reminders/$reminderId")
 

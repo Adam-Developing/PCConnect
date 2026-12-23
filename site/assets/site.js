@@ -907,7 +907,487 @@
     const editProfileForm = document.getElementById("edit-profile-form");
     const cancelProfileBtn = document.getElementById("btn-cancel-profile");
     const saveProfileBtn = document.getElementById("btn-save-profile");
+    const remindersCountPill = document.getElementById("reminders-count-pill");
+    const remindersSearchInput = document.getElementById("reminders-search-input");
+    const clearRemindersSearchBtn = document.getElementById("btn-clear-reminders-search");
+    const reminderFilterBtns = document.querySelectorAll("[data-reminder-filter]");
+    const newReminderBtn = document.getElementById("btn-new-reminder");
+    const refreshRemindersBtn = document.getElementById("btn-refresh-reminders");
+    const reminderEditorForm = document.getElementById("reminder-editor-form");
+    const reminderEditorTitle = document.getElementById("reminder-editor-title");
+    const reminderEditIdInput = document.getElementById("reminderEditId");
+    const reminderBodyInput = document.getElementById("reminderBody");
+    const reminderDateInput = document.getElementById("reminderDate");
+    const reminderTimeInput = document.getElementById("reminderTime");
+    const reminderRepeatSelect = document.getElementById("reminderRepeat");
+    const reminderUntilWrap = document.getElementById("reminder-until-wrap");
+    const reminderUntilInput = document.getElementById("reminderUntil");
+    const reminderAllPcsCheckbox = document.getElementById("reminderAllPcs");
+    const reminderDeviceBoxes = document.getElementById("reminder-device-checkboxes");
+    const saveReminderBtn = document.getElementById("btn-save-reminder");
+    const cancelReminderBtn = document.getElementById("btn-cancel-reminder");
     let currentProfile = null;
+    let currentDevices = [];
+    let currentReminders = [];
+    let reminderFilter = "all";
+    let reminderSearch = "";
+    let editingPreviousDeviceIds = null;
+
+    async function fetchAllReminders() {
+      const results = [];
+      const seen = new Set();
+      let cursor = null;
+
+      for (let page = 0; page < 10; page++) {
+        const path = cursor
+          ? "/v2/reminders?limit=200&cursor=" + encodeURIComponent(cursor)
+          : "/v2/reminders?limit=200";
+        const payload = await apiRequest("GET", path, null, { auth: true });
+        const items = Array.isArray(payload) ? payload : (payload && payload.items) || [];
+        if (!items.length) break;
+
+        for (const item of items) {
+          if (item && item.id && !seen.has(item.id)) {
+            seen.add(item.id);
+            results.push(item);
+          }
+        }
+
+        const nextCursor = payload && payload.nextCursor ? String(payload.nextCursor).trim() : "";
+        if (!nextCursor) break;
+        cursor = nextCursor;
+      }
+
+      results.sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
+      return results;
+    }
+
+    function describeWebRrule(rrule) {
+      if (!rrule || !String(rrule).trim()) return "";
+      const parts = String(rrule).toUpperCase().split(";");
+      const kv = {};
+      parts.forEach((part) => {
+        const idx = part.indexOf("=");
+        if (idx > 0) {
+          kv[part.slice(0, idx).trim()] = part.slice(idx + 1).trim();
+        }
+      });
+
+      const freq = kv.FREQ || "";
+      const interval = Math.max(1, parseInt(kv.INTERVAL || "1", 10) || 1);
+      const byDayMap = {
+        MO: "Mon",
+        TU: "Tue",
+        WE: "Wed",
+        TH: "Thu",
+        FR: "Fri",
+        SA: "Sat",
+        SU: "Sun",
+      };
+
+      const unitMap = {
+        HOURLY: ["hour", "hours"],
+        DAILY: ["day", "days"],
+        WEEKLY: ["week", "weeks"],
+        MONTHLY: ["month", "months"],
+        YEARLY: ["year", "years"],
+      };
+      const unit = unitMap[freq];
+      if (!unit) return "Recurring";
+
+      let label = interval === 1 ? "Every " + unit[0] : "Every " + interval + " " + unit[1];
+      if (freq === "WEEKLY" && kv.BYDAY) {
+        const dayNames = kv.BYDAY.split(",")
+          .map((d) => byDayMap[d.trim()] || d.trim())
+          .filter(Boolean);
+        if (dayNames.length) {
+          label += " (" + dayNames.join(", ") + ")";
+        }
+      }
+      return label;
+    }
+
+    function formatWebDue(iso) {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return String(iso || "");
+      return dt.toLocaleString("en-GB", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        year: dt.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined,
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    }
+
+    function isReminderSeriesEnded(reminder) {
+      if (!reminder || !reminder.recurrenceUntil) return false;
+      const until = new Date(reminder.recurrenceUntil).getTime();
+      return !Number.isNaN(until) && until < Date.now();
+    }
+
+    function isReminderDone(reminder) {
+      if (!reminder) return false;
+      return reminder.rrule ? isReminderSeriesEnded(reminder) : Boolean(reminder.isCompleted);
+    }
+
+    function resolveTargetLabel(reminder, deviceLookup) {
+      if (!reminder || !Array.isArray(reminder.deviceIds) || !reminder.deviceIds.length) {
+        return "All PCs";
+      }
+      const names = reminder.deviceIds
+        .map((id) => deviceLookup.get(id))
+        .filter(Boolean);
+      return names.length ? names.join(", ") : reminder.deviceIds.length + " selected PC(s)";
+    }
+
+    function populateDeviceCheckboxes(selectedIds) {
+      if (!reminderDeviceBoxes) return;
+      reminderDeviceBoxes.innerHTML = "";
+      const selectedSet = new Set(Array.isArray(selectedIds) ? selectedIds : []);
+
+      if (!currentDevices.length) {
+        const note = document.createElement("span");
+        note.className = "data-row-meta";
+        note.textContent = "No paired PCs available.";
+        reminderDeviceBoxes.appendChild(note);
+        return;
+      }
+
+      currentDevices.forEach((dev) => {
+        const label = document.createElement("label");
+        label.className = "checkbox-row";
+        label.style.marginBottom = "0";
+        label.style.alignItems = "center";
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = dev.id;
+        cb.style.marginTop = "0";
+        cb.checked = selectedSet.has(dev.id);
+
+        const span = document.createElement("span");
+        span.textContent = dev.displayName;
+
+        label.appendChild(cb);
+        label.appendChild(span);
+        reminderDeviceBoxes.appendChild(label);
+      });
+    }
+
+    function syncEditorVisibility() {
+      if (reminderUntilWrap && reminderRepeatSelect) {
+        reminderUntilWrap.classList.toggle("hidden", !reminderRepeatSelect.value);
+      }
+      if (reminderDeviceBoxes && reminderAllPcsCheckbox) {
+        reminderDeviceBoxes.classList.toggle("hidden", reminderAllPcsCheckbox.checked);
+      }
+    }
+
+    function openReminderEditor(existing) {
+      if (!reminderEditorForm) return;
+      hideAlert(portalAlert);
+
+      if (existing) {
+        if (reminderEditorTitle) reminderEditorTitle.textContent = "Edit Reminder";
+        if (reminderEditIdInput) reminderEditIdInput.value = existing.id;
+        if (reminderBodyInput) reminderBodyInput.value = existing.body || "";
+
+        const due = new Date(existing.dueAt);
+        if (!Number.isNaN(due.getTime())) {
+          const yyyy = due.getFullYear();
+          const mm = String(due.getMonth() + 1).padStart(2, "0");
+          const dd = String(due.getDate()).padStart(2, "0");
+          const hh = String(due.getHours()).padStart(2, "0");
+          const min = String(due.getMinutes()).padStart(2, "0");
+          if (reminderDateInput) reminderDateInput.value = yyyy + "-" + mm + "-" + dd;
+          if (reminderTimeInput) reminderTimeInput.value = hh + ":" + min;
+        }
+
+        const upperRule = String(existing.rrule || "").toUpperCase();
+        if (reminderRepeatSelect) {
+          if (upperRule.includes("FREQ=HOURLY")) reminderRepeatSelect.value = "FREQ=HOURLY";
+          else if (upperRule.includes("FREQ=DAILY")) reminderRepeatSelect.value = "FREQ=DAILY";
+          else if (upperRule.includes("FREQ=WEEKLY")) reminderRepeatSelect.value = "FREQ=WEEKLY";
+          else if (upperRule.includes("FREQ=MONTHLY")) reminderRepeatSelect.value = "FREQ=MONTHLY";
+          else if (upperRule.includes("FREQ=YEARLY")) reminderRepeatSelect.value = "FREQ=YEARLY";
+          else reminderRepeatSelect.value = "";
+        }
+
+        if (reminderUntilInput) {
+          if (existing.recurrenceUntil) {
+            const untilDate = new Date(existing.recurrenceUntil);
+            if (!Number.isNaN(untilDate.getTime())) {
+              const uy = untilDate.getFullYear();
+              const um = String(untilDate.getMonth() + 1).padStart(2, "0");
+              const ud = String(untilDate.getDate()).padStart(2, "0");
+              reminderUntilInput.value = uy + "-" + um + "-" + ud;
+            } else {
+              reminderUntilInput.value = "";
+            }
+          } else {
+            reminderUntilInput.value = "";
+          }
+        }
+
+        editingPreviousDeviceIds = Array.isArray(existing.deviceIds) && existing.deviceIds.length
+          ? existing.deviceIds.slice()
+          : null;
+        if (reminderAllPcsCheckbox) {
+          reminderAllPcsCheckbox.checked = !editingPreviousDeviceIds;
+        }
+        populateDeviceCheckboxes(editingPreviousDeviceIds);
+        if (saveReminderBtn) saveReminderBtn.textContent = "Save Changes";
+      } else {
+        editingPreviousDeviceIds = null;
+        if (reminderEditorTitle) reminderEditorTitle.textContent = "New Reminder";
+        if (reminderEditIdInput) reminderEditIdInput.value = "";
+        if (reminderBodyInput) reminderBodyInput.value = "";
+
+        const nextHour = new Date();
+        nextHour.setHours(nextHour.getHours() + 1, 0, 0, 0);
+        const yyyy = nextHour.getFullYear();
+        const mm = String(nextHour.getMonth() + 1).padStart(2, "0");
+        const dd = String(nextHour.getDate()).padStart(2, "0");
+        const hh = String(nextHour.getHours()).padStart(2, "0");
+        if (reminderDateInput) reminderDateInput.value = yyyy + "-" + mm + "-" + dd;
+        if (reminderTimeInput) reminderTimeInput.value = hh + ":00";
+        if (reminderRepeatSelect) reminderRepeatSelect.value = "";
+        if (reminderUntilInput) reminderUntilInput.value = "";
+        if (reminderAllPcsCheckbox) reminderAllPcsCheckbox.checked = true;
+        populateDeviceCheckboxes([]);
+        if (saveReminderBtn) saveReminderBtn.textContent = "Save Reminder";
+      }
+
+      syncEditorVisibility();
+      reminderEditorForm.classList.remove("hidden");
+      if (reminderBodyInput) reminderBodyInput.focus();
+    }
+
+    function closeReminderEditor() {
+      if (!reminderEditorForm) return;
+      reminderEditorForm.classList.add("hidden");
+      if (reminderEditIdInput) reminderEditIdInput.value = "";
+      editingPreviousDeviceIds = null;
+    }
+
+    function renderReminders() {
+      const container = document.getElementById("account-reminders-list");
+      if (!container) return;
+
+      const deviceLookup = new Map();
+      currentDevices.forEach((dev) => {
+        if (dev && dev.id) {
+          deviceLookup.set(dev.id, dev.displayName);
+        }
+      });
+
+      const tokens = String(reminderSearch || "")
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean);
+
+      const filtered = currentReminders.filter((reminder) => {
+        const isRecurring = Boolean(reminder.rrule && String(reminder.rrule).trim());
+        const done = isReminderDone(reminder);
+        const dueMs = new Date(reminder.dueAt).getTime();
+        const isOverdue = !isRecurring && !done && !Number.isNaN(dueMs) && dueMs < Date.now();
+
+        if (reminderFilter === "active" && done) return false;
+        if (reminderFilter === "recurring" && !isRecurring) return false;
+        if (reminderFilter === "completed" && !done) return false;
+
+        if (!tokens.length) return true;
+
+        const targetLabel = resolveTargetLabel(reminder, deviceLookup);
+        const repeatLabel = describeWebRrule(reminder.rrule);
+        const dueLabel = formatWebDue(reminder.dueAt);
+        const statusTokens = [
+          done ? "done completed" : "active scheduled",
+          isRecurring ? "recurring" : "one-time",
+          isOverdue ? "overdue" : "",
+        ].join(" ");
+
+        const haystack = [
+          reminder.body || "",
+          targetLabel,
+          repeatLabel,
+          dueLabel,
+          statusTokens,
+        ]
+          .join(" ")
+          .toLowerCase();
+
+        return tokens.every((token) => haystack.includes(token));
+      });
+
+      if (remindersCountPill) {
+        if (tokens.length || reminderFilter !== "all") {
+          remindersCountPill.textContent = filtered.length + " of " + currentReminders.length;
+        } else {
+          remindersCountPill.textContent = String(currentReminders.length);
+        }
+      }
+
+      if (clearRemindersSearchBtn) {
+        clearRemindersSearchBtn.classList.toggle("hidden", !reminderSearch);
+      }
+
+      container.innerHTML = "";
+      if (!filtered.length) {
+        const emptyWrap = document.createElement("div");
+        emptyWrap.style.padding = "18px 8px";
+        emptyWrap.style.textAlign = "center";
+
+        const msg = document.createElement("p");
+        msg.style.margin = "0 0 8px";
+        msg.style.color = "var(--ink-muted)";
+        if (!currentReminders.length) {
+          msg.textContent = "No reminders yet. Click \"+ New Reminder\" to create one.";
+        } else if (tokens.length) {
+          msg.textContent = "No reminders match \"" + reminderSearch.trim() + "\".";
+        } else {
+          msg.textContent = "No reminders match this filter.";
+        }
+        emptyWrap.appendChild(msg);
+
+        if (tokens.length || reminderFilter !== "all") {
+          const resetBtn = document.createElement("button");
+          resetBtn.type = "button";
+          resetBtn.className = "btn btn-secondary btn-sm";
+          resetBtn.textContent = tokens.length ? "Clear Search" : "Show All";
+          resetBtn.addEventListener("click", function () {
+            reminderSearch = "";
+            if (remindersSearchInput) remindersSearchInput.value = "";
+            if (!tokens.length) {
+              reminderFilter = "all";
+              reminderFilterBtns.forEach((b) => {
+                b.classList.toggle("active", b.getAttribute("data-reminder-filter") === "all");
+              });
+            }
+            renderReminders();
+          });
+          emptyWrap.appendChild(resetBtn);
+        }
+
+        container.appendChild(emptyWrap);
+        return;
+      }
+
+      filtered.forEach((reminder) => {
+        const isRecurring = Boolean(reminder.rrule && String(reminder.rrule).trim());
+        const done = isReminderDone(reminder);
+        const dueMs = new Date(reminder.dueAt).getTime();
+        const isOverdue = !isRecurring && !done && !Number.isNaN(dueMs) && dueMs < Date.now();
+        const repeatLabel = describeWebRrule(reminder.rrule);
+        const targetLabel = resolveTargetLabel(reminder, deviceLookup);
+
+        const row = document.createElement("div");
+        row.className = "data-row reminder-item-row";
+
+        const left = document.createElement("div");
+        left.style.flex = "1 1 260px";
+        left.style.minWidth = "0";
+
+        const bodyEl = document.createElement("div");
+        bodyEl.className = "reminder-item-body" + (done ? " is-completed" : "");
+        bodyEl.textContent = reminder.body || "(Empty reminder)";
+
+        const meta = document.createElement("div");
+        meta.className = "data-row-meta";
+        meta.style.marginTop = "3px";
+        meta.textContent = formatWebDue(reminder.dueAt) + (repeatLabel ? " · " + repeatLabel : "") + " · " + targetLabel;
+
+        const badges = document.createElement("div");
+        badges.className = "reminder-item-badges";
+
+        const statusPill = document.createElement("span");
+        if (done) {
+          statusPill.className = "pill pill-online";
+          statusPill.textContent = isRecurring ? "Ended" : "Completed";
+        } else if (isOverdue) {
+          statusPill.className = "pill pill-warn";
+          statusPill.textContent = "Overdue";
+        } else {
+          statusPill.className = "pill pill-primary";
+          statusPill.textContent = isRecurring ? "Recurring" : "Scheduled";
+        }
+        badges.appendChild(statusPill);
+
+        left.appendChild(bodyEl);
+        left.appendChild(meta);
+        left.appendChild(badges);
+
+        const actions = document.createElement("div");
+        actions.className = "reminder-item-actions";
+
+        if (!isRecurring) {
+          const toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "btn btn-secondary btn-sm";
+          toggleBtn.textContent = done ? "Reopen" : "Complete";
+          toggleBtn.addEventListener("click", async function () {
+            hideAlert(portalAlert);
+            toggleBtn.disabled = true;
+            try {
+              const updated = await apiRequest(
+                "POST",
+                "/v2/reminders/" + encodeURIComponent(reminder.id) + "/complete",
+                { completed: !done },
+                { auth: true }
+              );
+              currentReminders = currentReminders.map((r) => (r.id === reminder.id ? updated : r));
+              renderReminders();
+            } catch (err) {
+              showAlert(portalAlert, "error", err.message);
+            } finally {
+              toggleBtn.disabled = false;
+            }
+          });
+          actions.appendChild(toggleBtn);
+        }
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-secondary btn-sm";
+        editBtn.textContent = "Edit";
+        editBtn.addEventListener("click", function () {
+          openReminderEditor(reminder);
+        });
+        actions.appendChild(editBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-danger btn-sm";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async function () {
+          if (!window.confirm("Delete reminder \"" + (reminder.body || "") + "\"?")) return;
+          hideAlert(portalAlert);
+          delBtn.disabled = true;
+          try {
+            await apiRequest(
+              "DELETE",
+              "/v2/reminders/" + encodeURIComponent(reminder.id),
+              null,
+              { auth: true }
+            );
+            currentReminders = await fetchAllReminders();
+            renderReminders();
+            showAlert(portalAlert, "success", "Reminder deleted.");
+          } catch (err) {
+            showAlert(portalAlert, "error", err.message);
+          } finally {
+            delBtn.disabled = false;
+          }
+        });
+        actions.appendChild(delBtn);
+
+        row.appendChild(left);
+        row.appendChild(actions);
+        container.appendChild(row);
+      });
+    }
 
     async function refreshPortal() {
       const session = loadSession();
@@ -919,13 +1399,16 @@
       }
 
       try {
-        const [profile, devicesPage, sessionsPage] = await Promise.all([
+        const [profile, devicesPage, sessionsPage, remindersList] = await Promise.all([
           apiRequest("GET", "/v2/account/profile", null, { auth: true }),
           apiRequest("GET", "/v2/devices", null, { auth: true }),
           apiRequest("GET", "/v2/account/sessions", null, { auth: true }),
+          fetchAllReminders().catch(() => []),
         ]);
 
         currentProfile = profile;
+        currentDevices = Array.isArray(devicesPage) ? devicesPage : devicesPage.items || [];
+        currentReminders = Array.isArray(remindersList) ? remindersList : [];
         loginView.classList.add("hidden");
         portalView.classList.remove("hidden");
         renderHeader();
@@ -943,8 +1426,9 @@
           resendVerifyBtn.classList.toggle("hidden", Boolean(profile.isEmailVerified));
         }
 
-        renderDevices(Array.isArray(devicesPage) ? devicesPage : devicesPage.items || []);
+        renderDevices(currentDevices);
         renderSessions((sessionsPage && sessionsPage.items) || []);
+        renderReminders();
       } catch {
         clearSession();
         loginView.classList.remove("hidden");
@@ -1299,6 +1783,165 @@
           );
         } catch (err) {
           showAlert(portalAlert, "error", err.message);
+        }
+      });
+    }
+
+    if (remindersSearchInput) {
+      remindersSearchInput.addEventListener("input", function () {
+        reminderSearch = remindersSearchInput.value || "";
+        renderReminders();
+      });
+      remindersSearchInput.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && remindersSearchInput.value) {
+          e.preventDefault();
+          reminderSearch = "";
+          remindersSearchInput.value = "";
+          renderReminders();
+        }
+      });
+    }
+
+    if (clearRemindersSearchBtn) {
+      clearRemindersSearchBtn.addEventListener("click", function () {
+        reminderSearch = "";
+        if (remindersSearchInput) {
+          remindersSearchInput.value = "";
+          remindersSearchInput.focus();
+        }
+        renderReminders();
+      });
+    }
+
+    reminderFilterBtns.forEach((btn) => {
+      btn.addEventListener("click", function () {
+        reminderFilter = btn.getAttribute("data-reminder-filter") || "all";
+        reminderFilterBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        renderReminders();
+      });
+    });
+
+    if (newReminderBtn) {
+      newReminderBtn.addEventListener("click", function () {
+        openReminderEditor(null);
+      });
+    }
+
+    if (refreshRemindersBtn) {
+      refreshRemindersBtn.addEventListener("click", async function () {
+        hideAlert(portalAlert);
+        refreshRemindersBtn.disabled = true;
+        refreshRemindersBtn.textContent = "Refreshing...";
+        try {
+          currentReminders = await fetchAllReminders();
+          renderReminders();
+        } catch (err) {
+          showAlert(portalAlert, "error", err.message);
+        } finally {
+          refreshRemindersBtn.disabled = false;
+          refreshRemindersBtn.textContent = "Refresh";
+        }
+      });
+    }
+
+    if (reminderRepeatSelect) {
+      reminderRepeatSelect.addEventListener("change", syncEditorVisibility);
+    }
+
+    if (reminderAllPcsCheckbox) {
+      reminderAllPcsCheckbox.addEventListener("change", syncEditorVisibility);
+    }
+
+    if (cancelReminderBtn) {
+      cancelReminderBtn.addEventListener("click", closeReminderEditor);
+    }
+
+    if (reminderEditorForm) {
+      reminderEditorForm.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        hideAlert(portalAlert);
+
+        const editId = reminderEditIdInput ? reminderEditIdInput.value.trim() : "";
+        const body = reminderBodyInput ? reminderBodyInput.value.trim() : "";
+        const dateVal = reminderDateInput ? reminderDateInput.value : "";
+        const timeVal = reminderTimeInput ? reminderTimeInput.value : "";
+        const rruleVal = reminderRepeatSelect ? reminderRepeatSelect.value : "";
+        const untilVal = reminderUntilInput ? reminderUntilInput.value : "";
+
+        if (!body) {
+          showAlert(portalAlert, "error", "Please enter a reminder message.");
+          return;
+        }
+        if (!dateVal || !timeVal) {
+          showAlert(portalAlert, "error", "Please select a date and time.");
+          return;
+        }
+
+        const localDue = new Date(dateVal + "T" + timeVal + ":00");
+        if (Number.isNaN(localDue.getTime())) {
+          showAlert(portalAlert, "error", "Please enter a valid date and time.");
+          return;
+        }
+
+        let recurrenceUntil = null;
+        if (rruleVal && untilVal) {
+          const untilDt = new Date(untilVal + "T23:59:59");
+          if (!Number.isNaN(untilDt.getTime())) {
+            recurrenceUntil = untilDt.toISOString();
+          }
+        }
+
+        let deviceIds = null;
+        if (reminderAllPcsCheckbox && !reminderAllPcsCheckbox.checked && reminderDeviceBoxes) {
+          deviceIds = Array.from(reminderDeviceBoxes.querySelectorAll('input[type="checkbox"]:checked'))
+            .map((cb) => cb.value)
+            .filter(Boolean);
+          if (!deviceIds.length) {
+            showAlert(portalAlert, "error", "Select at least one PC or choose All PCs.");
+            return;
+          }
+        }
+
+        if (saveReminderBtn) {
+          saveReminderBtn.disabled = true;
+          saveReminderBtn.textContent = "Saving...";
+        }
+
+        try {
+          if (editId) {
+            const payload = {
+              body,
+              dueAt: localDue.toISOString(),
+              timezone: detectTimezone(),
+              rrule: rruleVal || "",
+              recurrenceUntil,
+              deviceIds,
+              clearDeviceIds: deviceIds === null && editingPreviousDeviceIds ? true : undefined,
+            };
+            await apiRequest("PATCH", "/v2/reminders/" + encodeURIComponent(editId), payload, { auth: true });
+            showAlert(portalAlert, "success", "Reminder updated.");
+          } else {
+            const payload = {
+              body,
+              dueAt: localDue.toISOString(),
+              timezone: detectTimezone(),
+              rrule: rruleVal || null,
+              recurrenceUntil,
+              deviceIds,
+            };
+            await apiRequest("POST", "/v2/reminders", payload, { auth: true });
+            showAlert(portalAlert, "success", "Reminder created.");
+          }
+          closeReminderEditor();
+          currentReminders = await fetchAllReminders();
+          renderReminders();
+        } catch (err) {
+          showAlert(portalAlert, "error", err.message);
+        } finally {
+          if (saveReminderBtn) {
+            saveReminderBtn.disabled = false;
+            saveReminderBtn.textContent = editId ? "Save Changes" : "Save Reminder";
+          }
         }
       });
     }

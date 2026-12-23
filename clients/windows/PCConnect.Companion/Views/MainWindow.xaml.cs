@@ -76,7 +76,14 @@ public partial class MainWindow : Window
                      DataContext is ShellViewModel { Page: CompanionPage.Reminders } remindersShell)
             {
                 EndCalendarDrag();
-                remindersShell.Reminders.ClearSelectionCommand.Execute(null);
+                if (remindersShell.Reminders.HasSearchQuery)
+                {
+                    remindersShell.Reminders.ClearSearchCommand.Execute(null);
+                }
+                else
+                {
+                    remindersShell.Reminders.ClearSelectionCommand.Execute(null);
+                }
                 e.Handled = true;
             }
             else if (e.Key == Key.Escape &&
@@ -105,13 +112,7 @@ public partial class MainWindow : Window
         };
 
         PreviewMouseDown += OnWindowPreviewMouseDown;
-        PreviewMouseWheel += (_, _) =>
-        {
-            if (DataContext is ShellViewModel { IsAccountMenuOpen: true } shell)
-            {
-                shell.IsAccountMenuOpen = false;
-            }
-        };
+        PreviewMouseWheel += OnWindowPreviewMouseWheel;
     }
 
     private void OnWindowPreviewMouseDown(object sender, MouseButtonEventArgs e)
@@ -532,17 +533,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnRemindersPreviewMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        if (e.Delta < 0 && RemindersScrollViewer.VerticalOffset >= RemindersScrollViewer.ScrollableHeight - 5)
-        {
-            if (DataContext is ShellViewModel shell && shell.Reminders.HasMoreRows)
-            {
-                shell.Reminders.LoadMoreRowsCommand.Execute(null);
-            }
-        }
-    }
-
     private bool _isPasswordRevealed;
 
     private void OnSignInClick(object sender, RoutedEventArgs e) => SignIn();
@@ -897,20 +887,181 @@ public partial class MainWindow : Window
         CloseEventDetailModal();
     }
 
-    private void OnDayColumnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    private void OnWindowPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (sender is DependencyObject d)
+        if (DataContext is ShellViewModel { IsAccountMenuOpen: true } shellMenu)
         {
-            var sv = FindVisualChild<ScrollViewer>(d);
-            if (sv is not null && sv.ScrollableHeight > 0)
+            shellMenu.IsAccountMenuOpen = false;
+        }
+
+        if (e.Handled || e.Delta == 0)
+        {
+            return;
+        }
+
+        var origin = ResolveVisualSource(e.OriginalSource as DependencyObject);
+        if (origin is null)
+        {
+            return;
+        }
+
+        // Preserve wheel-to-spin-time on Hour/Minute inputs and wheel-to-switch-month on Calendar
+        if (FindVisualAncestor<TimePickerBox>(origin) is not null ||
+            IsElementOrChildOf(origin, CalendarColumnPanel))
+        {
+            return;
+        }
+
+        var passedScrollableAtBoundary = false;
+        DependencyObject? current = origin;
+
+        while (current is not null)
+        {
+            if (current is ScrollViewer sv && IsUsableVerticalScrollViewer(sv))
             {
-                var step = 48.0;
-                var target = e.Delta > 0 ? sv.VerticalOffset - step : sv.VerticalOffset + step;
-                target = Math.Clamp(target, 0, sv.ScrollableHeight);
-                sv.ScrollToVerticalOffset(target);
+                if (TryScrollViewerInDirection(sv, e.Delta, ref passedScrollableAtBoundary))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (!passedScrollableAtBoundary &&
+                     IsScrollContainerRegion(current) &&
+                     FindActiveScrollViewer(current) is { } regionSv)
+            {
+                // Covers hovering over card headers, padding, or item gaps inside a scrollable card/box
+                if (TryScrollViewerInDirection(regionSv, e.Delta, ref passedScrollableAtBoundary))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            // Never leak wheel events out of a modal overlay onto the dimmed page underneath
+            if (current == EventDetailOverlay || current == DeviceActivityModalOverlay)
+            {
                 e.Handled = true;
+                return;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        if (passedScrollableAtBoundary)
+        {
+            e.Handled = true;
+        }
+    }
+
+    private bool TryScrollViewerInDirection(ScrollViewer sv, int delta, ref bool passedScrollableAtBoundary)
+    {
+        // Trigger lazy-load pagination when wheeling down at the bottom of Reminders list
+        if (sv == RemindersScrollViewer &&
+            delta < 0 &&
+            sv.VerticalOffset >= sv.ScrollableHeight - 80 &&
+            DataContext is ShellViewModel { Reminders.HasMoreRows: true } shell)
+        {
+            shell.Reminders.LoadMoreRowsCommand.Execute(null);
+            sv.UpdateLayout();
+        }
+
+        if (sv.ScrollableHeight <= 0.5)
+        {
+            return false;
+        }
+
+        var canScroll = delta > 0
+            ? sv.VerticalOffset > 0.5
+            : sv.VerticalOffset < sv.ScrollableHeight - 0.5;
+
+        if (!canScroll)
+        {
+            passedScrollableAtBoundary = true;
+            return false;
+        }
+
+        ScrollVertically(sv, delta);
+        return true;
+    }
+
+    private static void ScrollVertically(ScrollViewer sv, int delta)
+    {
+        if (sv.CanContentScroll)
+        {
+            var wheelLines = Math.Max(1, SystemParameters.WheelScrollLines);
+            var notches = Math.Max(1, Math.Abs(delta) / Mouse.MouseWheelDeltaForOneLine);
+            var steps = wheelLines * notches;
+            for (var i = 0; i < steps; i++)
+            {
+                if (delta > 0)
+                {
+                    sv.LineUp();
+                }
+                else
+                {
+                    sv.LineDown();
+                }
             }
         }
+        else
+        {
+            var notches = (double)delta / Mouse.MouseWheelDeltaForOneLine;
+            var step = 48.0 * notches;
+            var target = Math.Clamp(sv.VerticalOffset - step, 0.0, sv.ScrollableHeight);
+            sv.ScrollToVerticalOffset(target);
+        }
+    }
+
+    private static bool IsUsableVerticalScrollViewer(ScrollViewer sv) =>
+        sv.IsVisible &&
+        sv.VerticalScrollBarVisibility is ScrollBarVisibility.Auto or ScrollBarVisibility.Visible;
+
+    private bool IsScrollContainerRegion(DependencyObject element) =>
+        element == TodayCardBorder ||
+        element == OccurrencesTrackBorder ||
+        element == OccurrencesSectionPanel ||
+        element == EventDetailCard ||
+        element == DeviceActivityModalOverlay ||
+        element is FrameworkElement { Name: "Col" };
+
+    private static DependencyObject? ResolveVisualSource(DependencyObject? source)
+    {
+        while (source is not null and not Visual and not System.Windows.Media.Media3D.Visual3D)
+        {
+            source = LogicalTreeHelper.GetParent(source);
+        }
+        return source;
+    }
+
+    private static T? FindVisualAncestor<T>(DependencyObject? current) where T : DependencyObject
+    {
+        while (current is not null)
+        {
+            if (current is T match)
+            {
+                return match;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    private static ScrollViewer? FindActiveScrollViewer(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is ScrollViewer sv && IsUsableVerticalScrollViewer(sv) && sv.ScrollableHeight > 0.5)
+            {
+                return sv;
+            }
+            var descendant = FindActiveScrollViewer(child);
+            if (descendant is not null)
+            {
+                return descendant;
+            }
+        }
+        return null;
     }
 
     private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject

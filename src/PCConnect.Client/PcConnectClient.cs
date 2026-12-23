@@ -371,6 +371,48 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
     public async Task<IReadOnlyList<ReminderResponse>> ListRemindersAsync(int limit = 50, CancellationToken ct = default) =>
         (await SendAsync<Page<ReminderResponse>>(HttpMethod.Get, $"/v2/reminders?limit={limit}", null, true, ct))?.Items ?? [];
 
+    public async Task<IReadOnlyList<ReminderResponse>> ListAllRemindersAsync(
+        int pageSize = 200,
+        int maxPages = 10,
+        CancellationToken ct = default)
+    {
+        var take = Math.Clamp(pageSize <= 0 ? 200 : pageSize, 1, 200);
+        var limitPages = Math.Max(1, maxPages);
+        var results = new List<ReminderResponse>();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        string? cursor = null;
+
+        for (var pageIndex = 0; pageIndex < limitPages; pageIndex++)
+        {
+            var path = string.IsNullOrWhiteSpace(cursor)
+                ? $"/v2/reminders?limit={take}"
+                : $"/v2/reminders?limit={take}&cursor={Uri.EscapeDataString(cursor)}";
+
+            var page = await SendAsync<Page<ReminderResponse>>(HttpMethod.Get, path, null, true, ct);
+            if (page is null || page.Items.Count == 0)
+            {
+                break;
+            }
+
+            foreach (var item in page.Items)
+            {
+                if (seenIds.Add(item.Id))
+                {
+                    results.Add(item);
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(page.NextCursor))
+            {
+                break;
+            }
+
+            cursor = page.NextCursor;
+        }
+
+        return results;
+    }
+
     public Task<ReminderResponse?> CreateReminderAsync(CreateReminderRequest request, CancellationToken ct = default) =>
         SendAsync<ReminderResponse>(HttpMethod.Post, "/v2/reminders", request, true, ct);
 

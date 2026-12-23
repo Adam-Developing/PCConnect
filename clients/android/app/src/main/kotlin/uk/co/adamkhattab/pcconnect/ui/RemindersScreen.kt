@@ -39,8 +39,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -96,6 +98,56 @@ internal fun Reminder.hasHitEndDate(now: Instant = Instant.now()): Boolean =
 internal fun Reminder.isActiveReminder(now: Instant = Instant.now()): Boolean =
     if (rrule.isNullOrBlank()) !isCompleted else !hasHitEndDate(now)
 
+internal fun filterRemindersByQuery(
+    reminders: List<Reminder>,
+    query: String,
+    devices: List<Device>,
+    is24Hour: Boolean = true,
+    zone: ZoneId = ZoneId.systemDefault(),
+    now: Instant = Instant.now(),
+): List<Reminder> {
+    val tokens = query.trim().lowercase(Locale.getDefault()).split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return reminders
+
+    val deviceNamesById = devices.associate { it.id to it.displayName }
+
+    return reminders.filter { reminder ->
+        val isRecurring = !reminder.rrule.isNullOrBlank()
+        val isActive = reminder.isActiveReminder(now)
+        val isOverdue = !isRecurring && !reminder.isCompleted && runCatching {
+            Instant.parse(reminder.dueAt).isBefore(now)
+        }.getOrDefault(false)
+
+        val targetsText = if (reminder.deviceIds.isNullOrEmpty()) {
+            "all pcs"
+        } else {
+            reminder.deviceIds.mapNotNull { deviceNamesById[it] }.joinToString(" ")
+        }
+
+        val recurrenceText = listOfNotNull(
+            describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour),
+            describeRrule(reminder.rrule),
+        ).joinToString(" ")
+
+        val statusText = buildString {
+            if (!isActive) append("done completed ") else append("active ")
+            if (isRecurring) append("recurring ")
+            if (isOverdue) append("overdue ")
+        }
+
+        val haystack = listOf(
+            reminder.body,
+            recurrenceText,
+            targetsText,
+            AppViewModel.formatInstant(reminder.dueAt, is24Hour = is24Hour, zone = zone),
+            AppViewModel.formatDay(reminder.dueAt, zone = zone),
+            statusText,
+        ).joinToString(" ").lowercase(Locale.getDefault())
+
+        tokens.all { token -> haystack.contains(token) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemindersScreen(
@@ -111,6 +163,17 @@ fun RemindersScreen(
     var inspectingId by remember { mutableStateOf<String?>(null) }
     val inspecting = inspectingId?.let { id -> state.reminders.firstOrNull { it.id == id } }
     var viewTab by remember { mutableStateOf(RemindersViewTab.List) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val is24Hour = rememberIs24HourFormat()
+
+    val filteredReminders = remember(state.reminders, searchQuery, state.devices, is24Hour) {
+        filterRemindersByQuery(
+            reminders = state.reminders,
+            query = searchQuery,
+            devices = state.devices,
+            is24Hour = is24Hour,
+        )
+    }
 
     PullToRefreshBox(
         isRefreshing = state.isLoading,
@@ -133,18 +196,59 @@ fun RemindersScreen(
                         )
                     }
 
+                    if (state.reminders.isNotEmpty()) {
+                        ReminderSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            onClear = { searchQuery = "" },
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                        )
+                    }
+
                     if (state.reminders.isEmpty()) {
                         NothingScheduled(Modifier.fillMaxSize())
                     } else if (viewTab == RemindersViewTab.List) {
-                        RemindersListView(
-                            reminders = state.reminders,
-                            onToggle = onToggle,
-                            onInspect = { inspectingId = it.id },
-                            onEdit = onEdit,
-                        )
+                        if (searchQuery.isNotBlank() && filteredReminders.isEmpty()) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 24.dp, vertical = 40.dp),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                                PcCard(Modifier.fillMaxWidth()) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        PcIcon(PcIcons.Search, null, size = 28.dp, tint = PcColors.InkDisabled)
+                                        Text(
+                                            "No reminders matching \"${searchQuery.trim()}\"",
+                                            color = PcColors.InkSoft,
+                                            style = PcType.BodySmall,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        TextButton(onClick = { searchQuery = "" }) {
+                                            Text("Clear search", color = PcColors.Primary, style = PcType.BodyStrong)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            RemindersListView(
+                                reminders = filteredReminders,
+                                isSearching = searchQuery.isNotBlank(),
+                                onToggle = onToggle,
+                                onInspect = { inspectingId = it.id },
+                                onEdit = onEdit,
+                            )
+                        }
                     } else {
                         RemindersCalendarView(
-                            reminders = state.reminders,
+                            reminders = filteredReminders,
+                            isSearching = searchQuery.isNotBlank(),
                             onToggle = onToggle,
                             onInspect = { inspectingId = it.id },
                             onEdit = onEdit,
@@ -207,8 +311,59 @@ fun RemindersScreen(
 }
 
 @Composable
+private fun ReminderSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .clip(PcShapes.Control)
+            .background(PcColors.Surface)
+            .border(1.dp, PcColors.Border, PcShapes.Control)
+            .padding(start = 12.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PcIcon(PcIcons.Search, null, size = 18.dp, tint = PcColors.InkFaint)
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (query.isEmpty()) {
+                Text(
+                    "Search reminders...",
+                    color = PcColors.InkFaint,
+                    style = PcType.BodySmall.copy(fontSize = 14.sp),
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = PcType.BodySmall.copy(color = PcColors.Ink, fontSize = 14.sp),
+                cursorBrush = SolidColor(PcColors.Primary),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.size(30.dp),
+            ) {
+                PcIcon(PcIcons.Close, "Clear search", size = 16.dp, tint = PcColors.InkSoft)
+            }
+        }
+    }
+}
+
+@Composable
 private fun RemindersListView(
     reminders: List<Reminder>,
+    isSearching: Boolean = false,
     onToggle: (Reminder) -> Unit,
     onInspect: (Reminder) -> Unit,
     onEdit: (Reminder) -> Unit,
@@ -235,6 +390,17 @@ private fun RemindersListView(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
+        if (isSearching) {
+            item {
+                Text(
+                    if (reminders.size == 1) "1 matching reminder" else "${reminders.size} matching reminders",
+                    color = PcColors.InkSoft,
+                    style = PcType.Caption.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        }
+
         if (today.isNotEmpty()) {
             item {
                 ReminderGroup(
@@ -321,6 +487,7 @@ private enum class CalendarViewMode {
 @Composable
 private fun RemindersCalendarView(
     reminders: List<Reminder>,
+    isSearching: Boolean = false,
     onToggle: (Reminder) -> Unit,
     onInspect: (Reminder) -> Unit,
     onEdit: (Reminder) -> Unit,
@@ -771,7 +938,11 @@ private fun RemindersCalendarView(
                         Modifier.padding(24.dp).fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("No reminders scheduled", color = PcColors.InkSoft, style = PcType.BodySmall)
+                        Text(
+                            if (isSearching) "No matching reminders" else "No reminders scheduled",
+                            color = PcColors.InkSoft,
+                            style = PcType.BodySmall,
+                        )
                     }
                 }
             } else {

@@ -4,11 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>My Account - PCConnect</title>
-  <meta name="description" content="Sign in to manage your PCConnect profile, paired PCs, signed-in devices, password, data download, and account deletion." />
+  <meta name="description" content="Sign in to view and search your reminders, manage your PCConnect profile, paired PCs, signed-in devices, password, data download, and account deletion." />
   <link rel="icon" href="./assets/logo.png" type="image/png" />
   <link rel="manifest" href="./site.webmanifest" />
-  <link rel="stylesheet" href="./assets/site.css?v=11" />
-  <script src="./assets/site.js?v=11" defer></script>
+  <link rel="stylesheet" href="./assets/site.css?v=12" />
+  <script src="./assets/site.js?v=12" defer></script>
 </head>
 <body data-page="account">
   <header class="site-header" id="site-header"></header>
@@ -20,7 +20,7 @@
           <span>Account Portal</span>
         </div>
         <h1>My Account</h1>
-        <p>Sign in to view your computers, manage signed-in devices, change your password, download your data, or delete your account.</p>
+        <p>Sign in to view, search, and manage your reminders, paired computers, signed-in devices, password, data download, or account deletion.</p>
       </div>
     </section>
 
@@ -108,6 +108,87 @@
                 <button type="button" id="btn-cancel-profile" class="btn btn-secondary btn-sm">Cancel</button>
               </div>
             </form>
+          </div>
+
+          <div class="card" id="account-reminders-card">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
+              <div>
+                <span class="section-eyebrow" style="margin-bottom:6px;">Reminders</span>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <h2 style="margin:0;font-size:1.2rem;">My Reminders</h2>
+                  <span class="pill pill-primary" id="reminders-count-pill">0</span>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" id="btn-new-reminder" class="btn btn-primary btn-sm">+ New Reminder</button>
+                <button type="button" id="btn-refresh-reminders" class="btn btn-secondary btn-sm">Refresh</button>
+              </div>
+            </div>
+
+            <form id="reminder-editor-form" class="reminder-editor-box hidden" novalidate>
+              <input type="hidden" id="reminderEditId" value="" />
+              <div class="field" style="margin-bottom:12px;">
+                <label for="reminderBody" id="reminder-editor-title">New Reminder</label>
+                <textarea id="reminderBody" rows="2" maxlength="2000" required placeholder="What should it say?"></textarea>
+              </div>
+              <div class="field-grid-2">
+                <div class="field" style="margin-bottom:12px;">
+                  <label for="reminderDate">Date</label>
+                  <input type="date" id="reminderDate" required />
+                </div>
+                <div class="field" style="margin-bottom:12px;">
+                  <label for="reminderTime">Time</label>
+                  <input type="time" id="reminderTime" required />
+                </div>
+              </div>
+              <div class="field-grid-2">
+                <div class="field" style="margin-bottom:12px;">
+                  <label for="reminderRepeat">Repeat</label>
+                  <select id="reminderRepeat">
+                    <option value="">Does not repeat</option>
+                    <option value="FREQ=HOURLY">Hourly</option>
+                    <option value="FREQ=DAILY">Daily</option>
+                    <option value="FREQ=WEEKLY">Weekly</option>
+                    <option value="FREQ=MONTHLY">Monthly</option>
+                    <option value="FREQ=YEARLY">Yearly</option>
+                  </select>
+                </div>
+                <div class="field hidden" id="reminder-until-wrap" style="margin-bottom:12px;">
+                  <label for="reminderUntil">Ends On (optional)</label>
+                  <input type="date" id="reminderUntil" />
+                </div>
+              </div>
+              <div class="field" id="reminder-targets-wrap" style="margin-bottom:14px;">
+                <label>Show On</label>
+                <label class="checkbox-row" style="margin-bottom:6px;align-items:center;">
+                  <input type="checkbox" id="reminderAllPcs" checked style="margin-top:0;" />
+                  <span>All PCs on this account</span>
+                </label>
+                <div id="reminder-device-checkboxes" class="reminder-device-grid hidden"></div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="submit" id="btn-save-reminder" class="btn btn-primary btn-sm">Save Reminder</button>
+                <button type="button" id="btn-cancel-reminder" class="btn btn-secondary btn-sm">Cancel</button>
+              </div>
+            </form>
+
+            <div class="reminders-toolbar">
+              <div class="search-input-wrap">
+                <svg class="search-input-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="search" id="reminders-search-input" placeholder="Search reminders by text, PC, repeat, or date..." autocomplete="off" aria-label="Search reminders" />
+                <button type="button" id="btn-clear-reminders-search" class="search-clear-btn hidden" aria-label="Clear search" title="Clear search">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+              <div class="filter-pills" role="group" aria-label="Filter reminders">
+                <button type="button" class="filter-pill active" data-reminder-filter="all">All</button>
+                <button type="button" class="filter-pill" data-reminder-filter="active">Active</button>
+                <button type="button" class="filter-pill" data-reminder-filter="recurring">Recurring</button>
+                <button type="button" class="filter-pill" data-reminder-filter="completed">Completed</button>
+              </div>
+            </div>
+
+            <div id="account-reminders-list" class="data-list reminders-scroll-list"></div>
           </div>
 
           <div class="grid-2">
