@@ -6,12 +6,42 @@
         FontFamily="{StaticResource Sans}"
         Title="PCConnect reminder">
 
-  <!-- The transparent full-screen reminder.
-       This is the one v3-only feature the six abandoned Wails branches were
-       chasing (06 §2.1). WPF does per-pixel alpha natively, so it needs no
-       framework upgrade and no borderless-window workaround. -->
+  <Window.Resources>
+    <Style x:Key="AlertSnoozeMenuItemStyle" TargetType="{x:Type MenuItem}">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="#F8FAFC" />
+      <Setter Property="FontFamily" Value="{StaticResource Sans}" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Padding" Value="12,8" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="{x:Type MenuItem}">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                    CornerRadius="6" Padding="{TemplateBinding Padding}"
+                    Margin="2,1">
+              <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#334155" />
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <!-- The transparent full-screen reminder overlay.
+       Supports both Single-Reminder Mode (1 due reminder) and Multi-Reminder
+       Catch-Up List Mode (2+ missed or simultaneous reminders on 1 screen). -->
   <Grid x:Name="RootGrid" Background="#8C0F172A" Opacity="0">
-    <Border x:Name="Card" Width="640" MaxWidth="640" Margin="32" VerticalAlignment="Center" HorizontalAlignment="Center"
+    <Border x:Name="Card" Width="680" MaxWidth="680" Margin="32" VerticalAlignment="Center" HorizontalAlignment="Center"
             CornerRadius="16" Padding="40,36,40,32" Background="#0B1120"
             RenderTransformOrigin="0.5,0.5">
       <Border.RenderTransform>
@@ -22,6 +52,7 @@
       </Border.Effect>
 
       <StackPanel>
+        <!-- Shared Header -->
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
@@ -31,6 +62,12 @@
             <TextBlock x:Name="EyebrowText"
                        FontFamily="{StaticResource MonoFont}" FontSize="12"
                        Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,2,10,2" />
+            <Border x:Name="CountBadge" Background="#263B82F6" BorderBrush="#3B82F6"
+                    BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,2,8,2"
+                    VerticalAlignment="Center" Visibility="Collapsed">
+              <TextBlock x:Name="CountBadgeText" Text="2 due" FontSize="11.5"
+                         FontWeight="SemiBold" Foreground="#93C5FD" VerticalAlignment="Center" />
+            </Border>
             <Border x:Name="SnoozedBadge" Background="#33F59E0B" BorderBrush="#F59E0B"
                     BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,0,2"
                     VerticalAlignment="Center" Visibility="Collapsed">
@@ -46,132 +83,284 @@
                      FontSize="12.5" Opacity="0.6" VerticalAlignment="Center" />
         </Grid>
 
-        <ScrollViewer x:Name="BodyScrollViewer"
-                      MaxHeight="360"
-                      Margin="0,18,0,0"
-                      Padding="0,0,8,0"
-                      VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-          <TextBlock x:Name="BodyText" FontSize="36" FontWeight="SemiBold"
-                     Background="Transparent"
-                     TextWrapping="Wrap" LineHeight="43" />
-        </ScrollViewer>
+        <!-- ═══════════ SINGLE-REMINDER MODE ═══════════ -->
+        <StackPanel x:Name="SingleModePanel">
+          <ScrollViewer x:Name="BodyScrollViewer"
+                        MaxHeight="360"
+                        Margin="0,18,0,0"
+                        Padding="0,0,8,0"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+            <TextBlock x:Name="BodyText" FontSize="36" FontWeight="SemiBold"
+                       Background="Transparent"
+                       TextWrapping="Wrap" LineHeight="43" />
+          </ScrollViewer>
 
-        <TextBlock x:Name="TimeText" FontSize="15" Opacity="0.7" Margin="0,10,0,0" TextWrapping="Wrap" />
+          <TextBlock x:Name="TimeText" FontSize="15" Opacity="0.7" Margin="0,10,0,0" TextWrapping="Wrap" />
 
-        <WrapPanel Orientation="Horizontal" Margin="0,24,0,0">
-          <Button x:Name="CompletedButton" Click="OnCompleted" Style="{StaticResource PrimaryButton}"
-                  ToolTip="Mark this task as finished"
-                  Padding="22,0" Height="44" FontSize="14.5" Margin="0,6,12,0">
-            <StackPanel Orientation="Horizontal">
-              <Path Data="{StaticResource Icon.Check}" Fill="White" Width="18" Height="18"
-                    Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0" />
-              <TextBlock Text="Completed" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" />
-            </StackPanel>
-          </Button>
+          <WrapPanel Orientation="Horizontal" Margin="0,24,0,0">
+            <Button x:Name="CompletedButton" Click="OnCompleted" Style="{StaticResource PrimaryButton}"
+                    ToolTip="Mark this task as finished"
+                    Padding="22,0" Height="44" FontSize="14.5" Margin="0,6,12,0">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="{StaticResource Icon.Check}" Fill="White" Width="18" Height="18"
+                      Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock Text="Completed" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
 
-          <!-- Snooze with clickable duration dropdown -->
-          <Border x:Name="SnoozeBorder" BorderThickness="1" CornerRadius="8" Margin="0,6,12,0"
-                  BorderBrush="{StaticResource Border}">
-            <Border.Style>
-              <Style TargetType="Border">
-                <Style.Triggers>
-                  <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="BorderBrush" Value="#475569" />
-                  </Trigger>
-                </Style.Triggers>
-              </Style>
-            </Border.Style>
-            <StackPanel Orientation="Horizontal">
-              <Button x:Name="SnoozeButton" Content="Snooze for" Click="OnSnoozeDefault"
-                      ToolTip="Snooze reminder"
-                      Padding="14,0,4,0" Height="42" FontSize="14.5" Background="Transparent"
-                      BorderThickness="0" Cursor="Hand">
-                <Button.Template>
-                  <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="7,0,0,7" Padding="{TemplateBinding Padding}">
-                      <ContentPresenter VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                      <Trigger Property="IsMouseOver" Value="True">
-                        <Setter TargetName="Bd" Property="Background" Value="#253347" />
-                      </Trigger>
-                    </ControlTemplate.Triggers>
-                  </ControlTemplate>
-                </Button.Template>
-              </Button>
-              <Button x:Name="SnoozeDropdownButton" Click="OnSnoozeDropdownClick"
-                      ToolTip="Choose snooze time"
-                      Padding="4,0,12,0" Height="42" FontSize="14.5" Background="Transparent"
-                      BorderThickness="0" Cursor="Hand">
-                <Button.Template>
-                  <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="0,7,7,0" Padding="{TemplateBinding Padding}">
-                      <ContentPresenter VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                      <Trigger Property="IsMouseOver" Value="True">
-                        <Setter TargetName="Bd" Property="Background" Value="#253347" />
-                      </Trigger>
-                    </ControlTemplate.Triggers>
-                  </ControlTemplate>
-                </Button.Template>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <TextBlock x:Name="SnoozeDurationText" Text="10 mins" FontWeight="SemiBold" Margin="0,0,5,0" />
-                  <Path Data="{StaticResource Icon.ExpandMore}" Width="12" Height="12" Stretch="Uniform"
-                        Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                        VerticalAlignment="Center" />
-                </StackPanel>
-                <Button.ContextMenu>
-                  <ContextMenu x:Name="SnoozeContextMenu" Placement="Bottom"
-                               Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1">
-                    <ContextMenu.Resources>
-                      <Style TargetType="{x:Type MenuItem}">
-                        <Setter Property="Background" Value="Transparent" />
-                        <Setter Property="Foreground" Value="#F8FAFC" />
-                        <Setter Property="FontFamily" Value="{StaticResource Sans}" />
-                        <Setter Property="FontSize" Value="13" />
-                        <Setter Property="Padding" Value="12,8" />
-                        <Setter Property="Cursor" Value="Hand" />
-                        <Setter Property="Template">
-                          <Setter.Value>
-                            <ControlTemplate TargetType="{x:Type MenuItem}">
-                              <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                      CornerRadius="6" Padding="{TemplateBinding Padding}"
-                                      Margin="2,1">
-                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True" />
-                              </Border>
-                              <ControlTemplate.Triggers>
-                                <Trigger Property="IsHighlighted" Value="True">
-                                  <Setter TargetName="Bd" Property="Background" Value="#334155" />
-                                </Trigger>
-                                <Trigger Property="IsEnabled" Value="False">
-                                  <Setter Property="Opacity" Value="0.45" />
-                                </Trigger>
-                              </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                          </Setter.Value>
-                        </Setter>
-                      </Style>
-                      <Style TargetType="{x:Type Separator}">
-                        <Setter Property="Template">
-                          <Setter.Value>
-                            <ControlTemplate TargetType="{x:Type Separator}">
-                              <Rectangle Height="1" Fill="#334155" Margin="4,3" />
-                            </ControlTemplate>
-                          </Setter.Value>
-                        </Setter>
-                      </Style>
-                    </ContextMenu.Resources>
-                    <MenuItem Header="10 mins" Click="OnSnooze10m" FontWeight="Medium" />
-                    <MenuItem Header="30 mins" Click="OnSnooze30m" FontWeight="Medium" />
-                    <MenuItem Header="1 hour" Click="OnSnooze1h" FontWeight="Medium" />
-                  </ContextMenu>
-                </Button.ContextMenu>
-              </Button>
-            </StackPanel>
-          </Border>
-        </WrapPanel>
+            <!-- Snooze split button -->
+            <Border x:Name="SnoozeBorder" BorderThickness="1" CornerRadius="8" Margin="0,6,0,0"
+                    BorderBrush="{StaticResource Border}">
+              <StackPanel Orientation="Horizontal">
+                <Button x:Name="SnoozeButton" Content="Snooze for" Click="OnSnoozeDefault"
+                        ToolTip="Snooze reminder"
+                        Padding="14,0,4,0" Height="42" FontSize="14.5" Background="Transparent"
+                        BorderThickness="0" Cursor="Hand">
+                  <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                      <Border x:Name="Bd" Background="Transparent" CornerRadius="7,0,0,7" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter VerticalAlignment="Center" />
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Bd" Property="Background" Value="#2664748B" />
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Button.Template>
+                </Button>
+                <Button x:Name="SnoozeDropdownButton" Click="OnSnoozeDropdownClick"
+                        ToolTip="Choose snooze time"
+                        Padding="4,0,12,0" Height="42" FontSize="14.5" Background="Transparent"
+                        BorderThickness="0" Cursor="Hand">
+                  <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                      <Border x:Name="Bd" Background="Transparent" CornerRadius="0,7,7,0" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter VerticalAlignment="Center" />
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Bd" Property="Background" Value="#2664748B" />
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Button.Template>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="SnoozeDurationText" Text="10 mins" FontWeight="SemiBold" Margin="0,0,5,0" />
+                    <Path Data="{StaticResource Icon.ExpandMore}" Width="12" Height="12" Stretch="Uniform"
+                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          VerticalAlignment="Center" />
+                  </StackPanel>
+                  <Button.ContextMenu>
+                    <ContextMenu x:Name="SnoozeContextMenu" Placement="Bottom"
+                                 Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1">
+                      <MenuItem Header="10 mins" Click="OnSnooze10m" Style="{StaticResource AlertSnoozeMenuItemStyle}" />
+                      <MenuItem Header="30 mins" Click="OnSnooze30m" Style="{StaticResource AlertSnoozeMenuItemStyle}" />
+                      <MenuItem Header="1 hour" Click="OnSnooze1h" Style="{StaticResource AlertSnoozeMenuItemStyle}" />
+                    </ContextMenu>
+                  </Button.ContextMenu>
+                </Button>
+              </StackPanel>
+            </Border>
+          </WrapPanel>
+        </StackPanel>
+
+        <!-- ═══════════ MULTI-REMINDER LIST MODE ═══════════ -->
+        <StackPanel x:Name="BatchModePanel" Visibility="Collapsed">
+          <TextBlock x:Name="BatchTitleText"
+                     Text="You have 2 due reminders"
+                     FontSize="25" FontWeight="SemiBold"
+                     Margin="0,14,0,4" TextWrapping="Wrap" />
+          <TextBlock x:Name="BatchSubtitleText"
+                     Text="Missed while this PC was off or offline, or due right now."
+                     FontSize="13.5" Opacity="0.68" Margin="0,0,0,16" TextWrapping="Wrap" />
+
+          <!-- Bulk Action Bar -->
+          <WrapPanel Orientation="Horizontal" Margin="0,0,0,16">
+            <Button x:Name="CompleteAllButton" Click="OnCompleteAll" Style="{StaticResource PrimaryButton}"
+                    ToolTip="Mark all listed reminders as completed"
+                    Padding="18,0" Height="40" FontSize="13.5" Margin="0,4,10,0">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="{StaticResource Icon.Check}" Fill="White" Width="16" Height="16"
+                      Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,7,0" />
+                <TextBlock Text="Mark all as complete" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
+            <Border x:Name="SnoozeAllBorder" BorderThickness="1" CornerRadius="8" Margin="0,4,0,0"
+                    BorderBrush="{StaticResource Border}">
+              <StackPanel Orientation="Horizontal">
+                <Button x:Name="SnoozeAllButton" Content="Snooze all for" Click="OnSnoozeAllDefault"
+                        ToolTip="Snooze all listed reminders"
+                        Padding="13,0,4,0" Height="38" FontSize="13.5" Background="Transparent"
+                        BorderThickness="0" Cursor="Hand">
+                  <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                      <Border x:Name="Bd" Background="Transparent" CornerRadius="7,0,0,7" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter VerticalAlignment="Center" />
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Bd" Property="Background" Value="#2664748B" />
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Button.Template>
+                </Button>
+                <Button x:Name="SnoozeAllDropdownButton" Click="OnSnoozeAllDropdownClick"
+                        ToolTip="Choose snooze duration for all reminders"
+                        Padding="4,0,11,0" Height="38" FontSize="13.5" Background="Transparent"
+                        BorderThickness="0" Cursor="Hand">
+                  <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                      <Border x:Name="Bd" Background="Transparent" CornerRadius="0,7,7,0" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter VerticalAlignment="Center" />
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Bd" Property="Background" Value="#2664748B" />
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Button.Template>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="SnoozeAllDurationText" Text="10 mins" FontWeight="SemiBold" Margin="0,0,5,0" />
+                    <Path Data="{StaticResource Icon.ExpandMore}" Width="11" Height="11" Stretch="Uniform"
+                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          VerticalAlignment="Center" />
+                  </StackPanel>
+                  <Button.ContextMenu>
+                    <ContextMenu x:Name="SnoozeAllContextMenu" Placement="Bottom"
+                                 Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1">
+                      <MenuItem Header="10 mins" Click="OnSnoozeAll10m" Style="{StaticResource AlertSnoozeMenuItemStyle}" />
+                      <MenuItem Header="30 mins" Click="OnSnoozeAll30m" Style="{StaticResource AlertSnoozeMenuItemStyle}" />
+                      <MenuItem Header="1 hour" Click="OnSnoozeAll1h" Style="{StaticResource AlertSnoozeMenuItemStyle}" />
+                    </ContextMenu>
+                  </Button.ContextMenu>
+                </Button>
+              </StackPanel>
+            </Border>
+          </WrapPanel>
+
+          <!-- Scrollable List of Individual Due Reminders -->
+          <ScrollViewer x:Name="BatchListScrollViewer"
+                        MaxHeight="370"
+                        Padding="0,0,6,0"
+                        Background="Transparent"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="BatchItemsControl" Background="Transparent">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border CornerRadius="10"
+                          Padding="14,12"
+                          Margin="0,0,0,8"
+                          Background="{Binding RowSurfaceBrush}"
+                          BorderBrush="{Binding RowBorderBrush}"
+                          BorderThickness="1">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+
+                      <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="{Binding Body}"
+                                   Foreground="{Binding RowForegroundBrush}"
+                                   FontSize="15.5"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"
+                                   LineHeight="21" />
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,0">
+                          <TextBlock Text="{Binding FormattedSchedule}"
+                                     Foreground="{Binding RowForegroundBrush}"
+                                     Opacity="0.72"
+                                     FontSize="12.5"
+                                     VerticalAlignment="Center"
+                                     Margin="0,1,8,1" />
+                          <Border Background="#263B82F6" BorderBrush="#3B82F6" BorderThickness="1"
+                                  CornerRadius="4" Padding="5,1" Margin="0,1,6,1" VerticalAlignment="Center"
+                                  Visibility="{Binding RecurringVisibility}">
+                            <TextBlock Text="Recurring" FontSize="10.5" FontWeight="SemiBold" Foreground="#93C5FD" />
+                          </Border>
+                          <Border Background="#33F59E0B" BorderBrush="#F59E0B" BorderThickness="1"
+                                  CornerRadius="4" Padding="5,1" Margin="0,1,0,1" VerticalAlignment="Center"
+                                  Visibility="{Binding SnoozedVisibility}">
+                            <TextBlock Text="{Binding SnoozedLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="#FDE68A" />
+                          </Border>
+                        </WrapPanel>
+                      </StackPanel>
+
+                      <!-- Per-row Complete + Snooze Split Button -->
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Click="OnCompleteRowClick"
+                                Tag="{Binding}"
+                                Style="{StaticResource PrimaryButton}"
+                                ToolTip="Mark this reminder as completed"
+                                Padding="11,0" Height="32" FontSize="12.5" Margin="0,0,8,0">
+                          <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource Icon.Check}" Fill="White" Width="13" Height="13"
+                                  Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0" />
+                            <TextBlock Text="Complete" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+
+                        <Border BorderThickness="1" CornerRadius="7"
+                                BorderBrush="{Binding RowControlBorderBrush}">
+                          <StackPanel Orientation="Horizontal">
+                            <Button Click="OnSnoozeRowDefaultClick"
+                                    Tag="{Binding}"
+                                    Foreground="{Binding RowForegroundBrush}"
+                                    ToolTip="Snooze this reminder"
+                                    Padding="9,0,4,0" Height="30" FontSize="12" Background="Transparent"
+                                    BorderThickness="0" Cursor="Hand">
+                              <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                  <Border x:Name="Bd" Background="Transparent" CornerRadius="6,0,0,6" Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter VerticalAlignment="Center" />
+                                  </Border>
+                                  <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                      <Setter TargetName="Bd" Property="Background" Value="#2664748B" />
+                                    </Trigger>
+                                  </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                              </Button.Template>
+                              <TextBlock Text="{Binding SelectedSnoozeShortLabel}" FontWeight="Medium" />
+                            </Button>
+                            <Button Click="OnSnoozeRowDropdownClick"
+                                    Tag="{Binding}"
+                                    Foreground="{Binding RowForegroundBrush}"
+                                    ToolTip="Choose snooze duration for this reminder"
+                                    Padding="3,0,7,0" Height="30" FontSize="12" Background="Transparent"
+                                    BorderThickness="0" Cursor="Hand">
+                              <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                  <Border x:Name="Bd" Background="Transparent" CornerRadius="0,6,6,0" Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter VerticalAlignment="Center" />
+                                  </Border>
+                                  <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                      <Setter TargetName="Bd" Property="Background" Value="#2664748B" />
+                                    </Trigger>
+                                  </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                              </Button.Template>
+                              <Path Data="{StaticResource Icon.ExpandMore}" Width="10" Height="10" Stretch="Uniform"
+                                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                    VerticalAlignment="Center" />
+                            </Button>
+                          </StackPanel>
+                        </Border>
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </StackPanel>
       </StackPanel>
     </Border>
   </Grid>

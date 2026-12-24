@@ -178,8 +178,12 @@ public sealed record AgentIdentity(bool IsRunning, string? DeviceId)
 /// <summary>
 /// The companion's side: asks the agent what it is, and hands it a ticket.
 /// </summary>
-public sealed class ProvisioningPipeClient(ILogger<ProvisioningPipeClient> logger)
+public sealed class ProvisioningPipeClient(
+    ILogger<ProvisioningPipeClient> logger,
+    string pipeName = ProvisioningPipe.PipeName,
+    TimeSpan? connectTimeout = null)
 {
+    private readonly TimeSpan _connectTimeout = connectTimeout ?? ProvisioningPipe.ConnectTimeout;
     /// <summary>
     /// What the agent says it is.
     ///
@@ -228,9 +232,9 @@ public sealed class ProvisioningPipeClient(ILogger<ProvisioningPipeClient> logge
         try
         {
             await using var pipe = new NamedPipeClientStream(
-                ".", ProvisioningPipe.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                ".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
 
-            await pipe.ConnectAsync((int)ProvisioningPipe.ConnectTimeout.TotalMilliseconds, ct);
+            await pipe.ConnectAsync((int)_connectTimeout.TotalMilliseconds, ct);
 
             await pipe.WriteAsync(Encoding.UTF8.GetBytes(line), ct);
             await pipe.FlushAsync(ct);

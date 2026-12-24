@@ -91,6 +91,50 @@ public sealed class ReminderOfflineStore
         }
     }
 
+    public IReadOnlyList<ReminderOccurrenceResponse> GetOccurrences()
+    {
+        lock (_gate)
+        {
+            return _state.Occurrences.ToList();
+        }
+    }
+
+    public void UpsertOccurrences(string reminderId, IEnumerable<ReminderOccurrenceResponse> items)
+    {
+        lock (_gate)
+        {
+            var changed = false;
+            foreach (var item in items)
+            {
+                var normalized = string.Equals(item.ReminderId, reminderId, StringComparison.Ordinal)
+                    ? item
+                    : item with { ReminderId = reminderId };
+                var minute = normalized.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60;
+                _state.Occurrences.RemoveAll(o =>
+                    string.Equals(o.ReminderId, reminderId, StringComparison.Ordinal) &&
+                    o.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60 == minute);
+                _state.Occurrences.Add(normalized);
+                changed = true;
+            }
+
+            if (changed)
+            {
+                PersistLocked();
+            }
+        }
+    }
+
+    public void RemoveOccurrencesForReminder(string reminderId)
+    {
+        lock (_gate)
+        {
+            if (_state.Occurrences.RemoveAll(o => string.Equals(o.ReminderId, reminderId, StringComparison.Ordinal)) > 0)
+            {
+                PersistLocked();
+            }
+        }
+    }
+
     public ProfileResponse? GetProfile()
     {
         lock (_gate)
@@ -271,6 +315,7 @@ public sealed class ReminderOfflineStore
             {
                 _state.Outbox.RemoveAll(m => string.Equals(m.ReminderId, reminderId, StringComparison.Ordinal));
                 _state.Reminders.RemoveAll(r => string.Equals(r.Id, reminderId, StringComparison.Ordinal));
+                _state.Occurrences.RemoveAll(o => string.Equals(o.ReminderId, reminderId, StringComparison.Ordinal));
                 PersistLocked();
                 return;
             }
@@ -441,6 +486,14 @@ public sealed class ReminderOfflineStore
                     _state.Reminders.RemoveAll(r => string.Equals(r.Id, localId, StringComparison.Ordinal));
                     UpsertLocked(created);
 
+                    for (var i = 0; i < _state.Occurrences.Count; i++)
+                    {
+                        if (string.Equals(_state.Occurrences[i].ReminderId, localId, StringComparison.Ordinal))
+                        {
+                            _state.Occurrences[i] = _state.Occurrences[i] with { ReminderId = created.Id };
+                        }
+                    }
+
                     foreach (var remaining in _state.Outbox)
                     {
                         if (!ReferenceEquals(remaining, mutation) &&
@@ -582,6 +635,7 @@ public sealed class ReminderOfflineStore
     private sealed class StoreState
     {
         public List<ReminderResponse> Reminders { get; set; } = [];
+        public List<ReminderOccurrenceResponse> Occurrences { get; set; } = [];
         public List<DeviceResponse> Devices { get; set; } = [];
         public ProfileResponse? Profile { get; set; }
         public List<PendingReminderMutation> Outbox { get; set; } = [];

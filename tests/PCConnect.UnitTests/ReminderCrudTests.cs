@@ -235,6 +235,23 @@ public sealed class ReminderCrudTests : IDisposable
     }
 
     [Fact]
+    public void ReminderRow_never_displays_dismissed_wont_rerun_badge()
+    {
+        var pastIncomplete = new ReminderRow("1", "10:00", "Yesterday", "Fix bug", "", false, true);
+        pastIncomplete.IsDismissedBadgeVisible.ShouldBeFalse();
+        pastIncomplete.IsOverdue.ShouldBeFalse();
+
+        var withLegacyFlag = pastIncomplete with { IsDismissed = true };
+        withLegacyFlag.IsDismissedBadgeVisible.ShouldBeFalse();
+
+        var completedPast = new ReminderRow("2", "10:00", "Yesterday", "Fix bug", "", true, true, IsDismissed: true);
+        completedPast.IsDismissedBadgeVisible.ShouldBeFalse();
+
+        var upcoming = new ReminderRow("3", "10:00", "Tomorrow", "Fix bug", "", false, false, IsDismissed: true);
+        upcoming.IsDismissedBadgeVisible.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task CompleteAsync_when_cancelling_reopen_does_not_modify_reminder()
     {
         var row = new ReminderRow("rem-past", "10:00", "Yesterday", "Past task", "", true, true);

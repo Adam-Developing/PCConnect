@@ -81,13 +81,13 @@ public partial class App : Application
         _host.Services.GetRequiredService<RemindersViewModel>().Initialise();
 
         var shell = _host.Services.GetRequiredService<ShellViewModel>();
+        _host.Services.GetRequiredService<ReminderPresenter>().Start();
         await shell.InitialiseAsync();
 
         var api = _host.Services.GetRequiredService<PcConnectClient>();
         _ = Task.Run(() => api.RunProactiveRefreshLoopAsync(_sessionServerCts!.Token));
         _ = Task.Run(() => shell.RunOfflineSyncLoopAsync(_sessionServerCts!.Token));
 
-        _host.Services.GetRequiredService<ReminderPresenter>().Start();
         _host.Services.GetRequiredService<TrayIcon>().Show(ShowMainWindow, Shutdown);
 
         ShowMainWindow();
@@ -310,7 +310,6 @@ public partial class App : Application
         {
             try
             {
-                _host.Services.GetService<CompanionSettings>()?.RecordLastActiveUtc(DateTimeOffset.UtcNow, force: true);
                 _host.Services.GetService<TrayIcon>()?.Dispose();
                 Task.Run(() => _host.StopAsync(TimeSpan.FromSeconds(2))).GetAwaiter().GetResult();
             }

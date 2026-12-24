@@ -83,6 +83,14 @@ public partial class ShellViewModel(
 
     public event Action? EventDetailOpenRequested;
     public event Action? EventDetailCloseRequested;
+    public event Action? StartupHydrated;
+
+    /// <summary>
+    /// Becomes true once the initial signed-in startup load (reminders, current-week
+    /// recurring occurrences, and this PC's device identity) has completed so
+    /// missed-reminder catch-up evaluates with complete device & occurrence state.
+    /// </summary>
+    public bool IsStartupHydrated { get; private set; }
 
     public DevicesViewModel Devices => devices;
 
@@ -201,6 +209,7 @@ public partial class ShellViewModel(
 
             api.SignedOut += () => _ = UiDispatcher.RunAsync(async () =>
             {
+                IsStartupHydrated = false;
                 IsSignedIn = false;
                 IsAccountMenuOpen = false;
                 StatusMessage = "Your session has ended. Sign in again.";
@@ -374,6 +383,7 @@ public partial class ShellViewModel(
     {
         await api.LogoutAsync();
         offlineStore?.Clear();
+        IsStartupHydrated = false;
         IsSignedIn = false;
         IsAccountMenuOpen = false;
         StatusMessage = "Signed out.";
@@ -429,6 +439,8 @@ public partial class ShellViewModel(
         await ResolveThisPcAsync();
         RebuildWeek();
         reminders.RefreshTargets();
+        IsStartupHydrated = true;
+        StartupHydrated?.Invoke();
 
         // This host holds a user credential, not a device one, so recovering
         // means re-reading what the window shows — never claiming commands,
@@ -678,7 +690,8 @@ public partial class ShellViewModel(
             string TargetText,
             bool IsRecurring,
             bool IsSnoozed,
-            string? SnoozeLabel)>(reminders.Items.Count);
+            string? SnoozeLabel,
+            bool IsDismissed)>(reminders.Items.Count);
 
         foreach (var r in reminders.Items)
         {
@@ -696,7 +709,8 @@ public partial class ShellViewModel(
                 TargetText: reminders.DescribeTargets(r.DeviceIds, deviceLookup),
                 IsRecurring: isRecurring,
                 IsSnoozed: isSnoozed,
-                SnoozeLabel: isSnoozed && sInfo is not null ? $"Snoozed for {sInfo.FormattedDuration}" : null));
+                SnoozeLabel: isSnoozed && sInfo is not null ? $"Snoozed for {sInfo.FormattedDuration}" : null,
+                IsDismissed: false));
         }
 
         for (var offset = 0; offset < 7; offset++)
@@ -758,7 +772,8 @@ public partial class ShellViewModel(
                             TargetText: entry.TargetText,
                             IsCompleted: isCompleted,
                             IsSnoozed: entry.IsSnoozed,
-                            SnoozeLabel: entry.SnoozeLabel)));
+                            SnoozeLabel: entry.SnoozeLabel,
+                            IsDismissed: entry.IsDismissed)));
                 }
             }
 
@@ -875,6 +890,7 @@ public partial class ShellViewModel(
                     isCompleted: isRecurring ? HasRecurringSeriesEnded(reminder) : wi.IsCompleted,
                     isSnoozed: wi.IsSnoozed,
                     snoozeLabel: wi.SnoozeLabel,
+                    isDismissed: wi.IsDismissed,
                     isRecurring: isRecurring,
                     reminder: reminder);
                 break;
@@ -899,6 +915,7 @@ public partial class ShellViewModel(
                     isCompleted: isRecurring ? HasRecurringSeriesEnded(reminder) : rr.IsCompleted,
                     isSnoozed: rr.IsSnoozed,
                     snoozeLabel: rr.SnoozeLabel,
+                    isDismissed: rr.IsDismissed,
                     isRecurring: isRecurring,
                     reminder: reminder);
                 break;
@@ -915,10 +932,11 @@ public partial class ShellViewModel(
         bool isCompleted,
         bool isSnoozed,
         string? snoozeLabel,
+        bool isDismissed,
         bool isRecurring,
         ReminderResponse? reminder)
     {
-        var (statusText, statusTone) = DescribeEventStatus(isCompleted, isSnoozed, snoozeLabel);
+        var (statusText, statusTone) = DescribeEventStatus(isCompleted, isSnoozed, snoozeLabel, isDismissed);
         ActiveEventDetail = new EventDetailModalViewModel
         {
             Id = id,
@@ -930,6 +948,7 @@ public partial class ShellViewModel(
             StatusTone = statusTone,
             IsCompleted = isCompleted,
             IsSnoozed = isSnoozed,
+            IsDismissed = isDismissed,
             IsRecurring = isRecurring,
         };
 
@@ -945,7 +964,8 @@ public partial class ShellViewModel(
     private static (string Text, string Tone) DescribeEventStatus(
         bool isCompleted,
         bool isSnoozed,
-        string? snoozeLabel) =>
+        string? snoozeLabel,
+        bool isDismissed) =>
         isCompleted ? ("Completed", "Online")
         : isSnoozed ? (snoozeLabel ?? "Snoozed", "Warn")
         : ("Scheduled", "Offline");

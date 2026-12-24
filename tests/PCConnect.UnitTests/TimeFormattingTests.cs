@@ -110,7 +110,8 @@ public sealed class TimeFormattingTests
             TargetText: "This PC",
             IsCompleted: false,
             IsSnoozed: true,
-            SnoozeLabel: "Snoozed for 10 mins");
+            SnoozeLabel: "Snoozed for 10 mins",
+            IsDismissed: false);
 
         item.Id.ShouldBe("test-reminder-1");
         item.Time.ShouldBe("14:30");
@@ -122,8 +123,10 @@ public sealed class TimeFormattingTests
         item.IsCompleted.ShouldBeFalse();
         item.IsSnoozed.ShouldBeTrue();
         item.SnoozeLabel.ShouldBe("Snoozed for 10 mins");
+        item.IsDismissed.ShouldBeFalse();
         item.IsSnoozedBadgeVisible.ShouldBeTrue();
         item.IsCompletedBadgeVisible.ShouldBeFalse();
+        item.IsWonTRerunBadgeVisible.ShouldBeFalse();
         item.IsActiveBadgeVisible.ShouldBeFalse();
     }
 
@@ -141,6 +144,7 @@ public sealed class TimeFormattingTests
             StatusTone = "Offline",
             IsCompleted = false,
             IsSnoozed = false,
+            IsDismissed = false,
             CanComplete = true,
             CanEdit = true,
             CanDelete = true
@@ -154,6 +158,7 @@ public sealed class TimeFormattingTests
         model.StatusText.ShouldBe("Scheduled");
         model.StatusTone.ShouldBe("Offline");
         model.IsCompleted.ShouldBeFalse();
+        model.IsWonTRerunBadgeVisible.ShouldBeFalse();
         model.IsCompletedBadgeVisible.ShouldBeFalse();
         model.IsSnoozedBadgeVisible.ShouldBeFalse();
         model.IsActiveBadgeVisible.ShouldBeTrue();

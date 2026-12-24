@@ -55,7 +55,9 @@ public sealed class ReminderSnoozeTests : IDisposable
         _snoozeService.Snooze("rem-1", "Doctor appointment", due, TimeSpan.FromMinutes(10));
 
         _snoozeService.IsSnoozed("rem-1", out var info).ShouldBeTrue();
+        _snoozeService.IsOccurrenceSnoozed("rem-1", due, out var occInfo).ShouldBeTrue();
         info.ShouldNotBeNull();
+        occInfo.ShouldNotBeNull();
         info.ReminderId.ShouldBe("rem-1");
         info.Body.ShouldBe("Doctor appointment");
         info.Duration.ShouldBe(TimeSpan.FromMinutes(10));
@@ -64,6 +66,62 @@ public sealed class ReminderSnoozeTests : IDisposable
         eventInfo.ShouldNotBeNull();
         eventInfo.ReminderId.ShouldBe("rem-1");
         eventInfo.FormattedDuration.ShouldBe("10 mins");
+    }
+
+    [Fact]
+    public void Snooze_tracks_recurring_occurrences_independently_by_minute()
+    {
+        var eightAm = new DateTimeOffset(2026, 12, 24, 8, 0, 0, TimeSpan.Zero);
+        var nineAm = new DateTimeOffset(2026, 12, 24, 9, 0, 0, TimeSpan.Zero);
+
+        _snoozeService.Snooze("rem-hourly", "Stand up", eightAm, TimeSpan.FromMinutes(10));
+
+        _snoozeService.IsOccurrenceSnoozed("rem-hourly", eightAm, out _).ShouldBeTrue();
+        _snoozeService.IsOccurrenceSnoozed("rem-hourly", nineAm, out _).ShouldBeFalse();
+        _snoozeService.IsSnoozed("rem-hourly", out _).ShouldBeTrue();
+
+        _snoozeService.CancelOccurrenceSnooze("rem-hourly", eightAm);
+        _snoozeService.IsOccurrenceSnoozed("rem-hourly", eightAm, out _).ShouldBeFalse();
+        _snoozeService.IsSnoozed("rem-hourly", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void SnoozeBatch_shares_timer_and_fires_ReminderBatchSnoozeExpired_together()
+    {
+        IReadOnlyList<ReminderSnoozeInfo>? expiredBatch = null;
+        var snoozedEvents = new List<ReminderSnoozeInfo>();
+        _snoozeService.ReminderSnoozed += info => snoozedEvents.Add(info);
+        _snoozeService.ReminderBatchSnoozeExpired += batch => expiredBatch = batch;
+
+        var due1 = new DateTimeOffset(2026, 12, 24, 8, 0, 0, TimeSpan.Zero);
+        var due2 = new DateTimeOffset(2026, 12, 24, 10, 30, 0, TimeSpan.Zero);
+        var due3 = new DateTimeOffset(2026, 12, 24, 13, 0, 0, TimeSpan.Zero);
+
+        _snoozeService.SnoozeBatch(
+            [
+                ("rem-a", "Morning medication", due1),
+                ("rem-b", "Submit report", due2),
+                ("rem-c", "Call supplier", due3),
+            ],
+            TimeSpan.FromMinutes(30));
+
+        snoozedEvents.Count.ShouldBe(3);
+        _snoozeService.IsOccurrenceSnoozed("rem-a", due1, out _).ShouldBeTrue();
+        _snoozeService.IsOccurrenceSnoozed("rem-b", due2, out _).ShouldBeTrue();
+        _snoozeService.IsOccurrenceSnoozed("rem-c", due3, out _).ShouldBeTrue();
+
+        // Completing/canceling one item before the batch timer expires leaves the rest intact
+        _snoozeService.CancelOccurrenceSnooze("rem-b", due2);
+        _snoozeService.IsOccurrenceSnoozed("rem-b", due2, out _).ShouldBeFalse();
+        _capturedTimerTick.ShouldNotBeNull();
+
+        _capturedTimerTick();
+
+        expiredBatch.ShouldNotBeNull();
+        expiredBatch.Count.ShouldBe(2);
+        expiredBatch.Select(x => x.ReminderId).ShouldBe(["rem-a", "rem-c"]);
+        _snoozeService.IsSnoozed("rem-a", out _).ShouldBeFalse();
+        _snoozeService.IsSnoozed("rem-c", out _).ShouldBeFalse();
     }
 
     [Fact]
@@ -102,6 +160,26 @@ public sealed class ReminderSnoozeTests : IDisposable
     }
 
     [Fact]
+    public void ReminderRow_suppresses_legacy_dismissed_badge_even_when_incomplete()
+    {
+        var row = new ReminderRow(
+            Id: "rem-snoozed",
+            Time: "22:00",
+            DayLabel: "Today",
+            Body: "Late task",
+            Detail: "all PCs",
+            IsCompleted: false,
+            IsPast: true,
+            IsSnoozed: false,
+            SnoozeLabel: null,
+            IsDismissed: true);
+
+        row.IsPast.ShouldBeTrue();
+        row.IsDismissedBadgeVisible.ShouldBeFalse();
+        row.IsOverdue.ShouldBeFalse();
+    }
+
+    [Fact]
     public void RebuildRows_renders_snooze_badge_and_label_for_snoozed_reminders()
     {
         var due = new DateTimeOffset(DateTime.SpecifyKind(DateTime.Today, DateTimeKind.Local));
@@ -121,13 +199,11 @@ public sealed class ReminderSnoozeTests : IDisposable
 
         _vm.Items.Add(item);
 
-        // Before snoozing: regular row, overdue if past
         _vm.RebuildRows();
         var rowBefore = _vm.Rows.Single(r => r.Id == "rem-100");
         rowBefore.IsSnoozed.ShouldBeFalse();
         rowBefore.SnoozeLabel.ShouldBeNull();
 
-        // Snooze for 10 mins
         _snoozeService.Snooze("rem-100", "Team meeting", due, TimeSpan.FromMinutes(10));
         _vm.RebuildRows();
 
@@ -136,6 +212,7 @@ public sealed class ReminderSnoozeTests : IDisposable
         rowAfter.SnoozeLabel.ShouldBe("Snoozed for 10 mins");
         rowAfter.SnoozeToolTip.ShouldNotBeNull();
         rowAfter.SnoozeToolTip.ShouldContain("Snoozed for 10 mins");
+        rowAfter.IsOverdue.ShouldBeFalse();
     }
 
     [Fact]
@@ -207,6 +284,54 @@ public sealed class ReminderSnoozeTests : IDisposable
         _snoozeService.IsSnoozed("rem-delete", out _).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task CompleteManyFromAlertAsync_completes_one_time_and_recurring_items_and_persists_offline_occurrences()
+    {
+        var tempStoreFile = Path.Combine(Path.GetTempPath(), $"pcconnect_offline_occ_{Guid.NewGuid():N}.bin");
+        try
+        {
+            _handler.PostHandler = _ => throw new HttpRequestException("Offline");
+            var store = new ReminderOfflineStore(NullLogger<ReminderOfflineStore>.Instance, tempStoreFile);
+            var vm = new RemindersViewModel(
+                _api,
+                new DevicesViewModel(_api, NullLogger<DevicesViewModel>.Instance, store),
+                NullLogger<RemindersViewModel>.Instance,
+                _snoozeService,
+                offlineStore: store);
+
+            var eightAm = new DateTimeOffset(DateTime.Today.AddHours(8));
+            var tenAm = new DateTimeOffset(DateTime.Today.AddHours(10));
+
+            vm.Items.Add(new ReminderResponse(
+                "rem-one", "Pay invoice", eightAm, "08:00", "UTC", null, null, false, null, eightAm, eightAm));
+            vm.Items.Add(new ReminderResponse(
+                "rem-rec", "Stretch", eightAm, "08:00", "UTC", "FREQ=HOURLY", null, false, null, eightAm, eightAm));
+
+            await vm.CompleteManyFromAlertAsync([
+                ("rem-one", eightAm),
+                ("rem-rec", tenAm),
+            ]);
+
+            vm.Items.Single(r => r.Id == "rem-one").IsCompleted.ShouldBeTrue();
+            vm.TryGetOccurrence("rem-rec", tenAm, out var occ).ShouldBeTrue();
+            occ.ShouldNotBeNull();
+            occ.Status.ShouldBe("completed");
+
+            // Reload a fresh ReminderOfflineStore from disk to verify DPAPI persistence of occurrences
+            var reloadedStore = new ReminderOfflineStore(NullLogger<ReminderOfflineStore>.Instance, tempStoreFile);
+            reloadedStore.GetOccurrences().ShouldContain(o =>
+                o.ReminderId == "rem-rec" &&
+                o.Status == "completed");
+        }
+        finally
+        {
+            if (File.Exists(tempStoreFile))
+            {
+                File.Delete(tempStoreFile);
+            }
+        }
+    }
+
     public void Dispose()
     {
         _http.Dispose();
@@ -226,19 +351,25 @@ public sealed class ReminderSnoozeTests : IDisposable
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.Method == HttpMethod.Delete && DeleteHandler != null)
+            if (request.Method == HttpMethod.Delete && DeleteHandler is not null)
             {
                 return Task.FromResult(DeleteHandler(request));
             }
-            if (request.Method == HttpMethod.Get && GetHandler != null)
-            {
-                return Task.FromResult(GetHandler(request));
-            }
-            if (request.Method == HttpMethod.Post && PostHandler != null)
+
+            if (request.Method == HttpMethod.Post && PostHandler is not null)
             {
                 return Task.FromResult(PostHandler(request));
             }
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+
+            if (request.Method == HttpMethod.Get && GetHandler is not null)
+            {
+                return Task.FromResult(GetHandler(request));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}")
+            });
         }
     }
 }

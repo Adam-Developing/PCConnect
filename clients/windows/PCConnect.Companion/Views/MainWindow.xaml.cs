@@ -650,8 +650,8 @@ public partial class MainWindow : Window
 
         var overdueItem = new MenuItem
         {
-            Header = "Keep original time",
-            ToolTip = "Reopen with its original time without rescheduling",
+            Header = "Reopen as overdue",
+            ToolTip = "Reopen reminder with its original due date and time",
             Icon = new Path
             {
                 Data = (TryFindResource("Icon.Schedule") ?? TryFindResource("Icon.Clock")) as Geometry,
