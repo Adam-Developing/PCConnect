@@ -101,17 +101,7 @@ public sealed record ReminderRow(
     bool IsSnoozed = false,
     string? SnoozeLabel = null,
     string? SnoozeToolTip = null,
-    bool IsDismissed = false,
-    bool IsRecurring = false)
-{
-    public bool IsDismissedBadgeVisible => IsDismissed && !IsCompleted && !IsSnoozed;
-    public string DismissedLabel => "Won't rerun";
-    public string DismissedToolTip => "Dismissed — this reminder will not alert again.";
-
-    public bool IsOverdue => IsDismissedBadgeVisible;
-    public string OverdueLabel => DismissedLabel;
-    public string OverdueToolTip => DismissedToolTip;
-}
+    bool IsRecurring = false);
 
 /// <summary>One command in the Settings table, or one button on Other PCs.</summary>
 public sealed partial class CommandRow : ObservableObject
@@ -176,14 +166,11 @@ public sealed record WeekItem(
     string? TargetText = null,
     bool IsCompleted = false,
     bool IsSnoozed = false,
-    string? SnoozeLabel = null,
-    bool IsDismissed = false)
+    string? SnoozeLabel = null)
 {
-    public bool IsDismissedBadgeVisible => IsDismissed && !IsCompleted && !IsSnoozed;
-    public bool IsWonTRerunBadgeVisible => IsDismissedBadgeVisible;
     public bool IsSnoozedBadgeVisible => IsSnoozed && !IsCompleted;
     public bool IsCompletedBadgeVisible => IsCompleted;
-    public bool IsActiveBadgeVisible => !IsCompleted && !IsSnoozed && !IsDismissed;
+    public bool IsActiveBadgeVisible => !IsCompleted && !IsSnoozed;
 }
 
 /// <summary>Detailed view of a clicked event for the popup modal.</summary>
@@ -211,28 +198,16 @@ public sealed partial class EventDetailModalViewModel : ObservableObject
     private string _statusTone = "Offline";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsWonTRerunBadgeVisible))]
-    [NotifyPropertyChangedFor(nameof(IsDismissedBadgeVisible))]
     [NotifyPropertyChangedFor(nameof(IsSnoozedBadgeVisible))]
     [NotifyPropertyChangedFor(nameof(IsCompletedBadgeVisible))]
     [NotifyPropertyChangedFor(nameof(IsActiveBadgeVisible))]
     private bool _isCompleted;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsWonTRerunBadgeVisible))]
-    [NotifyPropertyChangedFor(nameof(IsDismissedBadgeVisible))]
     [NotifyPropertyChangedFor(nameof(IsSnoozedBadgeVisible))]
     [NotifyPropertyChangedFor(nameof(IsCompletedBadgeVisible))]
     [NotifyPropertyChangedFor(nameof(IsActiveBadgeVisible))]
     private bool _isSnoozed;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsWonTRerunBadgeVisible))]
-    [NotifyPropertyChangedFor(nameof(IsDismissedBadgeVisible))]
-    [NotifyPropertyChangedFor(nameof(IsSnoozedBadgeVisible))]
-    [NotifyPropertyChangedFor(nameof(IsCompletedBadgeVisible))]
-    [NotifyPropertyChangedFor(nameof(IsActiveBadgeVisible))]
-    private bool _isDismissed;
 
     [ObservableProperty]
     private bool _canComplete = true;
@@ -251,11 +226,9 @@ public sealed partial class EventDetailModalViewModel : ObservableObject
 
     public System.Collections.ObjectModel.ObservableCollection<OccurrenceItemViewModel> Occurrences { get; } = new();
 
-    public bool IsWonTRerunBadgeVisible => IsDismissed && !IsCompleted && !IsSnoozed;
-    public bool IsDismissedBadgeVisible => IsWonTRerunBadgeVisible;
     public bool IsSnoozedBadgeVisible => IsSnoozed && !IsCompleted;
     public bool IsCompletedBadgeVisible => IsCompleted;
-    public bool IsActiveBadgeVisible => !IsCompleted && !IsSnoozed && !IsDismissed;
+    public bool IsActiveBadgeVisible => !IsCompleted && !IsSnoozed;
 }
 
 public sealed partial class OccurrenceItemViewModel : ObservableObject

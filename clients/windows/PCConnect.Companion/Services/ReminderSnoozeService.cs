@@ -38,12 +38,10 @@ public sealed class ReminderSnoozeService
     private readonly CompanionSettings? _settings;
     private readonly Func<TimeSpan, Action, IDisposable> _timerFactory;
     private readonly Dictionary<string, (ReminderSnoozeInfo Info, IDisposable Timer)> _snoozes = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _dismissed = new(StringComparer.OrdinalIgnoreCase);
 
     public event Action<ReminderSnoozeInfo>? ReminderSnoozed;
     public event Action<string>? ReminderUnsnoozed;
     public event Action<ReminderSnoozeInfo>? ReminderSnoozeExpired;
-    public event Action<string>? ReminderDismissed;
 
     public ReminderSnoozeService(Func<TimeSpan, Action, IDisposable>? timerFactory)
         : this(null, timerFactory)
@@ -54,63 +52,10 @@ public sealed class ReminderSnoozeService
     {
         _settings = settings;
         _timerFactory = timerFactory ?? DefaultCreateTimer;
-
-        if (_settings is not null)
-        {
-            _settings.Loaded += SyncDismissedFromSettings;
-            SyncDismissedFromSettings();
-        }
-    }
-
-    private void SyncDismissedFromSettings()
-    {
-        if (_settings is null) return;
-        foreach (var id in _settings.DismissedReminders)
-        {
-            if (_dismissed.Add(id))
-            {
-                ReminderDismissed?.Invoke(id);
-            }
-        }
-    }
-
-    public void MarkDismissed(string reminderId)
-    {
-        CancelSnooze(reminderId);
-        _dismissed.Add(reminderId);
-        _settings?.SaveDismissedReminders(_dismissed);
-        ReminderDismissed?.Invoke(reminderId);
-    }
-
-    public bool IsDismissed(string reminderId)
-    {
-        if (_dismissed.Contains(reminderId))
-        {
-            return true;
-        }
-
-        if (_settings is not null && _settings.DismissedReminders.Contains(reminderId, StringComparer.OrdinalIgnoreCase))
-        {
-            _dismissed.Add(reminderId);
-            return true;
-        }
-
-        return false;
-    }
-
-    public void ClearDismissed(string reminderId)
-    {
-        var removedLocal = _dismissed.Remove(reminderId);
-        var inSettings = _settings is not null && _settings.DismissedReminders.Contains(reminderId, StringComparer.OrdinalIgnoreCase);
-        if (removedLocal || inSettings)
-        {
-            _settings?.SaveDismissedReminders(_dismissed);
-        }
     }
 
     public void Snooze(string reminderId, string body, DateTimeOffset dueAt, TimeSpan duration)
     {
-        ClearDismissed(reminderId);
         CancelSnooze(reminderId);
 
         var info = new ReminderSnoozeInfo(reminderId, body, dueAt, duration, DateTimeOffset.Now);

@@ -310,6 +310,7 @@ public partial class App : Application
         {
             try
             {
+                _host.Services.GetService<CompanionSettings>()?.RecordLastActiveUtc(DateTimeOffset.UtcNow, force: true);
                 _host.Services.GetService<TrayIcon>()?.Dispose();
                 Task.Run(() => _host.StopAsync(TimeSpan.FromSeconds(2))).GetAwaiter().GetResult();
             }

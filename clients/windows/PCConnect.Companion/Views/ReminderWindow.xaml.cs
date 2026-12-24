@@ -11,7 +11,6 @@ public partial class ReminderWindow : Window
 {
     private readonly Func<Task>? _onDone;
     private readonly Action<TimeSpan>? _onSnooze;
-    private readonly Action? _onDismiss;
     private TimeSpan _selectedSnooze = TimeSpan.FromMinutes(10);
     private bool _isClosing;
 
@@ -24,14 +23,12 @@ public partial class ReminderWindow : Window
         Func<Task>? onDone = null,
         Action<TimeSpan>? onSnooze = null,
         TimeSpan? snoozedFor = null,
-        Action? onDismiss = null,
         bool use24HourClock = true)
     {
         InitializeComponent();
 
         _onDone = onDone;
         _onSnooze = onSnooze;
-        _onDismiss = onDismiss;
 
         BodyText.Text = body;
         EyebrowText.Text = $"REMINDER · {pcName.ToUpperInvariant()}";
@@ -65,7 +62,6 @@ public partial class ReminderWindow : Window
             SnoozeBorder.BorderBrush = brush;
             SnoozeButton.Foreground = brush;
             SnoozeDropdownButton.Foreground = brush;
-            DismissButton.Foreground = brush;
         });
 
         Loaded += (_, _) =>
@@ -209,5 +205,14 @@ public partial class ReminderWindow : Window
         AnimateAndClose(() => _onSnooze?.Invoke(_selectedSnooze));
     }
 
-    private void OnDismiss(object sender, RoutedEventArgs e) => AnimateAndClose(() => _onDismiss?.Invoke());
+    /// <summary>
+    /// Closes this window without completing or snoozing the reminder (used when
+    /// upgrading a single due popup to the batched missed-reminders screen).
+    /// </summary>
+    public void CloseSilently()
+    {
+        if (_isClosing) return;
+        _isClosing = true;
+        Close();
+    }
 }

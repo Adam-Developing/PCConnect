@@ -102,33 +102,6 @@ public sealed class ReminderSnoozeTests : IDisposable
     }
 
     [Fact]
-    public void ReminderRow_IsDismissedBadgeVisible_is_false_when_IsSnoozed_is_true()
-    {
-        // When a reminder is past due and dismissed but snoozed, it is in a snoozed state, not won't rerun.
-        var snoozedRow = new ReminderRow(
-            Id: "rem-snoozed",
-            Time: "22:00",
-            DayLabel: "Today",
-            Body: "Late task",
-            Detail: "all PCs",
-            IsCompleted: false,
-            IsPast: true,
-            IsSnoozed: true,
-            SnoozeLabel: "Snoozed for 10 mins",
-            IsDismissed: true);
-
-        snoozedRow.IsPast.ShouldBeTrue();
-        snoozedRow.IsSnoozed.ShouldBeTrue();
-        snoozedRow.IsDismissedBadgeVisible.ShouldBeFalse();
-        snoozedRow.SnoozeLabel.ShouldBe("Snoozed for 10 mins");
-
-        // When not snoozed, a dismissed reminder shows the Won't rerun badge
-        var dismissedRow = snoozedRow with { IsSnoozed = false, SnoozeLabel = null };
-        dismissedRow.IsDismissedBadgeVisible.ShouldBeTrue();
-        dismissedRow.DismissedLabel.ShouldBe("Won't rerun");
-    }
-
-    [Fact]
     public void RebuildRows_renders_snooze_badge_and_label_for_snoozed_reminders()
     {
         var due = new DateTimeOffset(DateTime.SpecifyKind(DateTime.Today, DateTimeKind.Local));
@@ -163,7 +136,6 @@ public sealed class ReminderSnoozeTests : IDisposable
         rowAfter.SnoozeLabel.ShouldBe("Snoozed for 10 mins");
         rowAfter.SnoozeToolTip.ShouldNotBeNull();
         rowAfter.SnoozeToolTip.ShouldContain("Snoozed for 10 mins");
-        rowAfter.IsOverdue.ShouldBeFalse();
     }
 
     [Fact]
@@ -233,101 +205,6 @@ public sealed class ReminderSnoozeTests : IDisposable
         await _vm.DeleteCommand.ExecuteAsync(row);
 
         _snoozeService.IsSnoozed("rem-delete", out _).ShouldBeFalse();
-    }
-
-    [Fact]
-    public void Overdue_reminder_on_today_shows_wont_rerun_badge_only_when_dismissed()
-    {
-        var pastTimeToday = DateTime.SpecifyKind(DateTime.Today, DateTimeKind.Local);
-        var due = new DateTimeOffset(pastTimeToday);
-        _vm.Items.Add(new ReminderResponse(
-            "rem-overdue-today",
-            "rem-overdue-today",
-            due,
-            "Past task",
-            TimeZoneInfo.Local.Id,
-            null,
-            null,
-            false,
-            null,
-            due,
-            due));
-
-        _vm.RebuildRows();
-
-        var row = _vm.Rows.FirstOrDefault(r => r.Id == "rem-overdue-today");
-        row.ShouldNotBeNull();
-        row.IsPast.ShouldBeTrue();
-        row.IsDismissed.ShouldBeFalse();
-        row.IsDismissedBadgeVisible.ShouldBeFalse();
-
-        // Explicitly dismiss as "Don't remind me"
-        _snoozeService.MarkDismissed("rem-overdue-today");
-
-        var dismissedRow = _vm.Rows.FirstOrDefault(r => r.Id == "rem-overdue-today");
-        dismissedRow.ShouldNotBeNull();
-        dismissedRow.IsDismissed.ShouldBeTrue();
-        dismissedRow.IsDismissedBadgeVisible.ShouldBeTrue();
-        dismissedRow.DismissedLabel.ShouldBe("Won't rerun");
-        dismissedRow.DismissedToolTip.ShouldContain("will not alert again");
-    }
-
-    [Fact]
-    public void Dismissed_reminders_persist_across_reopen_and_settings_reloads()
-    {
-        var tempFile = Path.Combine(Path.GetTempPath(), $"pcconnect_settings_test_{Guid.NewGuid():N}.json");
-        try
-        {
-            var settings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempFile);
-            var service1 = new ReminderSnoozeService(settings, (_, _) => new DisposableAction(() => { }));
-
-            // Mark a reminder dismissed
-            const string reminderId = "01a0d667-D1F4-71d5-bb79-41c63e34f9f5";
-            service1.MarkDismissed(reminderId);
-            service1.IsDismissed(reminderId).ShouldBeTrue();
-
-            // Simulate app restart: new CompanionSettings reading from the same file, new ReminderSnoozeService
-            var reloadedSettings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempFile);
-            var service2 = new ReminderSnoozeService(reloadedSettings, (_, _) => new DisposableAction(() => { }));
-
-            // Verify it is recognized immediately and case-insensitively
-            service2.IsDismissed(reminderId.ToLowerInvariant()).ShouldBeTrue();
-            service2.IsDismissed(reminderId.ToUpperInvariant()).ShouldBeTrue();
-
-            // When vm rebuilds rows with this service, row shows won't rerun
-            var due = new DateTimeOffset(DateTime.SpecifyKind(DateTime.Today, DateTimeKind.Local));
-            var vm2 = new RemindersViewModel(_api,
-                new DevicesViewModel(_api, NullLogger<DevicesViewModel>.Instance),
-                NullLogger<RemindersViewModel>.Instance,
-                service2);
-            vm2.Items.Add(new ReminderResponse(
-                reminderId,
-                reminderId,
-                due,
-                "gdfgdfgdf",
-                TimeZoneInfo.Local.Id,
-                null,
-                null,
-                false,
-                null,
-                due,
-                due));
-
-            vm2.RebuildRows();
-
-            var row = vm2.Rows.Single(r => r.Id.Equals(reminderId, StringComparison.OrdinalIgnoreCase));
-            row.IsDismissed.ShouldBeTrue();
-            row.IsDismissedBadgeVisible.ShouldBeTrue();
-            row.DismissedLabel.ShouldBe("Won't rerun");
-            row.DismissedToolTip.ShouldContain("will not alert again");
-        }
-        finally
-        {
-            if (File.Exists(tempFile))
-            {
-                File.Delete(tempFile);
-            }
-        }
     }
 
     public void Dispose()

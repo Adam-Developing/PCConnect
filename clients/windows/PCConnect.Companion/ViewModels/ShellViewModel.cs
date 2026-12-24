@@ -678,8 +678,7 @@ public partial class ShellViewModel(
             string TargetText,
             bool IsRecurring,
             bool IsSnoozed,
-            string? SnoozeLabel,
-            bool IsDismissed)>(reminders.Items.Count);
+            string? SnoozeLabel)>(reminders.Items.Count);
 
         foreach (var r in reminders.Items)
         {
@@ -687,7 +686,6 @@ public partial class ShellViewModel(
             var isRecurring = !string.IsNullOrEmpty(r.Rrule);
             ReminderSnoozeInfo? sInfo = null;
             var isSnoozed = snoozeService is not null && snoozeService.IsSnoozed(r.Id, out sInfo);
-            var isDismissed = snoozeService is not null && snoozeService.IsDismissed(r.Id);
 
             projected.Add((
                 Reminder: r,
@@ -698,8 +696,7 @@ public partial class ShellViewModel(
                 TargetText: reminders.DescribeTargets(r.DeviceIds, deviceLookup),
                 IsRecurring: isRecurring,
                 IsSnoozed: isSnoozed,
-                SnoozeLabel: isSnoozed && sInfo is not null ? $"Snoozed for {sInfo.FormattedDuration}" : null,
-                IsDismissed: isDismissed));
+                SnoozeLabel: isSnoozed && sInfo is not null ? $"Snoozed for {sInfo.FormattedDuration}" : null));
         }
 
         for (var offset = 0; offset < 7; offset++)
@@ -761,8 +758,7 @@ public partial class ShellViewModel(
                             TargetText: entry.TargetText,
                             IsCompleted: isCompleted,
                             IsSnoozed: entry.IsSnoozed,
-                            SnoozeLabel: entry.SnoozeLabel,
-                            IsDismissed: entry.IsDismissed)));
+                            SnoozeLabel: entry.SnoozeLabel)));
                 }
             }
 
@@ -879,7 +875,6 @@ public partial class ShellViewModel(
                     isCompleted: isRecurring ? HasRecurringSeriesEnded(reminder) : wi.IsCompleted,
                     isSnoozed: wi.IsSnoozed,
                     snoozeLabel: wi.SnoozeLabel,
-                    isDismissed: wi.IsDismissed,
                     isRecurring: isRecurring,
                     reminder: reminder);
                 break;
@@ -904,7 +899,6 @@ public partial class ShellViewModel(
                     isCompleted: isRecurring ? HasRecurringSeriesEnded(reminder) : rr.IsCompleted,
                     isSnoozed: rr.IsSnoozed,
                     snoozeLabel: rr.SnoozeLabel,
-                    isDismissed: rr.IsDismissed,
                     isRecurring: isRecurring,
                     reminder: reminder);
                 break;
@@ -921,11 +915,10 @@ public partial class ShellViewModel(
         bool isCompleted,
         bool isSnoozed,
         string? snoozeLabel,
-        bool isDismissed,
         bool isRecurring,
         ReminderResponse? reminder)
     {
-        var (statusText, statusTone) = DescribeEventStatus(isCompleted, isSnoozed, snoozeLabel, isDismissed);
+        var (statusText, statusTone) = DescribeEventStatus(isCompleted, isSnoozed, snoozeLabel);
         ActiveEventDetail = new EventDetailModalViewModel
         {
             Id = id,
@@ -937,7 +930,6 @@ public partial class ShellViewModel(
             StatusTone = statusTone,
             IsCompleted = isCompleted,
             IsSnoozed = isSnoozed,
-            IsDismissed = isDismissed,
             IsRecurring = isRecurring,
         };
 
@@ -953,11 +945,9 @@ public partial class ShellViewModel(
     private static (string Text, string Tone) DescribeEventStatus(
         bool isCompleted,
         bool isSnoozed,
-        string? snoozeLabel,
-        bool isDismissed) =>
+        string? snoozeLabel) =>
         isCompleted ? ("Completed", "Online")
         : isSnoozed ? (snoozeLabel ?? "Snoozed", "Warn")
-        : isDismissed ? ("Won't rerun", "Danger")
         : ("Scheduled", "Offline");
 
     private async Task LoadOccurrencesForActiveDetailAsync(

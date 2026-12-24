@@ -404,7 +404,6 @@ public partial class RemindersViewModel(
                 RebuildRows();
             });
             snoozeService.ReminderUnsnoozed += _ => UiDispatcher.Run(RebuildRows);
-            snoozeService.ReminderDismissed += _ => UiDispatcher.Run(RebuildRows);
         }
 
         if (settings is not null && !_isSettingsHooked)
@@ -1306,7 +1305,7 @@ public partial class RemindersViewModel(
                                 }
                             }
 
-                            var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(entry.Reminder.Id);
+                            var (isSnoozed, snoozeInfo) = GetSnoozeState(entry.Reminder.Id);
                             var isPastTime = day < today || (day == today && occLocal.TimeOfDay <= nowTime);
                             dayRecurring.Add((
                                 occLocal.TimeOfDay,
@@ -1320,7 +1319,6 @@ public partial class RemindersViewModel(
                                     isPast: !isSnoozed && (isPastTime || isCompleted),
                                     isSnoozed,
                                     snoozeInfo,
-                                    isDismissed,
                                     isRecurring: true,
                                     bodyOverride: bodyOverride)));
                         }
@@ -1328,7 +1326,7 @@ public partial class RemindersViewModel(
                     else if (entry.StartDate == day)
                     {
                         var isCompleted = entry.Reminder.IsCompleted;
-                        var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(entry.Reminder.Id);
+                        var (isSnoozed, snoozeInfo) = GetSnoozeState(entry.Reminder.Id);
                         var isPastTime = day < today || (day == today && entry.Local.TimeOfDay <= nowTime);
                         dayNonRecurring.Add((
                             entry.Local.TimeOfDay,
@@ -1342,7 +1340,6 @@ public partial class RemindersViewModel(
                                 isPast: !isSnoozed && (isPastTime || isCompleted),
                                 isSnoozed,
                                 snoozeInfo,
-                                isDismissed,
                                 isRecurring: false)));
                     }
                 }
@@ -1385,7 +1382,7 @@ public partial class RemindersViewModel(
             {
                 var day = DateOnly.FromDateTime(local.Date);
                 var isCompleted = reminder.IsCompleted;
-                var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(reminder.Id);
+                var (isSnoozed, snoozeInfo) = GetSnoozeState(reminder.Id);
                 var isPastTime = day < today || (day == today && local.TimeOfDay <= nowTime);
                 var isFilteredPast = !isSnoozed && (day < today || isCompleted);
 
@@ -1407,8 +1404,7 @@ public partial class RemindersViewModel(
                     isCompleted,
                     isPast: !isSnoozed && (isPastTime || isCompleted),
                     isSnoozed,
-                    snoozeInfo,
-                    isDismissed));
+                    snoozeInfo));
             }
 
             // 2. Recurring reminders (distinct definition for each recurring series)
@@ -1424,7 +1420,7 @@ public partial class RemindersViewModel(
                     }
                 }
 
-                var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(reminder.Id);
+                var (isSnoozed, snoozeInfo) = GetSnoozeState(reminder.Id);
                 _allRecurringRows.Add(CreateReminderRow(
                     reminder,
                     local,
@@ -1435,7 +1431,6 @@ public partial class RemindersViewModel(
                     isPast: false,
                     isSnoozed,
                     snoozeInfo,
-                    isDismissed,
                     isRecurring: true));
             }
 
@@ -1521,12 +1516,11 @@ public partial class RemindersViewModel(
         return true;
     }
 
-    private (bool IsSnoozed, ReminderSnoozeInfo? Info, bool IsDismissed) GetSnoozeState(string reminderId)
+    private (bool IsSnoozed, ReminderSnoozeInfo? Info) GetSnoozeState(string reminderId)
     {
         ReminderSnoozeInfo? info = null;
         var isSnoozed = snoozeService is not null && snoozeService.IsSnoozed(reminderId, out info);
-        var isDismissed = snoozeService is not null && snoozeService.IsDismissed(reminderId);
-        return (isSnoozed, info, isDismissed);
+        return (isSnoozed, info);
     }
 
     private ReminderRow CreateReminderRow(
@@ -1539,7 +1533,6 @@ public partial class RemindersViewModel(
         bool isPast,
         bool isSnoozed,
         ReminderSnoozeInfo? snoozeInfo,
-        bool isDismissed,
         bool isRecurring = false,
         string? bodyOverride = null)
     {
@@ -1568,7 +1561,6 @@ public partial class RemindersViewModel(
             IsSnoozed: isSnoozed,
             SnoozeLabel: snoozeLabel,
             SnoozeToolTip: snoozeToolTip,
-            IsDismissed: isDismissed,
             IsRecurring: isRecurring);
     }
 
@@ -2159,10 +2151,8 @@ public partial class RemindersViewModel(
                                         hasPastOccurrences &&
                                         !HasRecurringSeriesEnded(snapshot);
         var previousSnooze = snoozeService?.GetSnooze(id);
-        var wasDismissed = snoozeService?.IsDismissed(id) == true;
 
         snoozeService?.CancelSnooze(id);
-        snoozeService?.ClearDismissed(id);
 
         IsBusy = true;
         try
@@ -2260,10 +2250,6 @@ public partial class RemindersViewModel(
                                 snoozeService?.Snooze(restored.Id, restored.Body, restored.DueAt, remaining);
                             }
                         }
-                        else if (wasDismissed)
-                        {
-                            snoozeService?.MarkDismissed(restored.Id);
-                        }
 
                         offlineStore?.UpsertCachedReminder(restored);
                         UpsertItem(restored);
@@ -2318,10 +2304,8 @@ public partial class RemindersViewModel(
     public async Task RescheduleForTodayAsync(string reminderId)
     {
         var previousSnooze = snoozeService?.GetSnooze(reminderId);
-        var wasDismissed = snoozeService?.IsDismissed(reminderId) == true;
 
         snoozeService?.CancelSnooze(reminderId);
-        snoozeService?.ClearDismissed(reminderId);
 
         var item = Items.FirstOrDefault(r => r.Id == reminderId);
         if (item is null)
@@ -2409,10 +2393,6 @@ public partial class RemindersViewModel(
                                         snoozeService?.Snooze(reverted.Id, reverted.Body, reverted.DueAt, remaining);
                                     }
                                 }
-                                else if (wasDismissed)
-                                {
-                                    snoozeService?.MarkDismissed(reverted.Id);
-                                }
 
                                 offlineStore?.UpsertCachedReminder(reverted);
                                 UpsertItem(reverted);
@@ -2458,7 +2438,6 @@ public partial class RemindersViewModel(
         var isPast = row?.IsPast ?? (item!.DueAt <= DateTimeOffset.UtcNow || item.IsCompleted);
 
         snoozeService?.CancelSnooze(id);
-        snoozeService?.ClearDismissed(id);
 
         if (wasCompleted && isPast && RequestReopenChoice is not null)
         {
@@ -2482,11 +2461,6 @@ public partial class RemindersViewModel(
             {
                 await RescheduleForTodayAsync(id);
                 return;
-            }
-
-            if (choice == ReopenChoice.KeepOverdue)
-            {
-                snoozeService?.MarkDismissed(id);
             }
         }
 

@@ -110,8 +110,7 @@ public sealed class TimeFormattingTests
             TargetText: "This PC",
             IsCompleted: false,
             IsSnoozed: true,
-            SnoozeLabel: "Snoozed for 10 mins",
-            IsDismissed: false);
+            SnoozeLabel: "Snoozed for 10 mins");
 
         item.Id.ShouldBe("test-reminder-1");
         item.Time.ShouldBe("14:30");
@@ -123,10 +122,8 @@ public sealed class TimeFormattingTests
         item.IsCompleted.ShouldBeFalse();
         item.IsSnoozed.ShouldBeTrue();
         item.SnoozeLabel.ShouldBe("Snoozed for 10 mins");
-        item.IsDismissed.ShouldBeFalse();
         item.IsSnoozedBadgeVisible.ShouldBeTrue();
         item.IsCompletedBadgeVisible.ShouldBeFalse();
-        item.IsWonTRerunBadgeVisible.ShouldBeFalse();
         item.IsActiveBadgeVisible.ShouldBeFalse();
     }
 
@@ -140,11 +137,10 @@ public sealed class TimeFormattingTests
             TimeAndDate = "14:30 · Friday 25 September 2026",
             Recurrence = "Every Friday",
             Targets = "This PC",
-            StatusText = "Won't rerun",
-            StatusTone = "Danger",
+            StatusText = "Scheduled",
+            StatusTone = "Offline",
             IsCompleted = false,
             IsSnoozed = false,
-            IsDismissed = true,
             CanComplete = true,
             CanEdit = true,
             CanDelete = true
@@ -155,14 +151,12 @@ public sealed class TimeFormattingTests
         model.TimeAndDate.ShouldBe("14:30 · Friday 25 September 2026");
         model.Recurrence.ShouldBe("Every Friday");
         model.Targets.ShouldBe("This PC");
-        model.StatusText.ShouldBe("Won't rerun");
-        model.StatusTone.ShouldBe("Danger");
+        model.StatusText.ShouldBe("Scheduled");
+        model.StatusTone.ShouldBe("Offline");
         model.IsCompleted.ShouldBeFalse();
-        model.IsDismissed.ShouldBeTrue();
-        model.IsWonTRerunBadgeVisible.ShouldBeTrue();
         model.IsCompletedBadgeVisible.ShouldBeFalse();
         model.IsSnoozedBadgeVisible.ShouldBeFalse();
-        model.IsActiveBadgeVisible.ShouldBeFalse();
+        model.IsActiveBadgeVisible.ShouldBeTrue();
         model.CanComplete.ShouldBeTrue();
         model.CanEdit.ShouldBeTrue();
         model.CanDelete.ShouldBeTrue();

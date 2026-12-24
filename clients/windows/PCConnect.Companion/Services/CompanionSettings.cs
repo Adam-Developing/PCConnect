@@ -27,6 +27,7 @@ public sealed class CompanionSettings
     private readonly string _filePath;
     private readonly ILogger<CompanionSettings> logger;
     private State _state = new();
+    private DateTimeOffset _lastActiveSavedUtc = DateTimeOffset.MinValue;
 
     public event Action? Loaded;
     public event Action? TimeFormatChanged;
@@ -128,10 +129,19 @@ public sealed class CompanionSettings
         }
     }
 
-    public IReadOnlyList<string> DismissedReminders => _state.DismissedReminders ?? Array.Empty<string>();
+    public DateTimeOffset? LastActiveUtc => _state.LastActiveUtc;
 
-    public void SaveDismissedReminders(IEnumerable<string> value) =>
-        Update(_state with { DismissedReminders = value.Distinct(StringComparer.OrdinalIgnoreCase).ToArray() });
+    public void RecordLastActiveUtc(DateTimeOffset utcNow, bool force = false)
+    {
+        var normalised = utcNow.ToUniversalTime();
+        if (!force && _state.LastActiveUtc is not null && (normalised - _lastActiveSavedUtc) < TimeSpan.FromSeconds(60))
+        {
+            return;
+        }
+
+        _lastActiveSavedUtc = normalised;
+        Update(_state with { LastActiveUtc = normalised });
+    }
 
     public void Load()
     {
@@ -151,11 +161,9 @@ public sealed class CompanionSettings
                         .Where(CommandTypes.All.Contains)
                         .Distinct(StringComparer.Ordinal)
                         .ToArray(),
-                    DismissedReminders = (loaded.DismissedReminders ?? Array.Empty<string>())
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToArray(),
                     Use24HourClock = loaded.Use24HourClock,
                     HideRecurring = loaded.HideRecurring,
+                    LastActiveUtc = loaded.LastActiveUtc,
                 };
             }
         }
@@ -210,7 +218,7 @@ public sealed class CompanionSettings
 
         public string? ThisDeviceId { get; init; }
 
-        public string[]? DismissedReminders { get; init; } = Array.Empty<string>();
+        public DateTimeOffset? LastActiveUtc { get; init; }
 
         public bool Use24HourClock { get; init; } = true;
 
