@@ -7,6 +7,14 @@ Options -Indexes -MultiViews
     # Block direct requests to hidden files (except .well-known)
     RewriteRule ^\.(?!well-known) - [R=404,L]
 
+    # Redirect explicit /index.html requests to the clean directory URL
+    RewriteCond %{THE_REQUEST} \s/((?:staging/)?)index\.html(?:[\s?]|$) [NC]
+    RewriteRule ^ /%1 [R=301,L]
+
+    # Redirect explicit *.html page requests (except 404.html) to clean extensionless URLs
+    RewriteCond %{THE_REQUEST} \s/((?:staging/)?)(?!404\.html(?:[\s?]|$))([^?\s]+)\.html(?:[\s?]|$) [NC]
+    RewriteRule ^ /%1%2 [R=301,L]
+
     # Strip trailing slash on non-directory subpages so relative links resolve cleanly
     RewriteCond %{REQUEST_FILENAME} !-d
     RewriteRule ^(.+)/$ $1 [R=301,L]
@@ -28,4 +36,29 @@ Options -Indexes -MultiViews
     Header always set X-Frame-Options "DENY"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
     Header always set Permissions-Policy "accelerometer=(), camera=(), geolocation=(), microphone=(), payment=()"
+
+    SetEnvIf Request_URI "^/staging" IS_STAGING
+    Header always set X-Robots-Tag "noindex, nofollow" env=IS_STAGING
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript application/javascript application/json application/xml text/xml image/svg+xml application/manifest+json
+</IfModule>
+
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType image/png "access plus 30 days"
+    ExpiresByType image/jpeg "access plus 30 days"
+    ExpiresByType image/gif "access plus 30 days"
+    ExpiresByType image/webp "access plus 30 days"
+    ExpiresByType image/svg+xml "access plus 30 days"
+    ExpiresByType image/x-icon "access plus 30 days"
+    ExpiresByType text/css "access plus 7 days"
+    ExpiresByType text/javascript "access plus 7 days"
+    ExpiresByType application/javascript "access plus 7 days"
+    ExpiresByType application/manifest+json "access plus 7 days"
+    ExpiresByType text/html "access plus 0 seconds"
+    ExpiresByType application/xml "access plus 0 seconds"
+    ExpiresByType text/xml "access plus 0 seconds"
+    ExpiresByType text/plain "access plus 0 seconds"
 </IfModule>

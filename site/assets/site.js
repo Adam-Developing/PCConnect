@@ -229,7 +229,7 @@
 
     const linksHtml = navItems
       .map((item) => {
-        const active = current === item.href ? ' class="active"' : "";
+        const active = current === item.href ? ' class="active" aria-current="page"' : "";
         return `<li><a href="${siteHref(item.href)}"${active}>${item.label}</a></li>`;
       })
       .join("");
@@ -242,7 +242,7 @@
     mount.innerHTML = `
       <div class="container nav-bar">
         <a href="${siteHref("/")}" class="brand-link">
-          <img src="${siteHref("/assets/logo.png")}" alt="PCConnect logo" class="brand-logo" onerror="this.style.display='none'" />
+          <img src="${siteHref("/assets/logo.png")}" alt="PCConnect logo" class="brand-logo" width="36" height="36" onerror="this.style.display='none'" />
           <span>PCConnect</span>
         </a>
         <button type="button" class="nav-toggle" id="nav-toggle-btn" aria-expanded="false" aria-controls="nav-collapse-menu" aria-label="Toggle navigation">
@@ -2088,10 +2088,14 @@
     const items = document.querySelectorAll(".reveal");
     if (!items.length) return;
 
-    if (!("IntersectionObserver" in window)) {
-      items.forEach((el) => el.classList.add("is-visible"));
+    if (
+      !("IntersectionObserver" in window) ||
+      (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+    ) {
       return;
     }
+
+    document.documentElement.classList.add("js-reveal");
 
     const observer = new IntersectionObserver(
       function (entries) {
@@ -2105,7 +2109,14 @@
       { threshold: 0.08, rootMargin: "0px 0px -30px 0px" }
     );
 
-    items.forEach((el) => observer.observe(el));
+    const foldY = window.innerHeight * 0.95;
+    items.forEach(function (el) {
+      if (el.getBoundingClientRect().top < foldY) {
+        el.classList.add("is-visible");
+      } else {
+        observer.observe(el);
+      }
+    });
   }
 
   function initHomeInteractive() {

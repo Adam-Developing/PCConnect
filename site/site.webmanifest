@@ -1,15 +1,37 @@
 {
+  "id": "./",
   "name": "PCConnect",
   "short_name": "PCConnect",
+  "description": "Control your Windows computer from your Android phone and schedule full-screen desktop reminders across every PC you own.",
+  "lang": "en-GB",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#F8FAFC",
   "theme_color": "#2563EB",
+  "categories": [
+    "utilities",
+    "productivity"
+  ],
   "icons": [
     {
       "src": "./assets/logo.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Download",
+      "short_name": "Download",
+      "url": "./download",
+      "description": "Download PCConnect for Windows and Android"
+    },
+    {
+      "name": "My Account",
+      "short_name": "Account",
+      "url": "./account",
+      "description": "Manage paired PCs and reminders"
     }
   ]
 }

@@ -1,15 +1,107 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/download</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/how-to-install</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/screenshots</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/about</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/sign-up</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/account</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/feedback</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/contact</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/privacy</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/google-play-privacy</loc></url>
-  <url><loc>https://pcconnect.adamdeveloping.co.uk/terms-conditions</loc></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/</loc>
+    <lastmod>2026-12-25</lastmod>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/og-image.png</image:loc>
+      <image:title>PCConnect Remote PC Power Control and Full-Screen Reminders</image:title>
+      <image:caption>Control Windows 10 and Windows 11 computers from Android and schedule unmissable full-screen desktop reminders.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/windows-companion.png</image:loc>
+      <image:title>PCConnect Windows Desktop Overview</image:title>
+      <image:caption>Live connection status, tasks for today, and the weekly reminder schedule in one Windows desktop window.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/android-device-detail.png</image:loc>
+      <image:title>PCConnect Android Remote Power Controls</image:title>
+      <image:caption>Six remote power actions on Android: Lock, Sleep, Hibernate, Sign Out, Restart, and Shut Down.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/windows-reminder.png</image:loc>
+      <image:title>PCConnect Full-Screen Reminder Alert on Windows</image:title>
+      <image:caption>Full-screen reminder overlay that fills your Windows monitor until completed or snoozed.</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/download</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/how-to-install</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/screenshots</loc>
+    <lastmod>2026-12-25</lastmod>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/android-devices.png</image:loc>
+      <image:title>My PCs on Android</image:title>
+      <image:caption>View online status for every linked Windows computer and run quick Lock or Sleep actions.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/android-device-detail.png</image:loc>
+      <image:title>Six Remote Power Controls on Android</image:title>
+      <image:caption>Trigger Lock, Sleep, Hibernate, Sign Out, Restart, or Shut Down with confirmation for critical actions.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/android-reminders.png</image:loc>
+      <image:title>Reminders List and Calendar on Android</image:title>
+      <image:caption>Track daily tasks, repeating schedules, and completed reminders in a list or calendar view.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/android-reminder-editor.png</image:loc>
+      <image:title>Reminder Schedule Editor on Android</image:title>
+      <image:caption>Create one-off or repeating reminders and select target Windows computers.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/windows-companion.png</image:loc>
+      <image:title>PCConnect Windows Desktop Overview</image:title>
+      <image:caption>Inspect connection status, tasks for today, and the full week of upcoming reminders.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/windows-reminders.png</image:loc>
+      <image:title>Windows Monthly Calendar and Reminder Editor</image:title>
+      <image:caption>Browse upcoming days on a monthly calendar and edit reminders from Windows.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://pcconnect.adamdeveloping.co.uk/assets/screenshots/windows-reminder.png</image:loc>
+      <image:title>Full-Screen Reminder Alert on Windows</image:title>
+      <image:caption>Full-screen alert overlay displayed across your monitor when a reminder becomes due.</image:caption>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/about</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/sign-up</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/account</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/feedback</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/contact</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/privacy</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/google-play-privacy</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
+  <url>
+    <loc>https://pcconnect.adamdeveloping.co.uk/terms-conditions</loc>
+    <lastmod>2026-12-25</lastmod>
+  </url>
 </urlset>

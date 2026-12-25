@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+Disallow: /v2/
+Disallow: /api/
+Disallow: /legacy/
+Disallow: /rt
+Disallow: /openapi/
+Disallow: /staging/
+Disallow: /verify-email
+Disallow: /sign-up-success
+Disallow: /password-reset
+Disallow: /unsubscribe
+
+Sitemap: https://pcconnect.adamdeveloping.co.uk/sitemap.xml
