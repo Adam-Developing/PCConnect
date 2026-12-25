@@ -427,6 +427,165 @@ public sealed class CompanionResponsivenessTests
         }
     }
 
+    [Fact]
+    public async Task Optimistic_reminder_creation_does_not_suppress_due_trigger_and_still_deduplicates_already_shown_offline_reminders()
+    {
+        var nowLocal = DateTimeOffset.Now;
+        var futureLocal = nowLocal.AddMinutes(10);
+        futureLocal = new DateTimeOffset(futureLocal.Year, futureLocal.Month, futureLocal.Day, futureLocal.Hour, futureLocal.Minute, 0, futureLocal.Offset);
+        var serverIdCounter = 0;
+
+        using var http = new HttpClient(new StubHandler(async req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/meta/discovery", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse(HttpStatusCode.OK, new DiscoveryResponse(
+                    "2.0", "http://localhost/rt", new Dictionary<string, string>(), new Dictionary<string, string>(),
+                    new Dictionary<string, DateTimeOffset?>(), ["reminders.targets"], DateTimeOffset.UtcNow));
+            }
+
+            if (path.EndsWith("/auth/refresh", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse(HttpStatusCode.OK, new TokenPairResponse(
+                    "access-token", 900, "refresh-token", "Bearer", ["user"]));
+            }
+
+            if (path.EndsWith("/devices", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse(HttpStatusCode.OK, new Page<DeviceResponse>([
+                    new("pc-self", "ADAM-PC", "windows", "Windows 11", "5.0.0", "active", true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, [], []),
+                ], null));
+            }
+
+            if (path.EndsWith("/commands", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse(HttpStatusCode.OK, new Page<CommandResponse>([], null));
+            }
+
+            if (path.EndsWith("/reminders", StringComparison.OrdinalIgnoreCase) && req.Method == HttpMethod.Get)
+            {
+                return JsonResponse(HttpStatusCode.OK, new Page<ReminderResponse>([], null));
+            }
+
+            if (path.EndsWith("/sessions", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse(HttpStatusCode.OK, new Page<SessionResponse>([], null));
+            }
+
+            if (path.EndsWith("/profile", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/me", StringComparison.OrdinalIgnoreCase))
+            {
+                return JsonResponse(HttpStatusCode.OK, new ProfileResponse(
+                    "user-1", "test@example.com", true, "Test", "User", "Europe/London", "en-GB", "active", false, DateTimeOffset.UtcNow));
+            }
+
+            if (path.EndsWith("/reminders", StringComparison.OrdinalIgnoreCase) && req.Method == HttpMethod.Post)
+            {
+                var body = JsonSerializer.Deserialize<CreateReminderRequest>(await req.Content!.ReadAsStringAsync(), WebJson)!;
+                serverIdCounter++;
+                var createdId = serverIdCounter == 1 ? "rem-future-1" : "rem-offline-1";
+                var due = body.DueAt;
+                return JsonResponse(HttpStatusCode.Created, new ReminderResponse(
+                    createdId, body.Body, due, due.ToLocalTime().ToString("HH:mm"), body.Timezone ?? "Etc/UTC",
+                    null, null, false, null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, body.DeviceIds));
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+        }));
+
+        var settingsPath = Path.Combine(Path.GetTempPath(), $"pcc_opt_due_{Guid.NewGuid():N}.json");
+        var offlinePath = Path.Combine(Path.GetTempPath(), $"pcc_opt_due_{Guid.NewGuid():N}.bin");
+        try
+        {
+            var tokenStore = new PreseededTokenStore();
+            var client = new PcConnectClient(http, new PcConnectClientOptions { BaseAddress = "http://localhost" }, tokenStore);
+            var realtime = new PcConnectRealtimeClient(client, NullLogger<PcConnectRealtimeClient>.Instance);
+            var settings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, settingsPath) { ThisDeviceId = "pc-self" };
+            var offlineStore = new ReminderOfflineStore(NullLogger<ReminderOfflineStore>.Instance, offlinePath);
+            var snoozeService = new ReminderSnoozeService(settings, (_, _) => new NoopDisposable());
+            var devices = new DevicesViewModel(client, NullLogger<DevicesViewModel>.Instance, offlineStore, settings);
+            var reminders = new RemindersViewModel(client, devices, NullLogger<RemindersViewModel>.Instance, snoozeService, settings, offlineStore);
+            var account = new AccountViewModel(client, NullLogger<AccountViewModel>.Instance, offlineStore);
+            var startup = new StartupRegistration(NullLogger<StartupRegistration>.Instance);
+            var settingsVm = new SettingsViewModel(client, settings, startup, devices, NullLogger<SettingsViewModel>.Instance);
+            var pipe = new PCConnect.Agent.Execution.ProvisioningPipeClient(
+                NullLogger<PCConnect.Agent.Execution.ProvisioningPipeClient>.Instance,
+                pipeName: $"pcconnect-test-pipe-{Guid.NewGuid():N}",
+                connectTimeout: TimeSpan.FromMilliseconds(15));
+            var shell = new ShellViewModel(client, realtime, settings, pipe, devices, reminders, account, settingsVm, NullLogger<ShellViewModel>.Instance, snoozeService, offlineStore);
+            var presenter = new ReminderPresenter(realtime, reminders, shell, settings, snoozeService, NullLogger<ReminderPresenter>.Instance);
+            var shownBatches = new List<IReadOnlyList<DueAlertItem>>();
+            presenter.ShowOverlayOverride = shownBatches.Add;
+
+            reminders.Initialise();
+            await shell.InitialiseAsync();
+            presenter.Start();
+
+            // 1. Create a future reminder optimistically; LocalIdMapped swaps local-* -> rem-future-1.
+            reminders.NewBody = "Check oven";
+            reminders.NewDate = futureLocal.Date;
+            reminders.NewTime = futureLocal.ToString("HH:mm");
+            await reminders.AddCommand.ExecuteAsync(null);
+
+            reminders.Items.ShouldContain(r => r.Id == "rem-future-1");
+            var createdDue = reminders.Items.Single(r => r.Id == "rem-future-1").DueAt;
+
+            // Must NOT fire early, and MUST fire once due (not suppressed by LocalIdMapped!).
+            presenter.CollectDueReminders(createdDue.AddMinutes(-1)).ShouldBeEmpty();
+            var dueFuture = presenter.CollectDueReminders(createdDue.AddSeconds(1));
+            dueFuture.Count.ShouldBe(1);
+            dueFuture[0].ReminderId.ShouldBe("rem-future-1");
+
+            // 2. Offline reminder that WAS already shown under local-* before LocalIdMapped must stay deduplicated.
+            var pastDue = DateTimeOffset.UtcNow.AddMinutes(-2);
+            const string localOfflineId = "local-offline-abc";
+            var offlineRem = new ReminderResponse(localOfflineId, "Already popped offline", pastDue, pastDue.ToLocalTime().ToString("HH:mm"), "Etc/UTC", null, null, false, null, pastDue, pastDue, ["pc-self"]);
+            offlineStore.EnqueueCreate(offlineRem, new CreateReminderRequest("Already popped offline", pastDue, "Etc/UTC", null, null, ["pc-self"]));
+            reminders.UpsertItem(offlineRem);
+
+            // Simulate the alert overlay having already shown localOfflineId (adds key to _shownOccurrences).
+            presenter.EvaluateLocalDueReminders(DateTimeOffset.UtcNow);
+            shownBatches.Count.ShouldBe(1);
+            shownBatches[0][0].ReminderId.ShouldBe(localOfflineId);
+            presenter.CollectDueReminders(DateTimeOffset.UtcNow).ShouldBeEmpty();
+
+            var flushed = await reminders.FlushOfflineAsync();
+            flushed.ShouldBeTrue();
+            reminders.Items.ShouldContain(r => r.Id == "rem-offline-1");
+
+            presenter.CollectDueReminders(DateTimeOffset.UtcNow).ShouldBeEmpty();
+        }
+        finally
+        {
+            if (File.Exists(settingsPath)) File.Delete(settingsPath);
+            if (File.Exists(offlinePath)) File.Delete(offlinePath);
+        }
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public void Dispose() { }
+    }
+
+    private sealed class PreseededTokenStore : ITokenStore
+    {
+        private StoredTokens? _tokens = new("test-refresh-token", null, null);
+
+        public Task<StoredTokens?> ReadAsync(CancellationToken ct = default) => Task.FromResult(_tokens);
+
+        public Task WriteAsync(StoredTokens tokens, CancellationToken ct = default)
+        {
+            _tokens = tokens;
+            return Task.CompletedTask;
+        }
+
+        public Task ClearAsync(CancellationToken ct = default)
+        {
+            _tokens = null;
+            return Task.CompletedTask;
+        }
+    }
+
     private static HttpResponseMessage JsonResponse(HttpStatusCode status, object payload) =>
         new(status)
         {

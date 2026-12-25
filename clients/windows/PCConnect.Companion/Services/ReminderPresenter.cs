@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using PCConnect.Client;
 using PCConnect.Companion.ViewModels;
 using PCConnect.Companion.Views;
+using PCConnect.Core.Contracts;
 
 namespace PCConnect.Companion.Services;
 
@@ -62,6 +63,8 @@ public sealed class ReminderPresenter(
     /// buffered alerts are immediately replacing it).
     /// </summary>
     public event Action? AlertOverlayClosed;
+
+    public Action<IReadOnlyList<DueAlertItem>>? ShowOverlayOverride { get; set; }
 
     public bool HasActiveOverlay =>
         _activeWindow is { IsClosed: false } || _pendingAlerts.Count > 0;
@@ -163,12 +166,7 @@ public sealed class ReminderPresenter(
             return Task.CompletedTask;
         };
 
-        reminders.LocalIdMapped += (localId, created) => RunOnUi(() =>
-        {
-            _knownReminderIds.Add(created.Id);
-            _shownOccurrences.Add(OccurrenceKey(created.Id, created.DueAt));
-            _activeWindow?.RemapReminderId(localId, created.Id);
-        });
+        reminders.LocalIdMapped += (localId, created) => RunOnUi(() => RemapLocalReminderId(localId, created));
 
         shell.StartupHydrated += () => RunOnUi(() =>
         {
@@ -206,6 +204,35 @@ public sealed class ReminderPresenter(
         {
             EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: true);
         }
+    }
+
+    private void RemapLocalReminderId(string localId, ReminderResponse created)
+    {
+        _knownReminderIds.Remove(localId);
+        _knownReminderIds.Add(created.Id);
+
+        var prefix = localId + "@";
+        var matchingShown = _shownOccurrences
+            .Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        foreach (var oldKey in matchingShown)
+        {
+            _shownOccurrences.Remove(oldKey);
+            _shownOccurrences.Add(created.Id + oldKey[localId.Length..]);
+        }
+
+        var matchingPending = _pendingAlerts
+            .Where(kv => kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(kv => kv.Value)
+            .ToList();
+        foreach (var pending in matchingPending)
+        {
+            _pendingAlerts.Remove(pending.Key);
+            var newKey = OccurrenceKey(created.Id, pending.DueAt);
+            _pendingAlerts[newKey] = pending with { Key = newKey, ReminderId = created.Id };
+        }
+
+        _activeWindow?.RemapReminderId(localId, created.Id);
     }
 
     private void RecordKnownReminderIds()
@@ -609,6 +636,12 @@ public sealed class ReminderPresenter(
 
     private void OpenOverlayWindow(IReadOnlyList<DueAlertItem> items)
     {
+        if (ShowOverlayOverride is { } showOverride)
+        {
+            showOverride(items);
+            return;
+        }
+
         logger.LogInformation("Opening full-screen reminder overlay with {Count} due reminder(s)", items.Count);
 
         if (_previousForegroundHwnd == IntPtr.Zero)

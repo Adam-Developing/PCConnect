@@ -1129,7 +1129,7 @@ public sealed class GoogleCalendarService(
               <div class="card">
                 <div class="badge">{{symbol}}</div>
                 <h1>{{safeTitle}}</h1>
-                <p>{{safeMessage}}</p>
+                <!--email_off--><p>{{safeMessage}}</p><!--/email_off-->
               </div>
             </body>
             </html>
