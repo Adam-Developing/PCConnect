@@ -250,7 +250,23 @@ class PcConnectApi(
         delete("/v2/reminders/$reminderId/occurrences?occursAt=$encoded")
     }
 
-    suspend fun deleteReminder(reminderId: String) = delete("/v2/reminders/$reminderId")
+    suspend fun deleteReminder(reminderId: String, entireSeries: Boolean = false) {
+        val path = if (entireSeries) {
+            "/v2/reminders/$reminderId?entireSeries=true"
+        } else {
+            "/v2/reminders/$reminderId"
+        }
+        delete(path)
+
+        if (entireSeries) {
+            // Compatibility with an older live server that ignores `entireSeries=true`
+            // and only ends future occurrences on the first DELETE.
+            val stillExists = runCatching { reminder(reminderId) }.getOrNull()
+            if (stillExists != null && stillExists.id == reminderId) {
+                delete(path)
+            }
+        }
+    }
 
     suspend fun restoreReminder(reminderId: String): Reminder = post("/v2/reminders/$reminderId/restore", Unit)
 

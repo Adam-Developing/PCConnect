@@ -422,8 +422,32 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
     public Task<ReminderResponse?> UpdateReminderAsync(string reminderId, UpdateReminderRequest request, CancellationToken ct = default) =>
         SendAsync<ReminderResponse>(HttpMethod.Patch, $"/v2/reminders/{reminderId}", request, true, ct);
 
-    public async Task DeleteReminderAsync(string reminderId, CancellationToken ct = default) =>
-        await SendAsync<object>(HttpMethod.Delete, $"/v2/reminders/{reminderId}", null, true, ct);
+    public async Task DeleteReminderAsync(string reminderId, bool entireSeries = false, CancellationToken ct = default)
+    {
+        var path = entireSeries
+            ? $"/v2/reminders/{reminderId}?entireSeries=true"
+            : $"/v2/reminders/{reminderId}";
+
+        await SendAsync<object>(HttpMethod.Delete, path, null, true, ct);
+
+        if (entireSeries)
+        {
+            // Compatibility with an older live server that ignores `entireSeries=true`
+            // and only ends future occurrences on the first DELETE.
+            try
+            {
+                var existing = await GetReminderAsync(reminderId, ct);
+                if (existing is not null && string.Equals(existing.Id, reminderId, StringComparison.Ordinal))
+                {
+                    await SendAsync<object>(HttpMethod.Delete, path, null, true, ct);
+                }
+            }
+            catch
+            {
+                // 404 or empty mock body means the reminder is already deleted.
+            }
+        }
+    }
 
     public Task<ReminderResponse?> RestoreReminderAsync(string reminderId, CancellationToken ct = default) =>
         SendAsync<ReminderResponse>(HttpMethod.Post, $"/v2/reminders/{reminderId}/restore", null, true, ct);

@@ -560,11 +560,11 @@ public sealed class ReminderCrudTests : IDisposable
     }
 
     [Fact]
-    public async Task DeleteAsync_recurring_reminder_removes_future_occurrences_and_keeps_past()
+    public async Task CancelFutureOccurrencesAsync_removes_future_occurrences_and_keeps_past_with_undo()
     {
         var due = DateTimeOffset.UtcNow.AddDays(-2);
         var original = new ReminderResponse(
-            Id: "rem-rec-del",
+            Id: "rem-rec-cancel",
             Body: "Daily standup",
             DueAt: due,
             DueLocalTime: "09:00",
@@ -578,23 +578,409 @@ public sealed class ReminderCrudTests : IDisposable
             DeviceIds: ["dev-1"]);
         _vm.Items.Add(original);
 
-        var deleteCalled = false;
+        var deletePath = string.Empty;
         _handler.DeleteHandler = req =>
         {
-            req.RequestUri!.AbsolutePath.ShouldBe("/v2/reminders/rem-rec-del");
-            deleteCalled = true;
+            deletePath = req.RequestUri!.PathAndQuery;
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         };
 
-        await _vm.DeleteCommand.ExecuteAsync("rem-rec-del");
+        var patched = false;
+        var reopened = false;
+        _handler.PatchHandler = req =>
+        {
+            req.RequestUri!.AbsolutePath.ShouldBe("/v2/reminders/rem-rec-cancel");
+            patched = true;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(original with { IsCompleted = true }, WebJson)),
+            };
+        };
+        _handler.PostHandler = req =>
+        {
+            req.RequestUri!.AbsolutePath.ShouldBe("/v2/reminders/rem-rec-cancel/complete");
+            reopened = true;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(original, WebJson)),
+            };
+        };
 
-        deleteCalled.ShouldBeTrue();
-        _vm.StatusMessage.ShouldBe("Future occurrences removed.");
+        await _vm.CancelFutureOccurrencesCommand.ExecuteAsync("rem-rec-cancel");
+
+        deletePath.ShouldBe("/v2/reminders/rem-rec-cancel");
+        _vm.StatusMessage.ShouldBe("Future occurrences cancelled.");
         _vm.CanUndo.ShouldBeTrue();
         _vm.Items.Count.ShouldBe(1);
-        _vm.Items.Single().Id.ShouldBe("rem-rec-del");
+        _vm.Items.Single().Id.ShouldBe("rem-rec-cancel");
         _vm.Items.Single().IsCompleted.ShouldBeTrue();
         _vm.Items.Single().RecurrenceUntil.ShouldNotBeNull();
+
+        await _vm.UndoCommand.ExecuteAsync(null);
+
+        patched.ShouldBeTrue();
+        reopened.ShouldBeTrue();
+        _vm.Items.Single().IsCompleted.ShouldBeFalse();
+        _vm.Items.Single().RecurrenceUntil.ShouldBeNull();
+        _vm.StatusMessage.ShouldBe("Future occurrences restored.");
+    }
+
+    [Fact]
+    public async Task DeleteAsync_recurring_reminder_deletes_entire_series_with_live_server_fallback_and_undo()
+    {
+        var due = DateTimeOffset.UtcNow.AddDays(-2);
+        var original = new ReminderResponse(
+            Id: "rem-rec-full-del",
+            Body: "Hourly check",
+            DueAt: due,
+            DueLocalTime: "09:00",
+            Timezone: "Europe/London",
+            Rrule: "FREQ=HOURLY",
+            RecurrenceUntil: null,
+            IsCompleted: false,
+            CompletedAt: null,
+            CreatedAt: due.AddDays(-1),
+            UpdatedAt: due.AddDays(-1),
+            DeviceIds: ["dev-1"]);
+        _vm.Items.Add(original);
+
+        var deleteCalls = new List<string>();
+        var endedOnServer = original with { RecurrenceUntil = DateTimeOffset.UtcNow.AddMinutes(-1), IsCompleted = true };
+        var serverState = original;
+
+        _handler.DeleteHandler = req =>
+        {
+            deleteCalls.Add(req.RequestUri!.PathAndQuery);
+            if (deleteCalls.Count == 1)
+            {
+                // Simulate an older live server that ignored ?entireSeries=true on the first DELETE
+                // and only ended future occurrences instead of soft-deleting the row.
+                serverState = endedOnServer;
+            }
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        };
+
+        _handler.GetHandler = req =>
+        {
+            req.RequestUri!.AbsolutePath.ShouldBe("/v2/reminders/rem-rec-full-del");
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(serverState, WebJson)),
+            };
+        };
+
+        var restoreCalled = false;
+        var patchCalled = false;
+        var reopenCalled = false;
+        _handler.PostHandler = req =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/restore", StringComparison.Ordinal))
+            {
+                restoreCalled = true;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(endedOnServer, WebJson)),
+                };
+            }
+            if (req.RequestUri.AbsolutePath.EndsWith("/complete", StringComparison.Ordinal))
+            {
+                reopenCalled = true;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(original, WebJson)),
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+
+        _handler.PatchHandler = req =>
+        {
+            patchCalled = true;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(endedOnServer with { RecurrenceUntil = null }, WebJson)),
+            };
+        };
+
+        await _vm.DeleteCommand.ExecuteAsync("rem-rec-full-del");
+
+        deleteCalls.Count.ShouldBe(2);
+        deleteCalls.ShouldAllBe(q => q == "/v2/reminders/rem-rec-full-del?entireSeries=true");
+        _vm.Items.ShouldBeEmpty();
+        _vm.StatusMessage.ShouldBe("Reminder deleted.");
+        _vm.CanUndo.ShouldBeTrue();
+
+        await _vm.UndoCommand.ExecuteAsync(null);
+
+        restoreCalled.ShouldBeTrue();
+        patchCalled.ShouldBeTrue();
+        reopenCalled.ShouldBeTrue();
+        _vm.Items.Count.ShouldBe(1);
+        _vm.Items.Single().RecurrenceUntil.ShouldBeNull();
+        _vm.Items.Single().IsCompleted.ShouldBeFalse();
+        _vm.StatusMessage.ShouldBe("Reminder restored.");
+    }
+
+    [Fact]
+    public async Task DeleteAsync_on_selected_day_occurrence_row_deletes_only_that_single_occurrence_and_supports_undo()
+    {
+        var yesterday = DateOnly.FromDateTime(DateTime.Today).AddDays(-1);
+        var startLocal = new DateTimeOffset(DateTime.SpecifyKind(yesterday.ToDateTime(TimeOnly.MinValue), DateTimeKind.Local));
+        var tz = TimeZoneInfo.Local.HasIanaId
+            ? TimeZoneInfo.Local.Id
+            : (TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out var iana) ? iana : "Etc/UTC");
+
+        var series = new ReminderResponse(
+            Id: "rem-hourly-gi",
+            Body: "gi",
+            DueAt: startLocal.ToUniversalTime(),
+            DueLocalTime: "00:00",
+            Timezone: tz,
+            Rrule: "FREQ=HOURLY",
+            RecurrenceUntil: null,
+            IsCompleted: false,
+            CompletedAt: null,
+            CreatedAt: startLocal.AddDays(-1).ToUniversalTime(),
+            UpdatedAt: startLocal.AddDays(-1).ToUniversalTime(),
+            DeviceIds: ["dev-1"]);
+        _vm.Items.Add(series);
+
+        // Mark 00:00 and 01:00 as completed ("Done"), matching the user's screenshot
+        var midnightUtc = startLocal.ToUniversalTime();
+        var oneAmUtc = startLocal.AddHours(1).ToUniversalTime();
+        _vm.SetOccurrences("rem-hourly-gi", [
+            new ReminderOccurrenceResponse(1, "rem-hourly-gi", midnightUtc, "completed", midnightUtc, null, "gi"),
+            new ReminderOccurrenceResponse(2, "rem-hourly-gi", oneAmUtc, "completed", oneAmUtc, null, "gi"),
+        ]);
+
+        // Select Yesterday on the calendar -> expands into 24 individual occurrence rows
+        _vm.BeginDaySelection(yesterday, extend: false, toggle: false);
+        _vm.EndDaySelection();
+
+        _vm.RecurringRows.Count.ShouldBe(24);
+        var midnightRow = _vm.RecurringRows[0];
+        midnightRow.IsOccurrenceRow.ShouldBeTrue();
+        midnightRow.OccurrenceAt.ShouldNotBeNull();
+        midnightRow.IsCompleted.ShouldBeTrue();
+
+        var seriesDeleteCalled = false;
+        var occurrenceDeleteCalled = false;
+        _handler.DeleteHandler = req =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/occurrences", StringComparison.OrdinalIgnoreCase))
+            {
+                occurrenceDeleteCalled = true;
+                req.RequestUri.Query.ShouldContain("occursAt=");
+                var skipped = new ReminderOccurrenceResponse(1, "rem-hourly-gi", midnightUtc, "skipped", null, null, "gi");
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(skipped, WebJson)),
+                };
+            }
+
+            seriesDeleteCalled = true;
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        };
+
+        UpdateReminderOccurrenceRequest? undoPost = null;
+        _handler.PostHandler = req =>
+        {
+            req.RequestUri!.AbsolutePath.ShouldBe("/v2/reminders/rem-hourly-gi/occurrences");
+            var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            undoPost = JsonSerializer.Deserialize<UpdateReminderOccurrenceRequest>(body, WebJson);
+            var restored = new ReminderOccurrenceResponse(1, "rem-hourly-gi", midnightUtc, undoPost!.Status ?? "completed", midnightUtc, null, "gi");
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(restored, WebJson)),
+            };
+        };
+
+        // Delete ONLY the 00:00 occurrence row
+        await _vm.DeleteCommand.ExecuteAsync(midnightRow);
+
+        seriesDeleteCalled.ShouldBeFalse();
+        occurrenceDeleteCalled.ShouldBeTrue();
+        _vm.StatusMessage.ShouldBe("Occurrence deleted.");
+        _vm.CanUndo.ShouldBeTrue();
+
+        // Series itself must still exist untouched, and the remaining 23 occurrences on Yesterday must remain visible
+        _vm.Items.Count.ShouldBe(1);
+        _vm.Items.Single().RecurrenceUntil.ShouldBeNull();
+        _vm.Items.Single().IsCompleted.ShouldBeFalse();
+        _vm.RecurringRows.Count.ShouldBe(23);
+        _vm.RecurringRows.ShouldNotContain(r => r.OccurrenceAt == midnightRow.OccurrenceAt);
+        _vm.RecurringRows[0].IsCompleted.ShouldBeTrue(); // 01:00 Done is still right there
+
+        // Undo restores the deleted 00:00 occurrence back to its prior "completed" status
+        await _vm.UndoCommand.ExecuteAsync(null);
+
+        undoPost.ShouldNotBeNull();
+        undoPost.Status.ShouldBe("completed");
+        _vm.StatusMessage.ShouldBe("Occurrence restored.");
+        _vm.RecurringRows.Count.ShouldBe(24);
+        _vm.RecurringRows[0].IsCompleted.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Bulk_delete_checked_one_time_reminders_deletes_only_checked_rows_and_supports_batch_undo()
+    {
+        var tomorrow = DateTimeOffset.UtcNow.AddDays(1);
+        var r1 = new ReminderResponse("rem-b1", "Task 1", tomorrow, "09:00", "Etc/UTC", null, null, false, null, tomorrow, tomorrow);
+        var r2 = new ReminderResponse("rem-b2", "Task 2", tomorrow.AddHours(1), "10:00", "Etc/UTC", null, null, false, null, tomorrow, tomorrow);
+        var r3 = new ReminderResponse("rem-b3", "Task 3", tomorrow.AddHours(2), "11:00", "Etc/UTC", null, null, false, null, tomorrow, tomorrow);
+
+        _vm.UpsertItems([r1, r2, r3]);
+        _vm.NonRecurringRows.Count.ShouldBe(3);
+        _vm.HasCheckedRows.ShouldBeFalse();
+
+        // Check Task 1 and Task 3; leave Task 2 unchecked
+        _vm.NonRecurringRows[0].IsChecked = true;
+        _vm.NonRecurringRows[2].IsChecked = true;
+
+        _vm.HasCheckedRows.ShouldBeTrue();
+        _vm.CheckedRowsCount.ShouldBe(2);
+        _vm.SomeButNotAllVisibleRowsChecked.ShouldBeTrue();
+        _vm.AllVisibleRowsChecked.ShouldBeFalse();
+        _vm.BulkDeleteButtonText.ShouldBe("Delete (2)");
+
+        var deletedPaths = new List<string>();
+        _handler.DeleteHandler = req =>
+        {
+            lock (deletedPaths)
+            {
+                deletedPaths.Add(req.RequestUri!.AbsolutePath);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        };
+
+        _handler.PostHandler = req =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/rem-b1/restore", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(r1, WebJson)),
+                };
+            }
+            if (req.RequestUri.AbsolutePath.EndsWith("/rem-b3/restore", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(r3, WebJson)),
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+
+        await _vm.DeleteSelectedCommand.ExecuteAsync(null);
+
+        _vm.HasCheckedRows.ShouldBeFalse();
+        _vm.CheckedRowsCount.ShouldBe(0);
+        deletedPaths.Count.ShouldBe(2);
+        deletedPaths.ShouldContain("/v2/reminders/rem-b1");
+        deletedPaths.ShouldContain("/v2/reminders/rem-b3");
+        _vm.Items.Select(static i => i.Id).ShouldBe(["rem-b2"]);
+        _vm.StatusMessage.ShouldBe("2 reminders deleted.");
+        _vm.CanUndo.ShouldBeTrue();
+
+        await _vm.UndoCommand.ExecuteAsync(null);
+
+        _vm.Items.Select(static i => i.Id).ShouldBe(["rem-b1", "rem-b2", "rem-b3"]);
+        _vm.StatusMessage.ShouldBe("Reminders restored.");
+    }
+
+    [Fact]
+    public async Task Shift_range_select_and_bulk_delete_occurrences_skips_only_checked_occurrences_and_clears_on_day_switch()
+    {
+        var yesterday = DateOnly.FromDateTime(DateTime.Today).AddDays(-1);
+        var startLocal = new DateTimeOffset(DateTime.SpecifyKind(yesterday.ToDateTime(TimeOnly.MinValue), DateTimeKind.Local));
+        var tz = TimeZoneInfo.Local.HasIanaId
+            ? TimeZoneInfo.Local.Id
+            : (TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out var iana) ? iana : "Etc/UTC");
+
+        var series = new ReminderResponse(
+            Id: "rem-hourly-bulk",
+            Body: "gi",
+            DueAt: startLocal.ToUniversalTime(),
+            DueLocalTime: "00:00",
+            Timezone: tz,
+            Rrule: "FREQ=HOURLY",
+            RecurrenceUntil: null,
+            IsCompleted: false,
+            CompletedAt: null,
+            CreatedAt: startLocal.AddDays(-1).ToUniversalTime(),
+            UpdatedAt: startLocal.AddDays(-1).ToUniversalTime());
+        _vm.Items.Add(series);
+
+        _vm.BeginDaySelection(yesterday, extend: false, toggle: false);
+        _vm.EndDaySelection();
+        _vm.RecurringRows.Count.ShouldBe(24);
+
+        // Toggle Select All on -> all 24 checked; toggle again -> 0 checked
+        _vm.ToggleSelectAllVisibleCommand.Execute(null);
+        _vm.AllVisibleRowsChecked.ShouldBeTrue();
+        _vm.CheckedRowsCount.ShouldBe(24);
+
+        _vm.ToggleSelectAllVisibleCommand.Execute(null);
+        _vm.HasCheckedRows.ShouldBeFalse();
+        _vm.CheckedRowsCount.ShouldBe(0);
+
+        // Check 00:00 and Shift-extend to 03:00 -> 4 occurrences checked (00:00, 01:00, 02:00, 03:00)
+        _vm.ToggleRowSelection(_vm.RecurringRows[0], extendRange: false);
+        _vm.ToggleRowSelection(_vm.RecurringRows[3], extendRange: true);
+        _vm.CheckedRowsCount.ShouldBe(4);
+        _vm.BulkDeleteButtonText.ShouldBe("Delete (4)");
+
+        var skippedCount = 0;
+        var seriesDeleted = false;
+        _handler.DeleteHandler = req =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/occurrences", StringComparison.OrdinalIgnoreCase))
+            {
+                Interlocked.Increment(ref skippedCount);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("null"),
+                };
+            }
+
+            seriesDeleted = true;
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        };
+
+        _handler.PostHandler = req =>
+        {
+            var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            var upd = JsonSerializer.Deserialize<UpdateReminderOccurrenceRequest>(body, WebJson)!;
+            var restored = new ReminderOccurrenceResponse(0, "rem-hourly-bulk", upd.OccursAt, upd.Status ?? "pending", null, null, "gi");
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(restored, WebJson)),
+            };
+        };
+
+        await _vm.DeleteSelectedCommand.ExecuteAsync(null);
+
+        seriesDeleted.ShouldBeFalse();
+        skippedCount.ShouldBe(4);
+        _vm.HasCheckedRows.ShouldBeFalse();
+        _vm.RecurringRows.Count.ShouldBe(20);
+        _vm.StatusMessage.ShouldBe("4 occurrences deleted.");
+        _vm.CanUndo.ShouldBeTrue();
+
+        await _vm.UndoCommand.ExecuteAsync(null);
+        _vm.RecurringRows.Count.ShouldBe(24);
+        _vm.StatusMessage.ShouldBe("Occurrences restored.");
+
+        // Check 2 items on Yesterday, then switch calendar day -> off-screen checked items are cleared automatically
+        _vm.RecurringRows[0].IsChecked = true;
+        _vm.RecurringRows[1].IsChecked = true;
+        _vm.CheckedRowsCount.ShouldBe(2);
+
+        _vm.BeginDaySelection(yesterday.AddDays(1), extend: false, toggle: false);
+        _vm.EndDaySelection();
+        _vm.CheckedRowsCount.ShouldBe(0);
+        _vm.HasCheckedRows.ShouldBeFalse();
     }
 
     [Fact]
@@ -801,6 +1187,150 @@ public sealed class ReminderCrudTests : IDisposable
             occ.Status.ShouldBe("pending");
             _vm.StatusMessage.ShouldBe("Occurrence restored.");
             _vm.CanUndo.ShouldBeFalse();
+        }
+        finally
+        {
+            if (File.Exists(tempSettingsPath))
+            {
+                File.Delete(tempSettingsPath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Uncompleting_a_deleted_past_occurrence_preserves_it_across_EventDetail_reloads()
+    {
+        var tempSettingsPath = Path.Combine(Path.GetTempPath(), $"pcconnect-uncomplete-occ-{Guid.NewGuid():N}.json");
+        try
+        {
+            var settings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempSettingsPath);
+            var devices = new DevicesViewModel(_api, NullLogger<DevicesViewModel>.Instance);
+            var shell = new ShellViewModel(
+                _api,
+                new PcConnectRealtimeClient(_api, NullLogger<PcConnectRealtimeClient>.Instance),
+                settings,
+                new ProvisioningPipeClient(NullLogger<ProvisioningPipeClient>.Instance),
+                devices,
+                _vm,
+                new AccountViewModel(_api, NullLogger<AccountViewModel>.Instance),
+                new SettingsViewModel(_api, settings, new StartupRegistration(NullLogger<StartupRegistration>.Instance), devices, NullLogger<SettingsViewModel>.Instance),
+                NullLogger<ShellViewModel>.Instance)
+            {
+                IsSignedIn = true,
+                Page = CompanionPage.Reminders,
+            };
+
+            var nowUtc = DateTimeOffset.UtcNow;
+            var pastDeletedOccUtc = new DateTimeOffset(nowUtc.Year, nowUtc.Month, nowUtc.Day, nowUtc.Hour, 0, 0, TimeSpan.Zero).AddHours(-2);
+            var recentOccUtc = pastDeletedOccUtc.AddHours(1);
+            var nextOccUtc = pastDeletedOccUtc.AddHours(3);
+
+            var series = new ReminderResponse(
+                Id: "rem-gi-series",
+                Body: "gi",
+                DueAt: pastDeletedOccUtc.AddHours(-2),
+                DueLocalTime: "00:00",
+                Timezone: "UTC",
+                Rrule: "FREQ=HOURLY",
+                RecurrenceUntil: null,
+                IsCompleted: false,
+                CompletedAt: recentOccUtc,
+                CreatedAt: pastDeletedOccUtc.AddDays(-1),
+                UpdatedAt: nowUtc);
+            _vm.Items.Add(series);
+
+            var deletedOccStatus = "skipped";
+
+            _handler.GetHandler = req =>
+            {
+                req.RequestUri!.AbsolutePath.ShouldBe("/v2/reminders/rem-gi-series/occurrences");
+                var query = req.RequestUri.Query;
+                List<ReminderOccurrenceResponse> payload;
+
+                if (query.Contains("from=", StringComparison.OrdinalIgnoreCase) &&
+                    query.Contains("to=", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Explicit range endpoint returns untouched virtual occurrences (Id=0)
+                    // plus the stored past occurrence (Id=77) even after status becomes "pending".
+                    payload =
+                    [
+                        new(0, "rem-gi-series", pastDeletedOccUtc.AddHours(-1), "pending", null, null, "gi"),
+                        new(77, "rem-gi-series", pastDeletedOccUtc, deletedOccStatus, null, null, "gi"),
+                        new(78, "rem-gi-series", recentOccUtc, "completed", recentOccUtc, null, "gi"),
+                    ];
+                }
+                else
+                {
+                    // Simulates live server default endpoint dropping past occurrences once status == "pending".
+                    payload = [];
+                    if (!string.Equals(deletedOccStatus, "pending", StringComparison.OrdinalIgnoreCase))
+                    {
+                        payload.Add(new(77, "rem-gi-series", pastDeletedOccUtc, deletedOccStatus, null, null, "gi"));
+                    }
+                    payload.Add(new(78, "rem-gi-series", recentOccUtc, "completed", recentOccUtc, null, "gi"));
+                    payload.Add(new(0, "rem-gi-series", nextOccUtc, "pending", null, null, "gi"));
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(payload, WebJson)),
+                };
+            };
+
+            _handler.PostHandler = req =>
+            {
+                var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                var upd = JsonSerializer.Deserialize<UpdateReminderOccurrenceRequest>(body, WebJson)!;
+                deletedOccStatus = upd.Status ?? deletedOccStatus;
+                var updated = new ReminderOccurrenceResponse(
+                    77,
+                    "rem-gi-series",
+                    upd.OccursAt.ToUniversalTime(),
+                    deletedOccStatus,
+                    deletedOccStatus == "completed" ? DateTimeOffset.UtcNow : null,
+                    null,
+                    "gi");
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(updated, WebJson)),
+                };
+            };
+
+            var row = new ReminderRow("rem-gi-series", "00:00", "", "gi", "Every hour", false, false, IsRecurring: true);
+            shell.ShowEventDetail(row);
+
+            for (var i = 0; i < 40 && shell.ActiveEventDetail?.IsLoadingOccurrences == true; i++)
+            {
+                await Task.Delay(10);
+            }
+
+            shell.ActiveEventDetail.ShouldNotBeNull();
+            shell.ActiveEventDetail!.Occurrences.Count.ShouldBe(3);
+            var targetOcc = shell.ActiveEventDetail.Occurrences.First(o => o.OccursAt.ToUniversalTime() == pastDeletedOccUtc);
+            targetOcc.Status.ShouldBe("skipped");
+
+            // Complete the deleted occurrence, then uncomplete it back to "pending"
+            await shell.ToggleOccurrenceCompleteCommand.ExecuteAsync(targetOcc);
+            targetOcc.Status.ShouldBe("completed");
+
+            await shell.ToggleOccurrenceCompleteCommand.ExecuteAsync(targetOcc);
+            targetOcc.Status.ShouldBe("pending");
+            deletedOccStatus.ShouldBe("pending");
+
+            // Close and reopen detail dialog -> the uncompleted past occurrence MUST NOT disappear
+            shell.CloseEventDetail();
+            shell.ShowEventDetail(row);
+
+            for (var i = 0; i < 40 && shell.ActiveEventDetail?.IsLoadingOccurrences == true; i++)
+            {
+                await Task.Delay(10);
+            }
+
+            shell.ActiveEventDetail.ShouldNotBeNull();
+            shell.ActiveEventDetail!.Occurrences.Count.ShouldBe(3);
+            var reloaded = shell.ActiveEventDetail.Occurrences.FirstOrDefault(o => o.OccursAt.ToUniversalTime() == pastDeletedOccUtc);
+            reloaded.ShouldNotBeNull();
+            reloaded!.Status.ShouldBe("pending");
         }
         finally
         {

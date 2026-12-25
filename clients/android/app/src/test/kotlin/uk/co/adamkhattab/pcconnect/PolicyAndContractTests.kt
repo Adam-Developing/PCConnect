@@ -13,6 +13,7 @@ import uk.co.adamkhattab.pcconnect.data.CreateReminderRequest
 import uk.co.adamkhattab.pcconnect.data.Device
 import uk.co.adamkhattab.pcconnect.data.Discovery
 import uk.co.adamkhattab.pcconnect.data.FallbackPollingPolicy
+import uk.co.adamkhattab.pcconnect.data.PasswordVerifier
 import uk.co.adamkhattab.pcconnect.data.PcConnectApi
 import uk.co.adamkhattab.pcconnect.data.Reminder
 import uk.co.adamkhattab.pcconnect.data.ReminderOccurrenceResponse
@@ -26,6 +27,7 @@ import uk.co.adamkhattab.pcconnect.ui.describeRecurrence
 import uk.co.adamkhattab.pcconnect.ui.describeRrule
 import uk.co.adamkhattab.pcconnect.ui.filterRemindersByQuery
 import uk.co.adamkhattab.pcconnect.ui.formatNaturalTime
+import uk.co.adamkhattab.pcconnect.ui.hasUnsavedReminderDraftChanges
 import uk.co.adamkhattab.pcconnect.ui.isActiveReminder
 import uk.co.adamkhattab.pcconnect.ui.rruleFor
 import uk.co.adamkhattab.pcconnect.ui.scheduleSummary
@@ -636,8 +638,8 @@ class ReminderOfflineStoreTest {
                 )
             }
 
-            override suspend fun deleteReminder(reminderId: String) {
-                calls += "delete:$reminderId"
+            override suspend fun deleteReminder(reminderId: String, entireSeries: Boolean) {
+                calls += "delete:$reminderId:$entireSeries"
             }
 
             override suspend fun updateReminderOccurrence(
@@ -781,5 +783,286 @@ class ReminderSearchTest {
         assertTrue(
             filterRemindersByQuery(reminders, "no-such-reminder", devices, true, zone, now).isEmpty(),
         )
+    }
+}
+
+class AppLockPasswordVerifierTest {
+
+    @Test
+    fun `salted PBKDF2 verifier validates exact password and rejects wrong or tampered inputs`() {
+        val v1 = PasswordVerifier.create("CorrectHorseBatteryStaple!")
+        val v2 = PasswordVerifier.create("CorrectHorseBatteryStaple!")
+
+        // Random salt guarantees two verifiers for the same password never collide
+        assertFalse(v1 == v2)
+
+        assertTrue(PasswordVerifier.verify("CorrectHorseBatteryStaple!", v1))
+        assertTrue(PasswordVerifier.verify("CorrectHorseBatteryStaple!", v2))
+        assertFalse(PasswordVerifier.verify("WrongPassword123!", v1))
+        assertFalse(PasswordVerifier.verify("", v1))
+        assertFalse(PasswordVerifier.verify("CorrectHorseBatteryStaple!", ""))
+        assertFalse(PasswordVerifier.verify("CorrectHorseBatteryStaple!", "malformed"))
+        assertFalse(PasswordVerifier.verify("CorrectHorseBatteryStaple!", "10:bad:base64"))
+    }
+}
+
+class RecurringOccurrenceUncompleteRegressionTest {
+
+    private val zone = ZoneId.of("UTC")
+    private val now = Instant.parse("2026-12-25T03:01:30Z")
+
+    @Test
+    fun `uncompleting a deleted past occurrence on an active series never drops it on reload`() {
+        val activeHourly = Reminder(
+            id = "rem-gi-active",
+            body = "gi",
+            dueAt = "2026-12-25T00:00:00Z",
+            dueLocalTime = "00:00",
+            timezone = "UTC",
+            rrule = "FREQ=HOURLY",
+            recurrenceUntil = null,
+            isCompleted = false,
+            createdAt = "2026-12-25T00:00:00Z",
+            updatedAt = "2026-12-25T03:01:30Z",
+        )
+
+        // Default endpoint omits past `pending` rows (< 02:56:30Z), returning only >= cutoff.
+        val defaultServer = listOf(
+            ReminderOccurrenceResponse(id = 43, reminderId = "rem-gi-active", occursAt = "2026-12-25T03:00:00+00:00", status = "completed", effectiveBody = "gi"),
+            ReminderOccurrenceResponse(id = 0, reminderId = "rem-gi-active", occursAt = "2026-12-25T04:00:00Z", status = "pending", effectiveBody = "gi"),
+        )
+
+        // Range endpoint returns untouched virtual rows (id=0) plus the deleted+uncompleted 02:00 row (id=42, pending).
+        val pastRangeServer = listOf(
+            ReminderOccurrenceResponse(id = 0, reminderId = "rem-gi-active", occursAt = "2026-12-25T00:00:00Z", status = "pending", effectiveBody = "gi"),
+            ReminderOccurrenceResponse(id = 0, reminderId = "rem-gi-active", occursAt = "2026-12-25T01:00:00Z", status = "pending", effectiveBody = "gi"),
+            ReminderOccurrenceResponse(id = 42, reminderId = "rem-gi-active", occursAt = "2026-12-25T02:00:00+00:00", status = "pending", effectiveBody = "gi"),
+            ReminderOccurrenceResponse(id = 43, reminderId = "rem-gi-active", occursAt = "2026-12-25T03:00:00+00:00", status = "completed", effectiveBody = "gi"),
+        )
+
+        val merged = AppViewModel.mergeOccurrencesForDetail(
+            reminder = activeHourly,
+            defaultServerList = defaultServer,
+            pastRangeServerList = pastRangeServer,
+            now = now,
+            zone = zone,
+        )
+
+        assertEquals(3, merged.size)
+        assertTrue(AppViewModel.sameOccurrenceInstant("2026-12-25T02:00:00Z", merged[0].occursAt))
+        assertEquals("pending", merged[0].status)
+        assertEquals(42L, merged[0].id)
+        assertTrue(AppViewModel.sameOccurrenceInstant("2026-12-25T03:00:00Z", merged[1].occursAt))
+        assertEquals("completed", merged[1].status)
+        assertTrue(AppViewModel.sameOccurrenceInstant("2026-12-25T04:00:00Z", merged[2].occursAt))
+    }
+
+    @Test
+    fun `uncompleting an occurrence on a deleted ended recurring series preserves it online and offline`() {
+        val endedHourly = Reminder(
+            id = "rem-gi-ended",
+            body = "gi",
+            dueAt = "2026-12-25T02:00:00Z",
+            dueLocalTime = "02:00",
+            timezone = "UTC",
+            rrule = "FREQ=HOURLY",
+            recurrenceUntil = "2026-12-25T03:00:00Z",
+            isCompleted = true,
+            completedAt = "2026-12-25T03:01:00Z",
+            createdAt = "2026-12-25T02:00:00Z",
+            updatedAt = "2026-12-25T03:01:00Z",
+        )
+
+        // At 03:01:30Z, 03:00 >= cutoff (02:56:30Z), so an unpatched default endpoint returns only [03:00]
+        // once 02:00 is uncompleted to `pending`. The ended range query returns [02:00, 03:00].
+        val defaultServer = listOf(
+            ReminderOccurrenceResponse(id = 51, reminderId = "rem-gi-ended", occursAt = "2026-12-25T03:00:00Z", status = "completed", effectiveBody = "gi"),
+        )
+        val endedRangeServer = listOf(
+            ReminderOccurrenceResponse(id = 50, reminderId = "rem-gi-ended", occursAt = "2026-12-25T02:00:00+00:00", status = "pending", effectiveBody = "gi"),
+            ReminderOccurrenceResponse(id = 51, reminderId = "rem-gi-ended", occursAt = "2026-12-25T03:00:00+00:00", status = "completed", effectiveBody = "gi"),
+        )
+
+        val merged = AppViewModel.mergeOccurrencesForDetail(
+            reminder = endedHourly,
+            defaultServerList = defaultServer,
+            pastRangeServerList = endedRangeServer,
+            now = now,
+            zone = zone,
+        )
+
+        assertEquals(2, merged.size)
+        assertTrue(AppViewModel.sameOccurrenceInstant("2026-12-25T02:00:00Z", merged[0].occursAt))
+        assertEquals("pending", merged[0].status)
+        assertTrue(AppViewModel.sameOccurrenceInstant("2026-12-25T03:00:00Z", merged[1].occursAt))
+
+        // Offline local fallback for ended series must also generate past occurrences up to recurrenceUntil
+        val offlineFallback = AppViewModel.generateLocalOccurrencesFor(endedHourly, now = now, zone = zone)
+        assertEquals(
+            listOf("2026-12-25T02:00:00Z", "2026-12-25T03:00:00Z"),
+            offlineFallback.map { it.occursAt },
+        )
+
+        // Offline outbox coalesces `+00:00` and `Z` variants of the same occurrence instant
+        val store = ReminderOfflineStore(ReminderOfflineStore.InMemoryStorage())
+        store.enqueueDeleteOccurrence("rem-gi-ended", "2026-12-25T02:00:00Z")
+        store.enqueueUpdateOccurrence(
+            "rem-gi-ended",
+            UpdateReminderOccurrenceRequest(occursAt = "2026-12-25T02:00:00+00:00", status = "pending"),
+        )
+        assertEquals(1, store.pendingCount)
+        val overridden = store.applyPendingOccurrenceOverrides(endedHourly, offlineFallback)
+        assertEquals("pending", overridden.first().status)
+    }
+}
+
+class ReminderEditorDraftAndDeleteModeTest {
+
+    private val baseDate = LocalDate.of(2026, 12, 25)
+    private val baseTime = LocalTime.of(10, 0)
+    private val baseRepeat = RepeatSpec(kind = RepeatKind.Daily)
+
+    @Test
+    fun `draft guard returns false when unchanged and true on any edit`() {
+        assertFalse(
+            hasUnsavedReminderDraftChanges(
+                body = "Take meds",
+                initialBody = "Take meds",
+                date = baseDate,
+                initialDate = baseDate,
+                times = listOf(baseTime),
+                initialTimes = listOf(baseTime),
+                repeat = baseRepeat,
+                initialRepeat = baseRepeat,
+                allPcs = true,
+                initialAllPcs = true,
+                chosen = emptySet(),
+                initialChosen = emptySet(),
+            ),
+        )
+
+        assertTrue(
+            hasUnsavedReminderDraftChanges(
+                body = "Take meds!",
+                initialBody = "Take meds",
+                date = baseDate,
+                initialDate = baseDate,
+                times = listOf(baseTime),
+                initialTimes = listOf(baseTime),
+                repeat = baseRepeat,
+                initialRepeat = baseRepeat,
+                allPcs = true,
+                initialAllPcs = true,
+                chosen = emptySet(),
+                initialChosen = emptySet(),
+            ),
+        )
+
+        assertTrue(
+            hasUnsavedReminderDraftChanges(
+                body = "Take meds",
+                initialBody = "Take meds",
+                date = baseDate.plusDays(1),
+                initialDate = baseDate,
+                times = listOf(baseTime),
+                initialTimes = listOf(baseTime),
+                repeat = baseRepeat,
+                initialRepeat = baseRepeat,
+                allPcs = true,
+                initialAllPcs = true,
+                chosen = emptySet(),
+                initialChosen = emptySet(),
+            ),
+        )
+
+        assertTrue(
+            hasUnsavedReminderDraftChanges(
+                body = "Take meds",
+                initialBody = "Take meds",
+                date = baseDate,
+                initialDate = baseDate,
+                times = listOf(baseTime, LocalTime.of(14, 0)),
+                initialTimes = listOf(baseTime),
+                repeat = baseRepeat,
+                initialRepeat = baseRepeat,
+                allPcs = true,
+                initialAllPcs = true,
+                chosen = emptySet(),
+                initialChosen = emptySet(),
+            ),
+        )
+
+        assertTrue(
+            hasUnsavedReminderDraftChanges(
+                body = "Take meds",
+                initialBody = "Take meds",
+                date = baseDate,
+                initialDate = baseDate,
+                times = listOf(baseTime),
+                initialTimes = listOf(baseTime),
+                repeat = RepeatSpec(kind = RepeatKind.Weekly),
+                initialRepeat = baseRepeat,
+                allPcs = true,
+                initialAllPcs = true,
+                chosen = emptySet(),
+                initialChosen = emptySet(),
+            ),
+        )
+
+        assertTrue(
+            hasUnsavedReminderDraftChanges(
+                body = "Take meds",
+                initialBody = "Take meds",
+                date = baseDate,
+                initialDate = baseDate,
+                times = listOf(baseTime),
+                initialTimes = listOf(baseTime),
+                repeat = baseRepeat,
+                initialRepeat = baseRepeat,
+                allPcs = false,
+                initialAllPcs = true,
+                chosen = setOf("pc-1"),
+                initialChosen = emptySet(),
+            ),
+        )
+    }
+
+    @Test
+    fun `offline store preserves entireSeries flag separately for cancel future and full delete`() = runBlocking {
+        val store = ReminderOfflineStore(ReminderOfflineStore.InMemoryStorage())
+        val dueIso = "2026-12-25T09:00:00Z"
+        val rCancel = Reminder(
+            id = "rem-cancel",
+            body = "Cancel future",
+            dueAt = dueIso,
+            dueLocalTime = "09:00",
+            timezone = "UTC",
+            rrule = "FREQ=DAILY",
+            isCompleted = false,
+            createdAt = dueIso,
+            updatedAt = dueIso,
+        )
+        val rFull = rCancel.copy(id = "rem-full", body = "Delete whole series")
+
+        store.saveServerReminders(listOf(rCancel, rFull))
+        store.enqueueDelete("rem-cancel", optimisticEnded = rCancel.copy(isCompleted = true), entireSeries = false)
+        store.enqueueDelete("rem-full", optimisticEnded = null, entireSeries = true)
+
+        assertEquals(listOf("rem-cancel"), store.getReminders().map { it.id })
+
+        val calls = mutableListOf<String>()
+        val executor = object : ReminderOfflineStore.MutationExecutor {
+            override suspend fun createReminder(request: CreateReminderRequest): Reminder = throw NotImplementedError()
+            override suspend fun updateReminder(reminderId: String, request: UpdateReminderRequest): Reminder = throw NotImplementedError()
+            override suspend fun completeReminder(reminderId: String, completed: Boolean, occurrenceAt: String?): Reminder = throw NotImplementedError()
+            override suspend fun deleteReminder(reminderId: String, entireSeries: Boolean) {
+                calls += "$reminderId:$entireSeries"
+            }
+            override suspend fun updateReminderOccurrence(reminderId: String, request: UpdateReminderOccurrenceRequest): ReminderOccurrenceResponse = throw NotImplementedError()
+            override suspend fun deleteReminderOccurrence(reminderId: String, occursAt: String) = throw NotImplementedError()
+        }
+
+        assertTrue(store.flush(executor))
+        assertEquals(listOf("rem-cancel:false", "rem-full:true"), calls)
     }
 }

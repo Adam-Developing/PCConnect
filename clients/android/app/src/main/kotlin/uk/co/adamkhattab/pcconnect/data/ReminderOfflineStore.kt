@@ -10,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.security.KeyStore
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -26,6 +27,7 @@ data class PendingReminderMutation(
     val completed: Boolean? = null,
     val occurrenceAt: String? = null,
     val updateOccurrence: UpdateReminderOccurrenceRequest? = null,
+    val entireSeries: Boolean = false,
 )
 
 /**
@@ -64,7 +66,7 @@ class ReminderOfflineStore(
         suspend fun createReminder(request: CreateReminderRequest): Reminder
         suspend fun updateReminder(reminderId: String, request: UpdateReminderRequest): Reminder
         suspend fun completeReminder(reminderId: String, completed: Boolean, occurrenceAt: String?): Reminder
-        suspend fun deleteReminder(reminderId: String)
+        suspend fun deleteReminder(reminderId: String, entireSeries: Boolean = false)
         suspend fun updateReminderOccurrence(
             reminderId: String,
             request: UpdateReminderOccurrenceRequest,
@@ -90,8 +92,8 @@ class ReminderOfflineStore(
                 api.completeReminder(reminderId, completed)
             }
 
-        override suspend fun deleteReminder(reminderId: String) =
-            api.deleteReminder(reminderId)
+        override suspend fun deleteReminder(reminderId: String, entireSeries: Boolean) =
+            api.deleteReminder(reminderId, entireSeries = entireSeries)
 
         override suspend fun updateReminderOccurrence(
             reminderId: String,
@@ -291,7 +293,11 @@ class ReminderOfflineStore(
         persistLocked()
     }
 
-    fun enqueueDelete(reminderId: String, optimisticEnded: Reminder? = null) = synchronized(lock) {
+    fun enqueueDelete(
+        reminderId: String,
+        optimisticEnded: Reminder? = null,
+        entireSeries: Boolean = false,
+    ) = synchronized(lock) {
         val outbox = state.outbox.toMutableList()
         if (isLocalId(reminderId)) {
             outbox.removeAll { it.reminderId == reminderId }
@@ -307,7 +313,13 @@ class ReminderOfflineStore(
             it.reminderId == reminderId &&
                 (it.kind == KIND_UPDATE || it.kind == KIND_COMPLETE || it.kind == KIND_DELETE)
         }
-        outbox.add(PendingReminderMutation(kind = KIND_DELETE, reminderId = reminderId))
+        outbox.add(
+            PendingReminderMutation(
+                kind = KIND_DELETE,
+                reminderId = reminderId,
+                entireSeries = entireSeries,
+            ),
+        )
         val nextReminders = if (optimisticEnded != null) {
             state.reminders.upsert(optimisticEnded)
         } else {
@@ -321,12 +333,13 @@ class ReminderOfflineStore(
         reminderId: String,
         request: UpdateReminderOccurrenceRequest,
     ) = synchronized(lock) {
+        val targetKey = normalizeInstantKey(request.occursAt)
         val outbox = state.outbox.toMutableList()
         outbox.removeAll {
             it.reminderId == reminderId &&
                 (
-                    (it.kind == KIND_UPDATE_OCCURRENCE && it.updateOccurrence?.occursAt == request.occursAt) ||
-                        (it.kind == KIND_DELETE_OCCURRENCE && it.occurrenceAt == request.occursAt)
+                    (it.kind == KIND_UPDATE_OCCURRENCE && it.updateOccurrence?.let { u -> normalizeInstantKey(u.occursAt) == targetKey } == true) ||
+                        (it.kind == KIND_DELETE_OCCURRENCE && it.occurrenceAt?.let { o -> normalizeInstantKey(o) == targetKey } == true)
                     )
         }
         outbox.add(
@@ -341,12 +354,13 @@ class ReminderOfflineStore(
     }
 
     fun enqueueDeleteOccurrence(reminderId: String, occursAt: String) = synchronized(lock) {
+        val targetKey = normalizeInstantKey(occursAt)
         val outbox = state.outbox.toMutableList()
         outbox.removeAll {
             it.reminderId == reminderId &&
                 (
-                    (it.kind == KIND_DELETE_OCCURRENCE && it.occurrenceAt == occursAt) ||
-                        (it.kind == KIND_UPDATE_OCCURRENCE && it.updateOccurrence?.occursAt == occursAt)
+                    (it.kind == KIND_DELETE_OCCURRENCE && it.occurrenceAt?.let { o -> normalizeInstantKey(o) == targetKey } == true) ||
+                        (it.kind == KIND_UPDATE_OCCURRENCE && it.updateOccurrence?.let { u -> normalizeInstantKey(u.occursAt) == targetKey } == true)
                     )
         }
         outbox.add(
@@ -493,7 +507,7 @@ class ReminderOfflineStore(
                             dropMutation(next.operationId)
                             continue
                         }
-                        executor.deleteReminder(next.reminderId)
+                        executor.deleteReminder(next.reminderId, entireSeries = next.entireSeries)
                         dropMutation(next.operationId)
                         appliedAny = true
                     }
@@ -588,7 +602,11 @@ class ReminderOfflineStore(
         (filterNot { it.id == incoming.id } + incoming).sortedBy { it.dueAt }
 
     private fun normalizeInstantKey(value: String): String =
-        runCatching { Instant.parse(value).toString() }.getOrDefault(value)
+        (
+            runCatching { Instant.parse(value) }.getOrNull()
+                ?: runCatching { OffsetDateTime.parse(value).toInstant() }.getOrNull()
+            )?.epochSecond?.toString()
+            ?: value
 
     private class AndroidKeystoreFileStorage(context: Context) : Storage {
         private val file = File(context.filesDir, FILE_NAME)

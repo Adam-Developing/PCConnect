@@ -372,7 +372,8 @@ public sealed class ReminderService(
         return response;
     }
 
-    public async Task DeleteAsync(CallerIdentity caller, Guid reminderId, CancellationToken ct = default)
+    public async Task DeleteAsync(
+        CallerIdentity caller, Guid reminderId, bool entireSeries = false, CancellationToken ct = default)
     {
         caller.Require(Scopes.ReminderWrite);
 
@@ -391,6 +392,20 @@ public sealed class ReminderService(
             }
 
             var now = clock.UtcNow;
+
+            if (entireSeries)
+            {
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    DELETE FROM reminder_occurrences WHERE reminder_id = @Id AND occurs_at_utc >= @Now
+                    """, new { row.Id, Now = now }, tx, cancellationToken: ct));
+
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    UPDATE reminders SET deleted_at = now(), updated_at = now()
+                     WHERE id = @Id AND deleted_at IS NULL
+                    """, new { row.Id }, tx, cancellationToken: ct));
+
+                return ("deleted", (ReminderResponse?)null);
+            }
 
             var storedPastOccurrences = (await connection.QueryAsync<DateTime>(new CommandDefinition("""
                 SELECT occurs_at_utc FROM reminder_occurrences
@@ -606,13 +621,23 @@ public sealed class ReminderService(
                 else
                 {
                     var cutoff = clock.UtcNow.AddMinutes(-5);
-                    var upcomingInstants = allInstants.Where(i => i >= cutoff).Take(effectiveLimit).ToList();
+                    var seriesEnded = row.RecurrenceUntil is { } seriesUntil && seriesUntil < clock.UtcNow;
+                    var upcomingInstants = seriesEnded
+                        ? []
+                        : allInstants.Where(i => i >= cutoff).Take(effectiveLimit).ToList();
                     if (upcomingInstants.Count == 0)
                     {
                         upcomingInstants = allInstants.TakeLast(effectiveLimit).ToList();
                     }
 
-                    var pastStored = allInstants.Where(i => i < cutoff && storedDict.TryGetValue(i, out var s) && s.Status != "pending").TakeLast(3).ToList();
+                    // Include any past occurrence that has a stored database row — even when
+                    // its status was reverted back to 'pending' (e.g. uncompleted or restored
+                    // after being deleted/skipped) — so it never disappears on reload.
+                    var pastStoredLimit = Math.Max(5, effectiveLimit);
+                    var pastStored = allInstants
+                        .Where(i => i < cutoff && storedDict.ContainsKey(i))
+                        .TakeLast(pastStoredLimit)
+                        .ToList();
                     selectedInstants = new SortedSet<DateTimeOffset>(pastStored.Concat(upcomingInstants));
                 }
 
@@ -769,7 +794,7 @@ public sealed class ReminderService(
                 var occurrenceResponse = new ReminderOccurrenceResponse(
                     updated.Id,
                     refreshedParent.PublicId.ToString(),
-                    updated.OccursAtUtc,
+                    updated.OccursAtUtc.ToUniversalTime(),
                     updated.Status,
                     updated.CompletedAt,
                     effectiveCustom,

@@ -34,26 +34,84 @@
     <vm:BoolToDimConverter x:Key="Dim" />
     <vm:BoolToStrikethroughConverter x:Key="Strike" />
 
+    <!-- Compact check mark box for multi-selecting reminder rows -->
+    <Style x:Key="RowSelectionCheckBoxStyle" TargetType="CheckBox">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Width="24" Height="24" Background="Transparent">
+              <Border x:Name="Box"
+                      Width="17" Height="17" CornerRadius="5"
+                      Background="{StaticResource Surface}"
+                      BorderBrush="{StaticResource InkDisabled}"
+                      BorderThickness="1.5"
+                      HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path x:Name="Tick"
+                      Data="M 1 4.5 L 3.8 7.5 L 9.5 1.5"
+                      Stroke="White" StrokeThickness="2"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                      Width="9.5" Height="7.5" Stretch="Uniform"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Visibility="Collapsed" />
+              </Border>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Primary}" />
+                <Setter TargetName="Box" Property="Background" Value="{StaticResource PrimaryTint}" />
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                <Setter TargetName="Box" Property="Background" Value="{StaticResource Primary}" />
+                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Primary}" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- One reminder row in Reminders list. -->
     <DataTemplate x:Key="ReminderRowTemplate">
-      <Border Padding="6,6" Margin="0,2" CornerRadius="8" Background="Transparent">
+      <Border Padding="6,6" Margin="0,2" CornerRadius="8" BorderThickness="1">
         <Border.Style>
           <Style TargetType="Border">
             <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
             <Style.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{StaticResource Track}" />
               </Trigger>
+              <DataTrigger Binding="{Binding IsChecked}" Value="True">
+                <Setter Property="Background" Value="{StaticResource PrimaryTint}" />
+                <Setter Property="BorderBrush" Value="#BFDBFE" />
+              </DataTrigger>
             </Style.Triggers>
           </Style>
         </Border.Style>
-        <Grid Opacity="{Binding IsPast, Converter={StaticResource Dim}}">
+        <Grid>
           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
 
-          <Button Grid.Column="0" Command="{Binding DataContext.ShowEventDetailCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+          <!-- Multi-select Check Mark -->
+          <CheckBox Grid.Column="0"
+                    Style="{StaticResource RowSelectionCheckBoxStyle}"
+                    IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                    PreviewMouseLeftButtonDown="OnReminderRowCheckBoxPreviewMouseDown"
+                    ToolTip="Select reminder (Shift-click to select a range)"
+                    VerticalAlignment="Center"
+                    Margin="0,0,6,0" />
+
+          <Button Grid.Column="1"
+                  Opacity="{Binding IsPast, Converter={StaticResource Dim}}"
+                  Command="{Binding DataContext.ShowEventDetailCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                   CommandParameter="{Binding}" Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,6,0"
                   HorizontalContentAlignment="Stretch" Cursor="Hand">
             <Button.Template>
@@ -92,7 +150,9 @@
             </StackPanel>
           </Button>
 
-          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
+          <StackPanel Grid.Column="2"
+                      Opacity="{Binding IsPast, Converter={StaticResource Dim}}"
+                      Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
             <!-- Toggle Complete Button (one-time reminders) -->
             <Button Command="{Binding DataContext.CompleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                     CommandParameter="{Binding}"
@@ -144,8 +204,18 @@
             <!-- Delete Button -->
             <Button Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                     CommandParameter="{Binding}"
-                    ToolTip="Delete reminder" Width="26" Height="26" Padding="0"
+                    Width="26" Height="26" Padding="0"
                     Background="Transparent" BorderThickness="0" Cursor="Hand">
+              <Button.Style>
+                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                  <Setter Property="ToolTip" Value="Delete reminder" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsOccurrenceRow}" Value="True">
+                      <Setter Property="ToolTip" Value="Delete this occurrence" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Button.Style>
               <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource DangerInk}"
                     Width="14" Height="14" Stretch="Uniform" />
             </Button>
@@ -1256,7 +1326,121 @@
                       </Button>
                     </UniformGrid>
 
-                    <ScrollViewer x:Name="RemindersScrollViewer" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto"
+                    <!-- Multi-select & Bulk Delete Toolbar -->
+                    <Border DockPanel.Dock="Top"
+                            Margin="0,6,0,0"
+                            Padding="6,3"
+                            CornerRadius="8"
+                            BorderThickness="1"
+                            Visibility="{Binding NoRows, Converter={StaticResource NotBoolToVis}}">
+                      <Border.Style>
+                        <Style TargetType="Border">
+                          <Setter Property="Background" Value="Transparent" />
+                          <Setter Property="BorderBrush" Value="Transparent" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasCheckedRows}" Value="True">
+                              <Setter Property="Background" Value="{StaticResource PrimaryTint}" />
+                              <Setter Property="BorderBrush" Value="#BFDBFE" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
+
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                          <Button Command="{Binding ToggleSelectAllVisibleCommand}"
+                                  ToolTip="{Binding SelectAllToolTip}"
+                                  Background="Transparent" BorderThickness="0" Padding="0"
+                                  Cursor="Hand" VerticalAlignment="Center">
+                            <Button.Template>
+                              <ControlTemplate TargetType="Button">
+                                <StackPanel Orientation="Horizontal" Background="Transparent" VerticalAlignment="Center">
+                                  <Grid Width="24" Height="24">
+                                    <Border x:Name="SelectAllBox"
+                                            Width="17" Height="17" CornerRadius="5"
+                                            Background="{StaticResource Surface}"
+                                            BorderBrush="{StaticResource InkDisabled}"
+                                            BorderThickness="1.5"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                                      <Grid>
+                                        <Path Data="M 1 4.5 L 3.8 7.5 L 9.5 1.5"
+                                              Stroke="White" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              Width="9.5" Height="7.5" Stretch="Uniform"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Visibility="{Binding AllVisibleRowsChecked, Converter={StaticResource BoolToVis}}" />
+                                        <Border Width="8" Height="2" CornerRadius="1" Background="White"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                Visibility="{Binding SomeButNotAllVisibleRowsChecked, Converter={StaticResource BoolToVis}}" />
+                                      </Grid>
+                                    </Border>
+                                  </Grid>
+                                  <TextBlock x:Name="SelectAllLabel"
+                                             Text="{Binding SelectAllLabelText}"
+                                             FontSize="12"
+                                             Margin="6,0,0,0"
+                                             VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                      <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource InkSoft}" />
+                                        <Setter Property="FontWeight" Value="Medium" />
+                                        <Style.Triggers>
+                                          <DataTrigger Binding="{Binding HasCheckedRows}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource Primary}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                          </DataTrigger>
+                                        </Style.Triggers>
+                                      </Style>
+                                    </TextBlock.Style>
+                                  </TextBlock>
+                                </StackPanel>
+                                <ControlTemplate.Triggers>
+                                  <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="SelectAllBox" Property="BorderBrush" Value="{StaticResource Primary}" />
+                                  </Trigger>
+                                  <DataTrigger Binding="{Binding HasCheckedRows}" Value="True">
+                                    <Setter TargetName="SelectAllBox" Property="Background" Value="{StaticResource Primary}" />
+                                    <Setter TargetName="SelectAllBox" Property="BorderBrush" Value="{StaticResource Primary}" />
+                                  </DataTrigger>
+                                </ControlTemplate.Triggers>
+                              </ControlTemplate>
+                            </Button.Template>
+                          </Button>
+
+                          <Button Content="Clear"
+                                  Command="{Binding ClearCheckedRowsCommand}"
+                                  Style="{StaticResource LinkButton}"
+                                  FontSize="12"
+                                  Margin="10,0,0,0"
+                                  VerticalAlignment="Center"
+                                  Visibility="{Binding HasCheckedRows, Converter={StaticResource BoolToVis}}" />
+                        </WrapPanel>
+
+                        <Button Grid.Column="1"
+                                Command="{Binding DeleteSelectedCommand}"
+                                Style="{StaticResource DestructiveButton}"
+                                Visibility="{Binding HasCheckedRows, Converter={StaticResource BoolToVis}}"
+                                ToolTip="Delete all selected reminders"
+                                Height="26" Padding="10,0" Margin="8,0,0,0"
+                                VerticalAlignment="Center" Cursor="Hand">
+                          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource Icon.Delete}" Fill="White"
+                                  Width="12.5" Height="12.5" Stretch="Uniform"
+                                  VerticalAlignment="Center" Margin="0,0,5,0" />
+                            <TextBlock Text="{Binding BulkDeleteButtonText}"
+                                       Foreground="White" FontSize="12" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                      </Grid>
+                    </Border>
+
+                    <ScrollViewer x:Name="RemindersScrollViewer" Margin="0,2,0,0" VerticalScrollBarVisibility="Auto"
                                   ScrollChanged="OnRemindersScrollChanged">
                       <StackPanel Background="Transparent">
                         <!-- Non-recurring section header (shown when recurring reminders are also present and visible) -->
@@ -1565,6 +1749,14 @@
                           </ScrollViewer>
                         </DockPanel>
                       </Border>
+
+                      <Button Content="Cancel future occurrences"
+                              Command="{Binding CancelFutureOccurrencesCommand}"
+                              Visibility="{Binding IsEditingActiveRecurring, Converter={StaticResource BoolToVis}}"
+                              ToolTip="Stop all future occurrences while keeping past history"
+                              Height="34" Margin="0,0,0,8"
+                              Foreground="{StaticResource WarnInk}"
+                              Cursor="Hand" />
 
                       <Grid>
                         <Grid.ColumnDefinitions>
@@ -2428,9 +2620,27 @@
                 <Button Command="{Binding DataContext.EditActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                         Content="Edit" Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand" />
 
+                <Button Command="{Binding DataContext.CancelFutureActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        Content="Cancel future"
+                        Visibility="{Binding CanCancelFuture, Converter={StaticResource BoolToVis}}"
+                        Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand"
+                        Foreground="{StaticResource WarnInk}"
+                        ToolTip="Stop all future occurrences while keeping past history" />
+
                 <Button Command="{Binding DataContext.DeleteActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        Content="Delete" Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand"
-                        Foreground="{StaticResource DangerInk}" />
+                        Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand"
+                        Foreground="{StaticResource DangerInk}">
+                  <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                      <Setter Property="Content" Value="Delete" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsRecurring}" Value="True">
+                          <Setter Property="Content" Value="Delete series" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Button.Style>
+                </Button>
               </WrapPanel>
 
               <Button Grid.Column="1" Click="OnEventDetailCloseClick" Content="Close"

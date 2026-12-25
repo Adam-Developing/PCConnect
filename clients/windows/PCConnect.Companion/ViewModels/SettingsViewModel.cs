@@ -30,6 +30,7 @@ public sealed partial class SettingsViewModel(
 
     /// <summary>The last locally saved name, which the box is compared against.</summary>
     private string _savedPcName = string.Empty;
+    private bool _isLoading;
 
     [ObservableProperty]
     private string _reminderBackground = "#0B1120";
@@ -99,13 +100,21 @@ public sealed partial class SettingsViewModel(
 
     public void Load()
     {
-        ReminderBackground = settings.ReminderBackground;
-        ReminderForeground = settings.ReminderForeground;
-        PcName = settings.PcName;
-        _savedPcName = settings.PcName;
-        StartWithWindows = startup.IsEnabled;
-        Use24HourClock = settings.Use24HourClock;
-        HideRecurring = settings.HideRecurring;
+        _isLoading = true;
+        try
+        {
+            ReminderBackground = settings.ReminderBackground;
+            ReminderForeground = settings.ReminderForeground;
+            PcName = settings.PcName;
+            _savedPcName = settings.PcName;
+            StartWithWindows = startup.IsEnabled;
+            Use24HourClock = settings.Use24HourClock;
+            HideRecurring = settings.HideRecurring;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
 
         RebuildSwatches();
         RebuildCommands(settings.AllowedCommands, settings.PasswordRequiredCommands);
@@ -219,6 +228,11 @@ public sealed partial class SettingsViewModel(
 
     partial void OnStartWithWindowsChanged(bool value)
     {
+        if (_isLoading)
+        {
+            return;
+        }
+
         if (!startup.Set(value))
         {
             // The registry refused. Say so rather than leaving a switch on that

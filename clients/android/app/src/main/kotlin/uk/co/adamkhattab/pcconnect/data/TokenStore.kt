@@ -39,10 +39,29 @@ class TokenStore(context: Context) {
         get() = preferences.getString(KEY_BASE_URL, null)
         set(value) = preferences.edit().putString(KEY_BASE_URL, value).apply()
 
+    /** Whether opening or resuming PCConnect requires fingerprint or password unlock. */
+    var appLockEnabled: Boolean
+        get() = preferences.getBoolean(KEY_APP_LOCK, false)
+        set(value) = preferences.edit().putBoolean(KEY_APP_LOCK, value).apply()
+
     /** Whether a fingerprint or face check is required before a destructive command. */
     var requireBiometricForDestructive: Boolean
         get() = preferences.getBoolean(KEY_BIOMETRIC, true)
         set(value) = preferences.edit().putBoolean(KEY_BIOMETRIC, value).apply()
+
+    fun saveOfflinePasswordVerifier(password: String) {
+        if (password.isEmpty()) return
+        val verifier = PasswordVerifier.create(password)
+        preferences.edit().putString(KEY_PASSWORD_VERIFIER, encrypt(verifier)).apply()
+    }
+
+    fun hasOfflinePasswordVerifier(): Boolean =
+        decrypt(preferences.getString(KEY_PASSWORD_VERIFIER, null)) != null
+
+    fun verifyOfflinePassword(password: String): Boolean {
+        val decrypted = decrypt(preferences.getString(KEY_PASSWORD_VERIFIER, null)) ?: return false
+        return PasswordVerifier.verify(password, decrypted)
+    }
 
     /**
      * Commands additionally marked as requiring confirmation on this phone.
@@ -122,7 +141,9 @@ class TokenStore(context: Context) {
         const val PREFERENCES = "pcconnect.session"
         const val KEY_REFRESH = "refreshToken"
         const val KEY_BASE_URL = "baseUrl"
+        const val KEY_APP_LOCK = "appLockEnabled"
         const val KEY_BIOMETRIC = "requireBiometric"
+        const val KEY_PASSWORD_VERIFIER = "passwordVerifier"
         const val KEY_MOBILE_PROTECTED_COMMANDS = "mobileProtectedCommands"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "pcconnect.session.v2"

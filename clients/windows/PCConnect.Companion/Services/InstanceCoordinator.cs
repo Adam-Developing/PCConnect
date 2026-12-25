@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
 
@@ -21,7 +22,9 @@ namespace PCConnect.Companion.Services;
 public sealed class InstanceCoordinator : IDisposable
 {
     private const string ShowVerb = "SHOW";
+    private const string PingVerb = "PING";
     private const string AckReply = "OK";
+    private const int AsfwAny = -1;
 
     private readonly int _sessionId = Process.GetCurrentProcess().SessionId;
     private readonly int _currentPid = Environment.ProcessId;
@@ -40,27 +43,37 @@ public sealed class InstanceCoordinator : IDisposable
     /// <summary>
     /// Returns <c>true</c> if this process is now the sole active companion in
     /// the current user session, or <c>false</c> if an existing healthy instance
-    /// handled <c>SHOW</c> and this duplicate launch should exit immediately.
+    /// handled the handoff and this duplicate launch should exit immediately.
     /// </summary>
-    public async Task<bool> EnsureSingleInstanceAsync()
+    public async Task<bool> EnsureSingleInstanceAsync(bool showExistingWindow = true)
     {
         var currentPath = Environment.ProcessPath;
         var peers = FindUserSessionPeers();
 
         if (peers.Count > 0)
         {
-            var hasSamePathPeer = peers.Any(p =>
-                !string.IsNullOrEmpty(currentPath) &&
-                string.Equals(p.ExecutablePath, currentPath, StringComparison.OrdinalIgnoreCase));
+            var samePathPeers = peers
+                .Where(p =>
+                    !string.IsNullOrEmpty(currentPath) &&
+                    string.Equals(p.ExecutablePath, currentPath, StringComparison.OrdinalIgnoreCase))
+                .ToList();
 
-            if (hasSamePathPeer && await TrySignalExistingInstanceAsync())
+            if (samePathPeers.Count > 0)
             {
-                foreach (var (_, proc) in peers)
+                if (showExistingWindow)
                 {
-                    proc.Dispose();
+                    GrantForegroundActivation(samePathPeers.Select(p => p.Process.Id));
                 }
 
-                return false;
+                if (await TrySignalExistingInstanceAsync(showExistingWindow ? ShowVerb : PingVerb))
+                {
+                    foreach (var (_, proc) in peers)
+                    {
+                        proc.Dispose();
+                    }
+
+                    return false;
+                }
             }
 
             // Either the running peer is from a different path (e.g. old installed
@@ -102,7 +115,14 @@ public sealed class InstanceCoordinator : IDisposable
         return true;
     }
 
-    public void StartListening(Action onShowRequested, ILogger? logger = null)
+    public void StartListening(Action onShowRequested, ILogger? logger = null) =>
+        StartListening(() =>
+        {
+            onShowRequested();
+            return Task.CompletedTask;
+        }, logger);
+
+    public void StartListening(Func<Task> onShowRequested, ILogger? logger = null)
     {
         _serverCts = new CancellationTokenSource();
         var ct = _serverCts.Token;
@@ -128,10 +148,16 @@ public sealed class InstanceCoordinator : IDisposable
 
                     if (string.Equals(command, ShowVerb, StringComparison.OrdinalIgnoreCase))
                     {
+                        await onShowRequested();
                         var reply = Encoding.UTF8.GetBytes(AckReply);
                         await server.WriteAsync(reply, ct);
                         await server.FlushAsync(ct);
-                        onShowRequested();
+                    }
+                    else if (string.Equals(command, PingVerb, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var reply = Encoding.UTF8.GetBytes(AckReply);
+                        await server.WriteAsync(reply, ct);
+                        await server.FlushAsync(ct);
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -154,20 +180,20 @@ public sealed class InstanceCoordinator : IDisposable
         }, ct);
     }
 
-    private async Task<bool> TrySignalExistingInstanceAsync()
+    private async Task<bool> TrySignalExistingInstanceAsync(string verb)
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(450));
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(2500));
             await using var client = new NamedPipeClientStream(
                 ".",
                 _pipeName,
                 PipeDirection.InOut,
                 PipeOptions.Asynchronous);
 
-            await client.ConnectAsync(350, cts.Token);
+            await client.ConnectAsync(500, cts.Token);
 
-            var payload = Encoding.UTF8.GetBytes(ShowVerb);
+            var payload = Encoding.UTF8.GetBytes(verb);
             await client.WriteAsync(payload, cts.Token);
             await client.FlushAsync(cts.Token);
 
@@ -181,6 +207,39 @@ public sealed class InstanceCoordinator : IDisposable
             return false;
         }
     }
+
+    private static void GrantForegroundActivation(IEnumerable<int> peerProcessIds)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            var grantedAny = false;
+            foreach (var pid in peerProcessIds)
+            {
+                if (AllowSetForegroundWindow(pid))
+                {
+                    grantedAny = true;
+                }
+            }
+
+            if (!grantedAny)
+            {
+                AllowSetForegroundWindow(AsfwAny);
+            }
+        }
+        catch
+        {
+            // Foreground delegation is best-effort
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AllowSetForegroundWindow(int dwProcessId);
 
     private List<(string? ExecutablePath, Process Process)> FindUserSessionPeers()
     {

@@ -37,6 +37,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -61,6 +62,10 @@ data class AppState(
     val pendingCommand: PendingCommand? = null,
     /** Set when a step-up was refused, so the dialog can stay open and say why. */
     val stepUpError: String? = null,
+    val appLockEnabled: Boolean = false,
+    val isAppLocked: Boolean = false,
+    val lockSessionId: Long = 0L,
+    val appLockError: String? = null,
     val biometricEnabled: Boolean = false,
     /**
      * Local phone-level protected commands. Target desktop preferences always
@@ -82,7 +87,8 @@ class AppViewModel(
 ) : ViewModel() {
 
     private sealed interface PendingReminderUndo {
-        data class Deleted(val snapshot: Reminder) : PendingReminderUndo
+        data class Deleted(val snapshot: Reminder, val entireSeries: Boolean = false) : PendingReminderUndo
+        data class FutureCancelled(val snapshot: Reminder, val hadPastOccurrences: Boolean) : PendingReminderUndo
         data class Edited(val previous: Reminder, val updated: Reminder) : PendingReminderUndo
     }
 
@@ -90,8 +96,10 @@ class AppViewModel(
     val state: StateFlow<AppState> = _state.asStateFlow()
 
     private val flushMutex = Mutex()
+    private val inFlightFullDeletes: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     private var pendingUndo: PendingReminderUndo? = null
     private var nextMessageId: Long = 1L
+    private var nextLockSessionId: Long = 1L
 
     val realtime = RealtimeClient(api, viewModelScope)
 
@@ -99,9 +107,15 @@ class AppViewModel(
 
     init {
         val initiallySignedIn = api.isSignedIn
+        val appLockOn = tokens.appLockEnabled
+        val initiallyLocked = initiallySignedIn && appLockOn
+        val initialLockSession = if (initiallyLocked) nextLockSessionId++ else 0L
         _state.update {
             it.copy(
                 isSignedIn = initiallySignedIn,
+                appLockEnabled = appLockOn,
+                isAppLocked = initiallyLocked,
+                lockSessionId = initialLockSession,
                 biometricEnabled = tokens.requireBiometricForDestructive,
                 mobileProtectedCommands = tokens.mobileProtectedCommands,
                 remindersTargetable = offlineStore?.getRemindersTargetable() ?: false,
@@ -199,6 +213,11 @@ class AppViewModel(
                         }
                     }
                     event.reminder != null -> {
+                        if (event.reminderId in inFlightFullDeletes) {
+                            // Suppress intermediate "updated" event emitted by the 2-step
+                            // full delete fallback against an older live server.
+                            return@collect
+                        }
                         val incoming = event.reminder
                         offlineStore?.upsertCachedReminder(incoming)
                         _state.update { state ->
@@ -242,6 +261,8 @@ class AppViewModel(
     fun signIn(email: String, password: String) = launchWithMessage {
         AppLog.i(TAG, "Signing in")
         api.login(email, password)
+        runCatching { tokens.saveOfflinePasswordVerifier(password) }
+        _state.update { it.copy(isAppLocked = false, appLockError = null) }
         onSignedIn()
     }
 
@@ -273,6 +294,8 @@ class AppViewModel(
         _state.value = AppState(
             message = "Signed out.",
             remindersTargetable = _state.value.remindersTargetable,
+            appLockEnabled = tokens.appLockEnabled,
+            isAppLocked = false,
             biometricEnabled = tokens.requireBiometricForDestructive,
             mobileProtectedCommands = tokens.mobileProtectedCommands,
         )
@@ -280,6 +303,7 @@ class AppViewModel(
 
     fun changePassword(current: String, replacement: String) = launchWithMessage {
         api.changePassword(current, replacement)
+        runCatching { tokens.saveOfflinePasswordVerifier(replacement) }
         _state.update { it.copy(message = "Password changed.") }
     }
 
@@ -305,6 +329,8 @@ class AppViewModel(
             offlineStore?.clear()
             _state.value = AppState(
                 remindersTargetable = _state.value.remindersTargetable,
+                appLockEnabled = tokens.appLockEnabled,
+                isAppLocked = false,
                 biometricEnabled = tokens.requireBiometricForDestructive,
                 mobileProtectedCommands = tokens.mobileProtectedCommands,
             )
@@ -363,7 +389,18 @@ class AppViewModel(
                     }
                     is PendingReminderUndo.Deleted -> {
                         if (undo.snapshot.id == localId) {
-                            pendingUndo = PendingReminderUndo.Deleted(undo.snapshot.copy(id = created.id))
+                            pendingUndo = PendingReminderUndo.Deleted(
+                                snapshot = undo.snapshot.copy(id = created.id),
+                                entireSeries = undo.entireSeries,
+                            )
+                        }
+                    }
+                    is PendingReminderUndo.FutureCancelled -> {
+                        if (undo.snapshot.id == localId) {
+                            pendingUndo = PendingReminderUndo.FutureCancelled(
+                                snapshot = undo.snapshot.copy(id = created.id),
+                                hadPastOccurrences = undo.hadPastOccurrences,
+                            )
                         }
                     }
                     null -> {}
@@ -528,6 +565,7 @@ class AppViewModel(
             try {
                 val challenge = api.beginStepUp()
                 val token = api.verifyStepUp(challenge.challengeId, password)
+                runCatching { tokens.saveOfflinePasswordVerifier(password) }
 
                 _state.update { it.copy(pendingCommand = null) }
                 sendCommandNow(pending.deviceId, pending.type, token.stepUpToken)
@@ -756,39 +794,94 @@ class AppViewModel(
     }
 
     fun deleteReminder(reminder: Reminder) = launchWithMessage {
-        val hasPastOccurrences = runCatching { Instant.parse(reminder.dueAt).isBefore(Instant.now()) }.getOrDefault(false)
-        val isRecurringActiveWithPast = !reminder.rrule.isNullOrBlank() && hasPastOccurrences && !reminder.hasHitEndDate()
+        val isRecurring = !reminder.rrule.isNullOrBlank()
 
         if (offlineStore != null && ReminderOfflineStore.isLocalId(reminder.id)) {
-            offlineStore.enqueueDelete(reminder.id)
-            emitMessage(text = "Reminder deleted.") { state ->
+            offlineStore.enqueueDelete(reminder.id, entireSeries = isRecurring)
+            emitMessage(
+                text = if (isRecurring) "Recurring reminder deleted." else "Reminder deleted.",
+            ) { state ->
                 state.copy(reminders = state.reminders.removeById(reminder.id))
             }
             return@launchWithMessage
         }
 
+        inFlightFullDeletes.add(reminder.id)
         try {
-            api.deleteReminder(reminder.id)
-            val nowIso = Instant.now().toString()
-            val ended = if (isRecurringActiveWithPast) {
-                reminder.copy(
-                    recurrenceUntil = nowIso,
-                    isCompleted = true,
-                    completedAt = nowIso,
-                    updatedAt = nowIso,
-                )
-            } else {
-                null
+            api.deleteReminder(reminder.id, entireSeries = isRecurring)
+            offlineStore?.removeCachedReminder(reminder.id)
+            val msg = if (isRecurring) "Recurring reminder deleted." else "Reminder deleted."
+            emitMessage(
+                text = msg,
+                undo = PendingReminderUndo.Deleted(reminder, entireSeries = isRecurring),
+            ) { state ->
+                state.copy(reminders = state.reminders.removeById(reminder.id))
             }
+            syncAfterAction()
+        } catch (error: Throwable) {
+            if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
+
+            offlineStore.enqueueDelete(reminder.id, optimisticEnded = null, entireSeries = isRecurring)
+            val msg = if (isRecurring) {
+                "Recurring reminder deleted offline — will sync when connected."
+            } else {
+                "Reminder deleted offline — will sync when connected."
+            }
+            emitMessage(text = msg) { state ->
+                state.copy(reminders = state.reminders.removeById(reminder.id))
+            }
+        } finally {
+            inFlightFullDeletes.remove(reminder.id)
+        }
+    }
+
+    fun cancelFutureOccurrences(reminder: Reminder) = launchWithMessage {
+        if (reminder.rrule.isNullOrBlank()) return@launchWithMessage
+
+        val hasPastOccurrences = parseInstantOrNull(reminder.dueAt)?.isBefore(Instant.now()) == true
+        val isRecurringActiveWithPast = hasPastOccurrences && !reminder.hasHitEndDate()
+        val nowIso = Instant.now().toString()
+        val ended = if (isRecurringActiveWithPast) {
+            reminder.copy(
+                recurrenceUntil = nowIso,
+                isCompleted = true,
+                completedAt = reminder.completedAt ?: nowIso,
+                updatedAt = nowIso,
+            )
+        } else {
+            null
+        }
+
+        if (offlineStore != null && ReminderOfflineStore.isLocalId(reminder.id)) {
+            if (ended != null) {
+                val updateReq = UpdateReminderRequest(
+                    rrule = ended.rrule,
+                    recurrenceUntil = ended.recurrenceUntil,
+                )
+                offlineStore.enqueueUpdate(reminder.id, updateReq, ended)
+                offlineStore.enqueueComplete(reminder.id, completed = true, occurrenceAt = null, optimistic = ended)
+                emitMessage(text = "Future occurrences cancelled.") { state ->
+                    state.copy(reminders = state.reminders.upsert(ended))
+                }
+            } else {
+                offlineStore.enqueueDelete(reminder.id)
+                emitMessage(text = "Future occurrences cancelled.") { state ->
+                    state.copy(reminders = state.reminders.removeById(reminder.id))
+                }
+            }
+            return@launchWithMessage
+        }
+
+        try {
+            api.deleteReminder(reminder.id, entireSeries = false)
             if (ended != null) {
                 offlineStore?.upsertCachedReminder(ended)
             } else {
                 offlineStore?.removeCachedReminder(reminder.id)
             }
-            val msg = if (isRecurringActiveWithPast) "Future occurrences removed." else "Reminder deleted."
             emitMessage(
-                text = msg,
-                undo = PendingReminderUndo.Deleted(reminder),
+                text = "Future occurrences cancelled.",
+                undo = PendingReminderUndo.FutureCancelled(reminder, hadPastOccurrences = isRecurringActiveWithPast),
             ) { state ->
                 if (ended != null) {
                     state.copy(reminders = state.reminders.upsert(ended))
@@ -800,24 +893,8 @@ class AppViewModel(
         } catch (error: Throwable) {
             if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
 
-            val nowIso = Instant.now().toString()
-            val ended = if (isRecurringActiveWithPast) {
-                reminder.copy(
-                    recurrenceUntil = nowIso,
-                    isCompleted = true,
-                    completedAt = nowIso,
-                    updatedAt = nowIso,
-                )
-            } else {
-                null
-            }
-            offlineStore.enqueueDelete(reminder.id, ended)
-            val msg = if (isRecurringActiveWithPast) {
-                "Future occurrences removed offline — will sync when connected."
-            } else {
-                "Reminder deleted offline — will sync when connected."
-            }
-            emitMessage(text = msg) { state ->
+            offlineStore.enqueueDelete(reminder.id, optimisticEnded = ended, entireSeries = false)
+            emitMessage(text = "Future occurrences cancelled offline — will sync when connected.") { state ->
                 if (ended != null) {
                     state.copy(reminders = state.reminders.upsert(ended))
                 } else {
@@ -832,45 +909,60 @@ class AppViewModel(
         pendingUndo = null
         launchWithMessage {
             when (undo) {
-                is PendingReminderUndo.Deleted -> {
-                    val hasPastOccurrences = runCatching { Instant.parse(undo.snapshot.dueAt).isBefore(Instant.now()) }.getOrDefault(false)
-                    val isRecurringActiveWithPast = !undo.snapshot.rrule.isNullOrBlank() && hasPastOccurrences && !undo.snapshot.hasHitEndDate()
-                    val restored = if (isRecurringActiveWithPast) {
+                is PendingReminderUndo.FutureCancelled -> {
+                    val restored = if (undo.hadPastOccurrences) {
                         try {
-                            api.updateReminder(
+                            val patched = api.updateReminder(
                                 undo.snapshot.id,
                                 UpdateReminderRequest(
                                     rrule = undo.snapshot.rrule,
                                     recurrenceUntil = undo.snapshot.recurrenceUntil,
                                 ),
                             )
-                        } catch (e: Exception) {
-                            api.restoreReminder(undo.snapshot.id)
-                        }
-                    } else {
-                        try {
-                            api.restoreReminder(undo.snapshot.id)
+                            if (!undo.snapshot.isCompleted) {
+                                api.completeReminder(patched.id, false)
+                            } else {
+                                patched
+                            }
                         } catch (e: ApiException) {
                             if (e.statusCode == 404 || e.statusCode == 405) {
-                                val recreated = api.createReminder(
-                                    CreateReminderRequest(
-                                        body = undo.snapshot.body,
-                                        dueAt = undo.snapshot.dueAt,
-                                        timezone = undo.snapshot.timezone,
-                                        rrule = undo.snapshot.rrule,
-                                        recurrenceUntil = undo.snapshot.recurrenceUntil,
-                                        deviceIds = undo.snapshot.deviceIds,
-                                    ),
-                                )
-                                if (undo.snapshot.isCompleted) {
-                                    api.completeReminder(recreated.id, true)
-                                } else {
-                                    recreated
-                                }
+                                api.restoreReminder(undo.snapshot.id)
                             } else {
                                 throw e
                             }
                         }
+                    } else {
+                        restoreOrRecreateReminder(undo.snapshot)
+                    }
+                    offlineStore?.upsertCachedReminder(restored)
+                    emitMessage("Future occurrences restored.") { state ->
+                        state.copy(reminders = state.reminders.upsert(restored))
+                    }
+                    syncAfterAction()
+                }
+
+                is PendingReminderUndo.Deleted -> {
+                    var restored = restoreOrRecreateReminder(undo.snapshot)
+                    if (!undo.snapshot.rrule.isNullOrBlank() &&
+                        (restored.recurrenceUntil != undo.snapshot.recurrenceUntil ||
+                            restored.isCompleted != undo.snapshot.isCompleted)
+                    ) {
+                        // Reverse the intermediate end-series state if a 2-step delete
+                        // fallback occurred on an older live server.
+                        restored = runCatching {
+                            val patched = api.updateReminder(
+                                restored.id,
+                                UpdateReminderRequest(
+                                    rrule = undo.snapshot.rrule,
+                                    recurrenceUntil = undo.snapshot.recurrenceUntil,
+                                ),
+                            )
+                            if (!undo.snapshot.isCompleted) {
+                                api.completeReminder(patched.id, false)
+                            } else {
+                                patched
+                            }
+                        }.getOrDefault(restored)
                     }
                     offlineStore?.upsertCachedReminder(restored)
                     emitMessage("Reminder restored.") { state ->
@@ -916,6 +1008,31 @@ class AppViewModel(
         }
     }
 
+    private suspend fun restoreOrRecreateReminder(snapshot: Reminder): Reminder =
+        try {
+            api.restoreReminder(snapshot.id)
+        } catch (e: ApiException) {
+            if (e.statusCode == 404 || e.statusCode == 405) {
+                val recreated = api.createReminder(
+                    CreateReminderRequest(
+                        body = snapshot.body,
+                        dueAt = snapshot.dueAt,
+                        timezone = snapshot.timezone,
+                        rrule = snapshot.rrule,
+                        recurrenceUntil = snapshot.recurrenceUntil,
+                        deviceIds = snapshot.deviceIds,
+                    ),
+                )
+                if (snapshot.isCompleted) {
+                    api.completeReminder(recreated.id, true)
+                } else {
+                    recreated
+                }
+            } else {
+                throw e
+            }
+        }
+
     private data class ReminderSchedule(
         val zone: ZoneId,
         val rrule: String?,
@@ -949,23 +1066,69 @@ class AppViewModel(
         filterNot { it.id == id }
 
     suspend fun getOccurrences(reminder: Reminder): List<ReminderOccurrenceResponse> {
-        val serverList = if (ReminderOfflineStore.isLocalId(reminder.id)) {
-            null
+        val now = Instant.now()
+        val (defaultServerList, pastRangeServerList) = if (ReminderOfflineStore.isLocalId(reminder.id)) {
+            null to null
         } else {
-            runCatching { api.getReminderOccurrences(reminder.id) }.getOrNull()
+            val dueInstant = parseInstantOrNull(reminder.dueAt)
+            val untilInstant = parseInstantOrNull(reminder.recurrenceUntil)
+
+            coroutineScope {
+                if (untilInstant != null && untilInstant.isBefore(now)) {
+                    val lookback = occurrenceLookbackSeconds(reminder.rrule, isEnded = true)
+                    val candidateFrom = untilInstant.minusSeconds(lookback)
+                    val fromBound = if (dueInstant != null && dueInstant.isAfter(candidateFrom) && !dueInstant.isAfter(untilInstant)) {
+                        dueInstant
+                    } else {
+                        candidateFrom
+                    }
+                    val endedRangeDeferred = async {
+                        runCatching {
+                            api.getReminderOccurrences(
+                                reminderId = reminder.id,
+                                from = fromBound.toString(),
+                                to = untilInstant.toString(),
+                                limit = 200,
+                            )
+                        }.getOrNull()
+                    }
+                    val defaultDeferred = async {
+                        runCatching { api.getReminderOccurrences(reminder.id) }.getOrNull()
+                    }
+                    defaultDeferred.await() to endedRangeDeferred.await()
+                } else if (dueInstant != null && dueInstant.isBefore(now)) {
+                    val lookback = occurrenceLookbackSeconds(reminder.rrule, isEnded = false)
+                    val candidateFrom = now.minusSeconds(lookback)
+                    val fromBound = if (dueInstant.isAfter(candidateFrom)) dueInstant else candidateFrom
+                    val defaultDeferred = async {
+                        runCatching { api.getReminderOccurrences(reminder.id) }.getOrNull()
+                    }
+                    val pastDeferred = async {
+                        runCatching {
+                            api.getReminderOccurrences(
+                                reminderId = reminder.id,
+                                from = fromBound.toString(),
+                                to = now.toString(),
+                                limit = 200,
+                            )
+                        }.getOrNull()
+                    }
+                    defaultDeferred.await() to pastDeferred.await()
+                } else {
+                    runCatching { api.getReminderOccurrences(reminder.id) }.getOrNull() to null
+                }
+            }
         }
 
-        val baseList = if (!serverList.isNullOrEmpty()) {
-            serverList
-        } else {
-            generateLocalOccurrences(reminder)
-        }
+        val baseList = mergeOccurrencesForDetail(
+            reminder = reminder,
+            defaultServerList = defaultServerList,
+            pastRangeServerList = pastRangeServerList,
+            now = now,
+        )
         val merged = offlineStore?.applyPendingOccurrenceOverrides(reminder, baseList) ?: baseList
         return sortOccurrencesOldestToNewest(merged)
     }
-
-    private fun generateLocalOccurrences(reminder: Reminder): List<ReminderOccurrenceResponse> =
-        generateLocalOccurrencesFor(reminder)
 
     private fun seriesBodyFor(reminderId: String): String =
         _state.value.reminders.firstOrNull { it.id == reminderId }?.body.orEmpty()
@@ -1158,6 +1321,92 @@ class AppViewModel(
 
     // ── settings ─────────────────────────────────────────────────────────────
 
+    fun toggleAppLock(enable: Boolean) {
+        tokens.appLockEnabled = enable
+        val id = nextMessageId++
+        _state.update {
+            it.copy(
+                appLockEnabled = enable,
+                isAppLocked = if (!enable) false else it.isAppLocked,
+                appLockError = null,
+                message = if (enable) "App lock enabled." else "App lock disabled.",
+                messageId = id,
+                canUndo = false,
+            )
+        }
+    }
+
+    fun lockIfEnabled() {
+        val current = _state.value
+        if (!current.isSignedIn || !current.appLockEnabled) return
+
+        val sessionId = if (current.isAppLocked && current.lockSessionId > 0L) {
+            current.lockSessionId
+        } else {
+            nextLockSessionId++
+        }
+        _state.update {
+            it.copy(
+                isAppLocked = true,
+                lockSessionId = sessionId,
+                appLockError = null,
+                pendingCommand = null,
+                stepUpError = null,
+            )
+        }
+    }
+
+    fun unlockWithBiometric() {
+        _state.update { it.copy(isAppLocked = false, appLockError = null) }
+    }
+
+    fun clearAppLockError() {
+        _state.update { it.copy(appLockError = null) }
+    }
+
+    fun unlockWithPassword(password: String) {
+        if (password.isBlank() || _state.value.isLoading) return
+
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true, appLockError = null) }
+            try {
+                val challenge = api.beginStepUp()
+                api.verifyStepUp(challenge.challengeId, password)
+                runCatching { tokens.saveOfflinePasswordVerifier(password) }
+                _state.update { it.copy(isAppLocked = false, appLockError = null) }
+            } catch (failure: ApiException) {
+                if (!api.isSignedIn) {
+                    offlineStore?.clear()
+                    _state.value = AppState(
+                        message = "Your session has expired. Sign in again.",
+                        messageId = nextMessageId++,
+                        remindersTargetable = _state.value.remindersTargetable,
+                        appLockEnabled = tokens.appLockEnabled,
+                        isAppLocked = false,
+                        biometricEnabled = tokens.requireBiometricForDestructive,
+                        mobileProtectedCommands = tokens.mobileProtectedCommands,
+                    )
+                } else if (ReminderOfflineStore.isTransientOffline(failure)) {
+                    if (tokens.hasOfflinePasswordVerifier()) {
+                        if (tokens.verifyOfflinePassword(password)) {
+                            _state.update { it.copy(isAppLocked = false, appLockError = null) }
+                        } else {
+                            _state.update { it.copy(appLockError = "Incorrect password.") }
+                        }
+                    } else {
+                        _state.update {
+                            it.copy(appLockError = "Connect to the internet or use fingerprint to unlock.")
+                        }
+                    }
+                } else {
+                    _state.update { it.copy(appLockError = failure.message) }
+                }
+            } finally {
+                _state.update { it.copy(isLoading = false) }
+            }
+        }
+    }
+
     fun toggleBiometric(enable: Boolean) {
         tokens.requireBiometricForDestructive = enable
         _state.update {
@@ -1236,6 +1485,11 @@ class AppViewModel(
                         } else {
                             it.isSignedIn
                         },
+                        isAppLocked = if (failure.isUnauthorised && failure.code == ErrorCodes.TOKEN_INVALID) {
+                            false
+                        } else {
+                            it.isAppLocked
+                        },
                     )
                 }
             } finally {
@@ -1249,8 +1503,21 @@ class AppViewModel(
 
         private val TimeOnly24 = DateTimeFormatter.ofPattern("HH:mm")
 
+        fun parseInstantOrNull(value: String?): Instant? {
+            if (value.isNullOrBlank()) return null
+            return runCatching { Instant.parse(value) }.getOrNull()
+                ?: runCatching { OffsetDateTime.parse(value).toInstant() }.getOrNull()
+        }
+
+        fun sameOccurrenceInstant(a: String, b: String): Boolean {
+            if (a == b) return true
+            val ia = parseInstantOrNull(a)
+            val ib = parseInstantOrNull(b)
+            return ia != null && ib != null && ia.epochSecond == ib.epochSecond
+        }
+
         fun zoned(value: String, zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime? =
-            runCatching { ZonedDateTime.ofInstant(Instant.parse(value), zone) }.getOrNull()
+            parseInstantOrNull(value)?.let { ZonedDateTime.ofInstant(it, zone) }
 
         fun formatLocalTime(
             time: LocalTime,
@@ -1333,7 +1600,7 @@ class AppViewModel(
         fun sortOccurrencesOldestToNewest(items: List<ReminderOccurrenceResponse>): List<ReminderOccurrenceResponse> =
             items.sortedWith(
                 compareBy<ReminderOccurrenceResponse> {
-                    runCatching { Instant.parse(it.occursAt) }.getOrNull() ?: Instant.MAX
+                    parseInstantOrNull(it.occursAt) ?: Instant.MAX
                 }.thenBy { it.occursAt },
             )
 
@@ -1343,6 +1610,113 @@ class AppViewModel(
         ): List<ReminderOccurrenceResponse> {
             val ascending = sortOccurrencesOldestToNewest(items)
             return if (oldestFirst) ascending else ascending.asReversed()
+        }
+
+        internal fun targetOccurrenceCount(rrule: String?): Int {
+            val rule = rrule.orEmpty()
+            return when {
+                rule.contains("FREQ=HOURLY", ignoreCase = true) -> 10
+                rule.contains("FREQ=DAILY", ignoreCase = true) -> 7
+                else -> 3
+            }
+        }
+
+        /**
+         * Bounded lookback window guaranteed to stay safely inside the API's
+         * 200-item `from`..`to` cap even for hourly series (120-168 items max).
+         */
+        internal fun occurrenceLookbackSeconds(rrule: String?, isEnded: Boolean): Long {
+            val rule = rrule.orEmpty()
+            val interval = parseHourlyInterval(rrule)
+            return when {
+                rule.contains("FREQ=HOURLY", ignoreCase = true) -> {
+                    val hours = if (isEnded) 168L else 120L
+                    minOf(interval * hours * 3600L, maxOf(hours * 3600L, interval * 24L * 3600L))
+                }
+                rule.contains("FREQ=DAILY", ignoreCase = true) -> {
+                    val days = if (isEnded) 60L else 30L
+                    minOf(180L * interval * 86_400L, maxOf(days * 86_400L, interval * 14L * 86_400L))
+                }
+                rule.contains("FREQ=WEEKLY", ignoreCase = true) -> maxOf(120L * 86_400L, interval * 70L * 86_400L)
+                rule.contains("FREQ=MONTHLY", ignoreCase = true) -> 730L * 86_400L
+                rule.contains("FREQ=YEARLY", ignoreCase = true) -> 3650L * 86_400L
+                else -> 30L * 86_400L
+            }
+        }
+
+        /**
+         * Merges default upcoming occurrences with the explicit past/ended range
+         * query so past occurrences that were deleted/completed and then
+         * uncompleted or restored back to `pending` (`id > 0`) never disappear.
+         */
+        internal fun mergeOccurrencesForDetail(
+            reminder: Reminder,
+            defaultServerList: List<ReminderOccurrenceResponse>?,
+            pastRangeServerList: List<ReminderOccurrenceResponse>?,
+            now: Instant = Instant.now(),
+            zone: ZoneId = ZoneId.systemDefault(),
+        ): List<ReminderOccurrenceResponse> {
+            val targetCount = targetOccurrenceCount(reminder.rrule)
+            val untilInstant = parseInstantOrNull(reminder.recurrenceUntil)
+            val isEnded = untilInstant != null && untilInstant.isBefore(now)
+
+            fun instantKey(occ: ReminderOccurrenceResponse): String =
+                parseInstantOrNull(occ.occursAt)?.epochSecond?.toString() ?: occ.occursAt
+
+            fun preferOccurrence(
+                existing: ReminderOccurrenceResponse?,
+                candidate: ReminderOccurrenceResponse,
+            ): ReminderOccurrenceResponse {
+                if (existing == null) return candidate
+                if (candidate.id > 0 && existing.id == 0L) return candidate
+                if (existing.id > 0 && candidate.id == 0L) return existing
+                if (candidate.status != "pending" && existing.status == "pending") return candidate
+                return candidate
+            }
+
+            if (isEnded) {
+                val combined = LinkedHashMap<String, ReminderOccurrenceResponse>()
+                defaultServerList.orEmpty().forEach { occ ->
+                    val key = instantKey(occ)
+                    combined[key] = preferOccurrence(combined[key], occ)
+                }
+                pastRangeServerList.orEmpty().forEach { occ ->
+                    val key = instantKey(occ)
+                    combined[key] = preferOccurrence(combined[key], occ)
+                }
+                if (combined.isNotEmpty()) {
+                    val sorted = sortOccurrencesOldestToNewest(combined.values.toList())
+                    val maxKeep = maxOf(targetCount, 10)
+                    return if (sorted.size <= maxKeep) sorted else sorted.takeLast(maxKeep)
+                }
+                return generateLocalOccurrencesFor(reminder, now, zone)
+            }
+
+            if (defaultServerList.isNullOrEmpty() && pastRangeServerList.isNullOrEmpty()) {
+                return generateLocalOccurrencesFor(reminder, now, zone)
+            }
+
+            val pastInteracted = sortOccurrencesOldestToNewest(
+                pastRangeServerList.orEmpty().filter { occ ->
+                    occ.id > 0L || !occ.status.equals("pending", ignoreCase = true) || !occ.customBody.isNullOrBlank()
+                },
+            ).takeLast(maxOf(5, targetCount))
+
+            val merged = LinkedHashMap<String, ReminderOccurrenceResponse>()
+            defaultServerList.orEmpty().forEach { occ ->
+                val key = instantKey(occ)
+                merged[key] = preferOccurrence(merged[key], occ)
+            }
+            pastInteracted.forEach { occ ->
+                val key = instantKey(occ)
+                merged[key] = preferOccurrence(merged[key], occ)
+            }
+
+            return if (merged.isNotEmpty()) {
+                sortOccurrencesOldestToNewest(merged.values.toList())
+            } else {
+                generateLocalOccurrencesFor(reminder, now, zone)
+            }
         }
 
         fun parseHourlyInterval(rrule: String?): Long {
@@ -1361,27 +1735,32 @@ class AppViewModel(
             now: Instant = Instant.now(),
             zone: ZoneId = ZoneId.systemDefault(),
         ): List<ReminderOccurrenceResponse> {
-            val dueZdt = runCatching { Instant.parse(reminder.dueAt).atZone(zone) }.getOrNull() ?: return emptyList()
+            val dueZdt = parseInstantOrNull(reminder.dueAt)?.atZone(zone) ?: return emptyList()
             val seriesStart = dueZdt.toLocalDate()
             val seriesTime = dueZdt.toLocalTime()
             val today = now.atZone(zone).toLocalDate()
             val rrule = reminder.rrule.orEmpty()
-            val targetCount = when {
-                rrule.contains("FREQ=HOURLY", ignoreCase = true) -> 10
-                rrule.contains("FREQ=DAILY", ignoreCase = true) -> 7
-                else -> 3
-            }
+            val targetCount = targetOccurrenceCount(reminder.rrule)
 
-            val untilInstant = reminder.recurrenceUntil?.let {
-                runCatching { Instant.parse(it) }.getOrNull()
-            }
+            val untilInstant = parseInstantOrNull(reminder.recurrenceUntil)
+            val isEnded = untilInstant != null && untilInstant.isBefore(now)
             val list = mutableListOf<ReminderOccurrenceResponse>()
 
             if (rrule.contains("FREQ=HOURLY", ignoreCase = true)) {
                 val intervalHours = parseHourlyInterval(rrule)
                 var curZdt = dueZdt
                 val cutoff = now.minusSeconds(300)
-                if (curZdt.toInstant().isBefore(cutoff)) {
+                if (untilInstant != null && untilInstant.isBefore(now)) {
+                    val stepSeconds = intervalHours * 3600L
+                    val totalSpan = untilInstant.epochSecond - curZdt.toInstant().epochSecond
+                    if (totalSpan >= 0L) {
+                        val totalSteps = totalSpan / stepSeconds
+                        val skipSteps = (totalSteps - (targetCount - 1)).coerceAtLeast(0L)
+                        if (skipSteps > 0L) {
+                            curZdt = curZdt.plusHours(skipSteps * intervalHours)
+                        }
+                    }
+                } else if (curZdt.toInstant().isBefore(cutoff)) {
                     val elapsedSeconds = cutoff.epochSecond - curZdt.toInstant().epochSecond
                     val stepSeconds = intervalHours * 3600L
                     val steps = (elapsedSeconds + stepSeconds - 1L) / stepSeconds
@@ -1407,30 +1786,57 @@ class AppViewModel(
                 }
             } else {
                 val maxDays = if (rrule.contains("FREQ=YEARLY", ignoreCase = true)) 365L * 6 else 365L * 2
-                val fromDate = if (seriesStart.isAfter(today)) seriesStart else today
                 val untilDate = untilInstant?.atZone(zone)?.toLocalDate()
-                val toDate = listOfNotNull(today.plusDays(maxDays), untilDate).minOrNull() ?: today.plusDays(maxDays)
-
-                var cur = fromDate
-                while (!cur.isAfter(toDate) && list.size < targetCount) {
-                    if (occursOn(reminder.rrule, seriesStart, cur)) {
-                        val zdt = cur.atTime(seriesTime).atZone(zone)
-                        val curInstant = zdt.toInstant()
-                        if (untilInstant == null || !curInstant.isAfter(untilInstant)) {
-                            list.add(
-                                ReminderOccurrenceResponse(
-                                    id = 0,
-                                    reminderId = reminder.id,
-                                    occursAt = curInstant.toString(),
-                                    status = "pending",
-                                    completedAt = null,
-                                    customBody = null,
-                                    effectiveBody = reminder.body,
-                                ),
-                            )
+                if (isEnded && untilDate != null) {
+                    val lookbackDays = occurrenceLookbackSeconds(rrule, isEnded = true) / 86_400L
+                    val candidateStart = untilDate.minusDays(lookbackDays)
+                    var cur = if (seriesStart.isAfter(candidateStart)) seriesStart else candidateStart
+                    val candidates = mutableListOf<ReminderOccurrenceResponse>()
+                    while (!cur.isAfter(untilDate)) {
+                        if (occursOn(reminder.rrule, seriesStart, cur)) {
+                            val curInstant = cur.atTime(seriesTime).atZone(zone).toInstant()
+                            if (!curInstant.isAfter(untilInstant!!)) {
+                                candidates.add(
+                                    ReminderOccurrenceResponse(
+                                        id = 0,
+                                        reminderId = reminder.id,
+                                        occursAt = curInstant.toString(),
+                                        status = "pending",
+                                        completedAt = null,
+                                        customBody = null,
+                                        effectiveBody = reminder.body,
+                                    ),
+                                )
+                            }
                         }
+                        cur = cur.plusDays(1)
                     }
-                    cur = cur.plusDays(1)
+                    list.addAll(candidates.takeLast(targetCount))
+                } else {
+                    val fromDate = if (seriesStart.isAfter(today)) seriesStart else today
+                    val toDate = listOfNotNull(today.plusDays(maxDays), untilDate).minOrNull() ?: today.plusDays(maxDays)
+
+                    var cur = fromDate
+                    while (!cur.isAfter(toDate) && list.size < targetCount) {
+                        if (occursOn(reminder.rrule, seriesStart, cur)) {
+                            val zdt = cur.atTime(seriesTime).atZone(zone)
+                            val curInstant = zdt.toInstant()
+                            if (untilInstant == null || !curInstant.isAfter(untilInstant)) {
+                                list.add(
+                                    ReminderOccurrenceResponse(
+                                        id = 0,
+                                        reminderId = reminder.id,
+                                        occursAt = curInstant.toString(),
+                                        status = "pending",
+                                        completedAt = null,
+                                        customBody = null,
+                                        effectiveBody = reminder.body,
+                                    ),
+                                )
+                            }
+                        }
+                        cur = cur.plusDays(1)
+                    }
                 }
             }
             return sortOccurrencesOldestToNewest(list)
@@ -1453,7 +1859,7 @@ class AppViewModel(
             zoned(value, zone)?.toLocalDate() == LocalDate.now(zone)
 
         fun isPast(value: String): Boolean =
-            runCatching { Instant.parse(value).isBefore(Instant.now()) }.getOrDefault(false)
+            parseInstantOrNull(value)?.isBefore(Instant.now()) ?: false
 
         fun defaultReminderTime(now: LocalDateTime = LocalDateTime.now()): LocalTime =
             now.plusHours(1).toLocalTime().withSecond(0).withNano(0).withMinute(0)

@@ -80,6 +80,10 @@ public partial class MainWindow : Window
                 {
                     remindersShell.Reminders.ClearSearchCommand.Execute(null);
                 }
+                else if (remindersShell.Reminders.HasCheckedRows)
+                {
+                    remindersShell.Reminders.ClearCheckedRowsCommand.Execute(null);
+                }
                 else
                 {
                     remindersShell.Reminders.ClearSelectionCommand.Execute(null);
@@ -530,6 +534,17 @@ public partial class MainWindow : Window
             {
                 shell.Reminders.LoadMoreRowsCommand.Execute(null);
             }
+        }
+    }
+
+    private void OnReminderRowCheckBoxPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) &&
+            sender is CheckBox { DataContext: ReminderRow row } &&
+            DataContext is ShellViewModel shell)
+        {
+            shell.Reminders.ToggleRowSelection(row, extendRange: true);
+            e.Handled = true;
         }
     }
 

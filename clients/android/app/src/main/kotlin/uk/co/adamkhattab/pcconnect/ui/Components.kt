@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -434,6 +435,7 @@ fun PcTextField(
     isError: Boolean = false,
     textStyle: TextStyle = PcType.Body.copy(fontSize = 15.5.sp),
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailing: @Composable (RowScope.() -> Unit)? = null,
     labelTrailing: @Composable (() -> Unit)? = null,
@@ -458,6 +460,7 @@ fun PcTextField(
             textStyle = textStyle.copy(color = PcColors.Ink),
             cursorBrush = SolidColor(PcColors.Primary),
             keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
             visualTransformation = visualTransformation,
             modifier = Modifier.fillMaxWidth(),
             decorationBox = { inner ->

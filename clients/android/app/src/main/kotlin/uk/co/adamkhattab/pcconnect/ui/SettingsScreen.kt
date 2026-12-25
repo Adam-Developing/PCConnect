@@ -3,7 +3,6 @@ package uk.co.adamkhattab.pcconnect.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,21 +12,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,8 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -45,15 +37,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.co.adamkhattab.pcconnect.BuildConfig
-import uk.co.adamkhattab.pcconnect.data.AppLog
 import uk.co.adamkhattab.pcconnect.data.CommandTypes
-import uk.co.adamkhattab.pcconnect.data.LogEntry
-import uk.co.adamkhattab.pcconnect.data.LogLevel
 
 @Composable
 fun SettingsScreen(
     state: AppState,
     biometricAvailable: Boolean,
+    onToggleAppLock: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
     onToggleCommandProtection: (String) -> Unit,
     baseUrl: String,
@@ -74,6 +64,7 @@ fun SettingsScreen(
             SecurityCard(
                 state = state,
                 biometricAvailable = biometricAvailable,
+                onToggleAppLock = onToggleAppLock,
                 onToggleBiometric = onToggleBiometric,
                 onToggleCommandProtection = onToggleCommandProtection,
                 onChangePassword = { changingPassword = true },
@@ -165,11 +156,59 @@ internal fun initialsOf(name: String): String =
 private fun SecurityCard(
     state: AppState,
     biometricAvailable: Boolean,
+    onToggleAppLock: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
     onToggleCommandProtection: (String) -> Unit,
     onChangePassword: () -> Unit,
 ) {
     PcCard(Modifier.fillMaxWidth()) {
+        // Whole-app lock with fingerprint or password
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { onToggleAppLock(!state.appLockEnabled) }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (state.appLockEnabled) PcColors.PrimaryTint else PcColors.Track),
+                contentAlignment = Alignment.Center,
+            ) {
+                PcIcon(
+                    PcIcons.Lock,
+                    null,
+                    size = 22.dp,
+                    tint = if (state.appLockEnabled) PcColors.Primary else PcColors.InkFaint,
+                )
+            }
+
+            Column(Modifier.weight(1f)) {
+                Text("App lock", color = PcColors.Ink, style = PcType.BodyStrong)
+                Caption(
+                    if (state.appLockEnabled) {
+                        if (biometricAvailable) {
+                            "Require fingerprint or password to open PCConnect"
+                        } else {
+                            "Require your PCConnect password to open the app"
+                        }
+                    } else {
+                        "Lock PCConnect with fingerprint or password when closed"
+                    },
+                )
+            }
+
+            PcSwitch(
+                checked = state.appLockEnabled,
+                onCheckedChange = onToggleAppLock,
+            )
+        }
+
+        RowDivider(startIndent = 16.dp)
+
         // Single option for fingerprint confirmation
         Row(
             Modifier
@@ -453,7 +492,7 @@ private fun ActivityCard(state: AppState) {
 }
 
 /**
- * The backend address and the request log.
+ * The backend address.
  *
  * The address is here because a build-time default must stay overridable at
  * runtime (06 §1) — the app this replaces compiled a developer's LAN address
@@ -462,10 +501,6 @@ private fun ActivityCard(state: AppState) {
 @Composable
 private fun AdvancedCard(baseUrl: String, onBaseUrl: (String) -> Unit) {
     var draft by rememberSaveable(baseUrl) { mutableStateOf(baseUrl) }
-    var logsOpen by rememberSaveable { mutableStateOf(false) }
-
-    val entries by AppLog.entries.collectAsState()
-    val clipboard = LocalClipboardManager.current
 
     PcCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
@@ -485,110 +520,6 @@ private fun AdvancedCard(baseUrl: String, onBaseUrl: (String) -> Unit) {
                 QuietButton("Save server address", onClick = { onBaseUrl(draft) }, height = 42.dp)
             }
         }
-
-        RowDivider()
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { logsOpen = !logsOpen }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            PcIcon(PcIcons.Info, null, size = 22.dp)
-
-            Column(Modifier.weight(1f)) {
-                Text("Diagnostics", color = PcColors.Ink, style = PcType.Body)
-                Caption(
-                    if (entries.isEmpty()) {
-                        "Nothing yet."
-                    } else {
-                        "${entries.size} entries. No passwords or tokens are recorded."
-                    },
-                )
-            }
-
-            PcIcon(
-                if (logsOpen) PcIcons.ExpandLess else PcIcons.ExpandMore,
-                null,
-                size = 22.dp,
-                tint = PcColors.InkFaint,
-            )
-        }
-
-        if (logsOpen) {
-            RowDivider()
-
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    Modifier
-                        .clip(PcShapes.SmallControl)
-                        .clickable(enabled = entries.isNotEmpty()) {
-                            clipboard.setText(AnnotatedString(AppLog.dump()))
-                        }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PcIcon(PcIcons.ContentCopy, null, size = 18.dp, tint = PcColors.Primary)
-                    Text("Copy", color = PcColors.Primary, style = PcType.Label.copy(fontSize = 13.sp))
-                }
-
-                Text(
-                    "Clear",
-                    Modifier
-                        .clip(PcShapes.SmallControl)
-                        .clickable(enabled = entries.isNotEmpty()) { AppLog.clear() }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    color = PcColors.Primary,
-                    style = PcType.Label.copy(fontSize = 13.sp),
-                )
-            }
-
-            Column(
-                Modifier
-                    .heightIn(max = 280.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                entries.asReversed().forEach { entry ->
-                    RowDivider()
-                    LogLine(entry)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LogLine(entry: LogEntry) {
-    val is24Hour = rememberIs24HourFormat()
-    val colour = when (entry.level) {
-        LogLevel.Error -> PcColors.DangerInk
-        LogLevel.Warn -> PcColors.WarnInk
-        LogLevel.Info -> PcColors.Ink
-        LogLevel.Debug -> PcColors.InkSoft
-    }
-
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp)) {
-        Text(
-            "${entry.timestamp(is24Hour)}  ${entry.tag}",
-            color = PcColors.InkFaint,
-            style = PcType.MonoSmall.copy(fontSize = 11.sp),
-        )
-        Text(
-            entry.message,
-            // A long line scrolls sideways rather than wrapping into a wall:
-            // these are mostly "METHOD /path -> status in Nms" and line up.
-            Modifier.horizontalScroll(rememberScrollState()),
-            color = colour,
-            style = PcType.MonoSmall,
-            maxLines = 1,
-        )
     }
 }
 

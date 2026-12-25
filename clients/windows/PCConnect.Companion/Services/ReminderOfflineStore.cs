@@ -298,7 +298,10 @@ public sealed class ReminderOfflineStore
         }
     }
 
-    public void EnqueueDelete(string reminderId, ReminderResponse? endedRecurringOptimistic = null)
+    public void EnqueueDelete(
+        string reminderId,
+        ReminderResponse? endedRecurringOptimistic = null,
+        bool entireSeries = false)
     {
         lock (_gate)
         {
@@ -328,6 +331,7 @@ public sealed class ReminderOfflineStore
             {
                 Kind = MutationKind.Delete,
                 ReminderId = reminderId,
+                EntireSeries = entireSeries,
             });
             PersistLocked();
         }
@@ -540,7 +544,7 @@ public sealed class ReminderOfflineStore
 
             case MutationKind.Delete:
             {
-                await api.DeleteReminderAsync(mutation.ReminderId, ct);
+                await api.DeleteReminderAsync(mutation.ReminderId, mutation.EntireSeries, ct);
                 break;
             }
 
@@ -630,6 +634,7 @@ public sealed class ReminderOfflineStore
         public bool? AlsoCompleted { get; set; }
         public DateTimeOffset? OccurrenceAt { get; set; }
         public UpdateReminderOccurrenceRequest? UpdateOccurrence { get; set; }
+        public bool EntireSeries { get; set; }
     }
 
     private sealed class StoreState

@@ -102,8 +102,53 @@ public sealed record ReminderRow(
     string? SnoozeLabel = null,
     string? SnoozeToolTip = null,
     bool IsDismissed = false,
-    bool IsRecurring = false)
+    bool IsRecurring = false,
+    DateTimeOffset? OccurrenceAt = null,
+    bool IsChecked = false) : System.ComponentModel.INotifyPropertyChanged
 {
+    private bool _isChecked = IsChecked;
+
+    public Action<ReminderRow, bool>? SelectionChanged { get; set; }
+
+    public bool IsChecked
+    {
+        get => _isChecked;
+        set
+        {
+            if (_isChecked == value)
+            {
+                return;
+            }
+
+            _isChecked = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsChecked)));
+            SelectionChanged?.Invoke(this, value);
+        }
+    }
+
+    internal void SetCheckedSilently(bool value)
+    {
+        if (_isChecked == value)
+        {
+            return;
+        }
+
+        _isChecked = value;
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsChecked)));
+    }
+
+    public bool IsOccurrenceRow => IsRecurring && OccurrenceAt.HasValue;
+
+    public string SelectionKey => IsOccurrenceRow && OccurrenceAt is { } occAt
+        ? $"occ:{Id}:{occAt.ToUniversalTime().ToUnixTimeSeconds() / 60}"
+        : $"rem:{Id}";
+
+    public bool Equals(ReminderRow? other) => ReferenceEquals(this, other);
+
+    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
     public bool IsDismissedBadgeVisible => false;
     public string DismissedLabel => string.Empty;
     public string DismissedToolTip => string.Empty;
@@ -216,6 +261,7 @@ public sealed partial class EventDetailModalViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsSnoozedBadgeVisible))]
     [NotifyPropertyChangedFor(nameof(IsCompletedBadgeVisible))]
     [NotifyPropertyChangedFor(nameof(IsActiveBadgeVisible))]
+    [NotifyPropertyChangedFor(nameof(CanCancelFuture))]
     private bool _isCompleted;
 
     [ObservableProperty]
@@ -244,12 +290,15 @@ public sealed partial class EventDetailModalViewModel : ObservableObject
     private bool _canDelete = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCancelFuture))]
     private bool _isRecurring;
 
     [ObservableProperty]
     private bool _isLoadingOccurrences;
 
     public System.Collections.ObjectModel.ObservableCollection<OccurrenceItemViewModel> Occurrences { get; } = new();
+
+    public bool CanCancelFuture => IsRecurring && !IsCompleted;
 
     public bool IsWonTRerunBadgeVisible => false;
     public bool IsDismissedBadgeVisible => false;

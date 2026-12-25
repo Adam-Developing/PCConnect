@@ -73,6 +73,12 @@ private sealed interface AppNavScreen {
     data class DeviceDetail(val deviceId: String) : AppNavScreen
 }
 
+private enum class AuthShellGate {
+    SignedOut,
+    Locked,
+    Unlocked,
+}
+
 /**
  * The shell: three tabs, a PC pushed on top of them, and the two things that
  * interrupt — a new reminder and a destructive command.
@@ -84,6 +90,7 @@ fun PcConnectApp(
     /** Runs the system biometric prompt, then calls back with whether it passed. */
     onBiometricPrompt: (title: String, subtitle: String, (Boolean) -> Unit) -> Unit,
     biometricAvailable: Boolean,
+    onExitApp: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -108,22 +115,51 @@ fun PcConnectApp(
         }
     }
 
+    LaunchedEffect(state.isAppLocked) {
+        if (state.isAppLocked) {
+            composingFor = null
+        }
+    }
+
+    val shellGate = when {
+        !state.isSignedIn -> AuthShellGate.SignedOut
+        state.isAppLocked -> AuthShellGate.Locked
+        else -> AuthShellGate.Unlocked
+    }
+
     AnimatedContent(
-        targetState = state.isSignedIn,
+        targetState = shellGate,
         transitionSpec = {
             fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
                 fadeOut(tween(180, easing = FastOutSlowInEasing))
         },
         label = "AuthShellTransition",
-    ) { isSignedIn ->
-        if (!isSignedIn) {
-            SignInScreen(
-                state = state,
-                baseUrl = viewModel.baseUrl,
-                onSignIn = viewModel::signIn,
-                modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars),
-            )
-        } else {
+    ) { gate ->
+        when (gate) {
+            AuthShellGate.SignedOut -> {
+                SignInScreen(
+                    state = state,
+                    baseUrl = viewModel.baseUrl,
+                    onSignIn = viewModel::signIn,
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars),
+                )
+            }
+
+            AuthShellGate.Locked -> {
+                AppLockScreen(
+                    state = state,
+                    biometricAvailable = biometricAvailable,
+                    onBiometricPrompt = onBiometricPrompt,
+                    onUnlockWithBiometric = viewModel::unlockWithBiometric,
+                    onUnlockWithPassword = viewModel::unlockWithPassword,
+                    onClearError = viewModel::clearAppLockError,
+                    onSignOut = viewModel::signOut,
+                    onExitApp = onExitApp,
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars),
+                )
+            }
+
+            AuthShellGate.Unlocked -> {
             val openDevice = viewModel.device(openDeviceId)
 
             // A PC's own screen is a push, so the back gesture leaves it rather than
@@ -262,6 +298,7 @@ fun PcConnectApp(
                                         onEditReminder = { reminder -> composingFor = ReminderTarget(device.id, reminder) },
                                         onToggleReminder = viewModel::toggleReminder,
                                         onDeleteReminder = viewModel::deleteReminder,
+                                        onCancelFutureReminder = viewModel::cancelFutureOccurrences,
                                         onRename = { viewModel.renameDevice(device.id, it) },
                                         onRemove = {
                                             openDeviceId = null
@@ -290,11 +327,13 @@ fun PcConnectApp(
                                         onEdit = { reminder -> composingFor = ReminderTarget(null, reminder) },
                                         onToggle = viewModel::toggleReminder,
                                         onDelete = viewModel::deleteReminder,
+                                        onCancelFuture = viewModel::cancelFutureOccurrences,
                                     )
 
                                     Tab.Settings -> SettingsScreen(
                                         state = state,
                                         biometricAvailable = biometricAvailable,
+                                        onToggleAppLock = viewModel::toggleAppLock,
                                         onToggleBiometric = viewModel::toggleBiometric,
                                         onToggleCommandProtection = viewModel::toggleCommandProtection,
                                         baseUrl = viewModel.baseUrl,
@@ -308,39 +347,62 @@ fun PcConnectApp(
                     }
                 }
             }
+            }
         }
     }
 
-    composingFor?.let { target ->
-        ReminderEditorSheet(
-            devices = state.devices,
-            targetable = state.remindersTargetable,
-            initialDeviceId = target.deviceId,
-            reminderToEdit = target.reminderToEdit,
-            onDismiss = { composingFor = null },
-            onSave = { id, body, date, times, repeat, deviceIds ->
-                composingFor = null
-                if (id != null) {
-                    viewModel.updateReminder(
-                        id = id,
-                        body = body,
-                        date = date,
-                        time = times.firstOrNull() ?: AppViewModel.defaultReminderTime(),
-                        repeat = repeat,
-                        deviceIds = deviceIds,
-                    )
+    if (!state.isAppLocked) {
+        composingFor?.let { target ->
+            val editingReminder = target.reminderToEdit
+            ReminderEditorSheet(
+                devices = state.devices,
+                targetable = state.remindersTargetable,
+                initialDeviceId = target.deviceId,
+                reminderToEdit = editingReminder,
+                onDismiss = { composingFor = null },
+                onSave = { id, body, date, times, repeat, deviceIds ->
+                    composingFor = null
+                    if (id != null) {
+                        viewModel.updateReminder(
+                            id = id,
+                            body = body,
+                            date = date,
+                            time = times.firstOrNull() ?: AppViewModel.defaultReminderTime(),
+                            repeat = repeat,
+                            deviceIds = deviceIds,
+                        )
+                    } else {
+                        viewModel.addReminder(body, date, times, repeat, deviceIds)
+                    }
+                },
+                onCancelFuture = if (editingReminder != null &&
+                    !editingReminder.rrule.isNullOrBlank() &&
+                    !editingReminder.hasHitEndDate()
+                ) {
+                    {
+                        composingFor = null
+                        viewModel.cancelFutureOccurrences(editingReminder)
+                    }
                 } else {
-                    viewModel.addReminder(body, date, times, repeat, deviceIds)
-                }
-            },
-        )
+                    null
+                },
+                onDelete = if (editingReminder != null) {
+                    {
+                        composingFor = null
+                        viewModel.deleteReminder(editingReminder)
+                    }
+                } else {
+                    null
+                },
+            )
+        }
     }
 
     val isBiometricReady = state.biometricEnabled && biometricAvailable
     var promptedForCommandKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showPasswordDialog by rememberSaveable { mutableStateOf(false) }
 
-    val pending = state.pendingCommand
+    val pending = if (state.isAppLocked) null else state.pendingCommand
     LaunchedEffect(pending) {
         if (pending != null) {
             val key = "${pending.deviceId}:${pending.type}"

@@ -59,6 +59,7 @@ fun DeviceDetailScreen(
     onEditReminder: (Reminder) -> Unit = {},
     onToggleReminder: (Reminder) -> Unit = {},
     onDeleteReminder: (Reminder) -> Unit = {},
+    onCancelFutureReminder: (Reminder) -> Unit = {},
     onRename: (String) -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
@@ -129,6 +130,14 @@ fun DeviceDetailScreen(
             onEdit = {
                 inspectingId = null
                 onEditReminder(reminder)
+            },
+            onCancelFuture = if (!reminder.rrule.isNullOrBlank() && !reminder.hasHitEndDate()) {
+                {
+                    inspectingId = null
+                    onCancelFutureReminder(reminder)
+                }
+            } else {
+                null
             },
             onDelete = {
                 inspectingId = null

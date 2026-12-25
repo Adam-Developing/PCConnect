@@ -91,9 +91,7 @@ import java.util.Locale
 private enum class RemindersViewTab { List, Calendar }
 
 internal fun Reminder.hasHitEndDate(now: Instant = Instant.now()): Boolean =
-    recurrenceUntil?.let {
-        runCatching { Instant.parse(it).isBefore(now) }.getOrDefault(false)
-    } ?: false
+    AppViewModel.parseInstantOrNull(recurrenceUntil)?.isBefore(now) ?: false
 
 internal fun Reminder.isActiveReminder(now: Instant = Instant.now()): Boolean =
     if (rrule.isNullOrBlank()) !isCompleted else !hasHitEndDate(now)
@@ -158,6 +156,7 @@ fun RemindersScreen(
     onEdit: (Reminder) -> Unit,
     onToggle: (Reminder) -> Unit,
     onDelete: (Reminder) -> Unit,
+    onCancelFuture: (Reminder) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var inspectingId by remember { mutableStateOf<String?>(null) }
@@ -301,6 +300,14 @@ fun RemindersScreen(
             onEdit = {
                 inspectingId = null
                 onEdit(reminder)
+            },
+            onCancelFuture = if (!reminder.rrule.isNullOrBlank() && !reminder.hasHitEndDate()) {
+                {
+                    inspectingId = null
+                    onCancelFuture(reminder)
+                }
+            } else {
+                null
             },
             onDelete = {
                 inspectingId = null
@@ -1168,20 +1175,21 @@ private fun ReminderRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (isRecurring && !reminder.hasHitEndDate()) {
+        if (isRecurring) {
+            val ended = reminder.hasHitEndDate()
             Box(
                 Modifier
                     .size(24.dp)
                     .clip(CircleShape)
-                    .background(PcColors.Track)
+                    .background(if (ended) PcColors.OnlineBg else PcColors.Track)
                     .clickable(onClick = onClick),
                 contentAlignment = Alignment.Center,
             ) {
                 PcIcon(
                     PcIcons.EventRepeat,
-                    "Recurring reminder",
+                    if (ended) "Ended recurring reminder" else "Recurring reminder",
                     size = 14.dp,
-                    tint = PcColors.Primary,
+                    tint = if (ended) PcColors.OnlineInk else PcColors.Primary,
                 )
             }
         } else {
@@ -1268,27 +1276,38 @@ internal fun ReminderDetailDialog(
     onDismiss: () -> Unit,
     onToggleComplete: (() -> Unit)? = null,
     onEdit: () -> Unit,
+    onCancelFuture: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
     val is24Hour = rememberIs24HourFormat()
     val isRecurring = !reminder.rrule.isNullOrBlank()
     val scope = rememberCoroutineScope()
 
-    var occurrences by remember { mutableStateOf<List<ReminderOccurrenceResponse>>(emptyList()) }
+    var occurrences by remember(reminder.id) { mutableStateOf<List<ReminderOccurrenceResponse>>(emptyList()) }
     var oldestFirst by rememberSaveable { mutableStateOf(true) }
     val displayedOccurrences = remember(occurrences, oldestFirst) {
         AppViewModel.sortOccurrences(occurrences, oldestFirst)
     }
-    var isLoadingOccurrences by remember { mutableStateOf(isRecurring) }
-    var editingOccurrence by remember { mutableStateOf<ReminderOccurrenceResponse?>(null) }
-    var editText by remember { mutableStateOf("") }
-    var occurrenceUndoMessage by remember { mutableStateOf<String?>(null) }
-    var occurrenceUndoAction by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
+    var isLoadingOccurrences by remember(reminder.id) { mutableStateOf(isRecurring) }
+    var editingOccurrence by remember(reminder.id) { mutableStateOf<ReminderOccurrenceResponse?>(null) }
+    var editText by remember(reminder.id) { mutableStateOf("") }
+    var occurrenceUndoMessage by remember(reminder.id) { mutableStateOf<String?>(null) }
+    var occurrenceUndoAction by remember(reminder.id) { mutableStateOf<(suspend () -> Unit)?>(null) }
 
-    LaunchedEffect(reminder.id, reminder.rrule, reminder.dueAt, reminder.recurrenceUntil) {
+    LaunchedEffect(reminder.id, reminder.rrule, reminder.dueAt) {
         if (isRecurring && viewModel != null) {
-            isLoadingOccurrences = true
-            occurrences = AppViewModel.sortOccurrencesOldestToNewest(viewModel.getOccurrences(reminder))
+            val hadExisting = occurrences.isNotEmpty()
+            if (!hadExisting) {
+                isLoadingOccurrences = true
+            }
+            val fetched = viewModel.getOccurrences(reminder)
+            val untilLimit = AppViewModel.parseInstantOrNull(reminder.recurrenceUntil)
+            val preserved = occurrences.filter { prev ->
+                val prevInstant = AppViewModel.parseInstantOrNull(prev.occursAt)
+                val withinUntil = untilLimit == null || prevInstant == null || !prevInstant.isAfter(untilLimit)
+                withinUntil && fetched.none { AppViewModel.sameOccurrenceInstant(it.occursAt, prev.occursAt) }
+            }
+            occurrences = AppViewModel.sortOccurrencesOldestToNewest(fetched + preserved)
             isLoadingOccurrences = false
         }
     }
@@ -1565,8 +1584,14 @@ internal fun ReminderDetailDialog(
                                                 scope.launch {
                                                     val updated = viewModel.toggleOccurrence(reminder.id, occ.occursAt, occ.status)
                                                     occurrences = AppViewModel.sortOccurrencesOldestToNewest(
-                                                        occurrences.map { if (it.occursAt == occ.occursAt) updated else it },
+                                                        occurrences.map {
+                                                            if (AppViewModel.sameOccurrenceInstant(it.occursAt, occ.occursAt)) updated else it
+                                                        },
                                                     )
+                                                    if (isSkipped) {
+                                                        occurrenceUndoMessage = null
+                                                        occurrenceUndoAction = null
+                                                    }
                                                 }
                                             }
                                         },
@@ -1648,7 +1673,11 @@ internal fun ReminderDetailDialog(
                                                             viewModel.stopOccurrence(reminder.id, occ.occursAt)
                                                             occurrences = AppViewModel.sortOccurrencesOldestToNewest(
                                                                 occurrences.map {
-                                                                    if (it.occursAt == occ.occursAt) it.copy(status = "skipped") else it
+                                                                    if (AppViewModel.sameOccurrenceInstant(it.occursAt, occ.occursAt)) {
+                                                                        it.copy(status = "skipped")
+                                                                    } else {
+                                                                        it
+                                                                    }
                                                                 },
                                                             )
                                                             occurrenceUndoMessage = "Occurrence stopped."
@@ -1660,7 +1689,7 @@ internal fun ReminderDetailDialog(
                                                                 )
                                                                 occurrences = AppViewModel.sortOccurrencesOldestToNewest(
                                                                     occurrences.map {
-                                                                        if (it.occursAt == occ.occursAt) restored else it
+                                                                        if (AppViewModel.sameOccurrenceInstant(it.occursAt, occ.occursAt)) restored else it
                                                                     },
                                                                 )
                                                             }
@@ -1678,7 +1707,9 @@ internal fun ReminderDetailDialog(
                                                         scope.launch {
                                                             val restored = viewModel.restoreOccurrence(reminder.id, occ.occursAt)
                                                             occurrences = AppViewModel.sortOccurrencesOldestToNewest(
-                                                                occurrences.map { if (it.occursAt == occ.occursAt) restored else it },
+                                                                occurrences.map {
+                                                                    if (AppViewModel.sameOccurrenceInstant(it.occursAt, occ.occursAt)) restored else it
+                                                                },
                                                             )
                                                             occurrenceUndoMessage = null
                                                             occurrenceUndoAction = null
@@ -1694,6 +1725,18 @@ internal fun ReminderDetailDialog(
                                 }
                             }
                         }
+                    }
+
+                    if (!reminder.hasHitEndDate() && onCancelFuture != null) {
+                        Spacer(Modifier.height(6.dp))
+                        QuietButton(
+                            text = "Cancel future occurrences",
+                            onClick = onCancelFuture,
+                            icon = PcIcons.Close,
+                            contentColour = PcColors.WarnInk,
+                            iconTint = PcColors.WarnInk,
+                            height = 42.dp,
+                        )
                     }
                 }
             }
@@ -1713,7 +1756,11 @@ internal fun ReminderDetailDialog(
                     Text("Edit", color = PcColors.Primary, style = PcType.BodyStrong)
                 }
                 TextButton(onClick = onDelete) {
-                    Text("Delete", color = PcColors.DangerInk, style = PcType.BodyStrong)
+                    Text(
+                        if (isRecurring) "Delete series" else "Delete",
+                        color = PcColors.DangerInk,
+                        style = PcType.BodyStrong,
+                    )
                 }
             }
         },
@@ -1756,7 +1803,9 @@ internal fun ReminderDetailDialog(
                                 scope.launch {
                                     val reset = viewModel.resetOccurrenceText(reminder.id, occ.occursAt)
                                     occurrences = AppViewModel.sortOccurrencesOldestToNewest(
-                                        occurrences.map { if (it.occursAt == occ.occursAt) reset else it },
+                                        occurrences.map {
+                                            if (AppViewModel.sameOccurrenceInstant(it.occursAt, occ.occursAt)) reset else it
+                                        },
                                     )
                                     occurrenceUndoMessage = "Occurrence reset."
                                     occurrenceUndoAction = {
@@ -1766,7 +1815,9 @@ internal fun ReminderDetailDialog(
                                             customBody = previousCustomBody,
                                         )
                                         occurrences = AppViewModel.sortOccurrencesOldestToNewest(
-                                            occurrences.map { if (it.occursAt == occ.occursAt) reverted else it },
+                                            occurrences.map {
+                                                if (AppViewModel.sameOccurrenceInstant(it.occursAt, occ.occursAt)) reverted else it
+                                            },
                                         )
                                     }
                                 }
@@ -1785,7 +1836,9 @@ internal fun ReminderDetailDialog(
                                 scope.launch {
                                     val updated = viewModel.modifyOccurrenceText(reminder.id, target.occursAt, trimmed)
                                     occurrences = AppViewModel.sortOccurrencesOldestToNewest(
-                                        occurrences.map { if (it.occursAt == target.occursAt) updated else it },
+                                        occurrences.map {
+                                            if (AppViewModel.sameOccurrenceInstant(it.occursAt, target.occursAt)) updated else it
+                                        },
                                     )
                                     occurrenceUndoMessage = "Occurrence updated."
                                     occurrenceUndoAction = {
@@ -1796,7 +1849,9 @@ internal fun ReminderDetailDialog(
                                             clearCustomBody = previousCustomBody == null,
                                         )
                                         occurrences = AppViewModel.sortOccurrencesOldestToNewest(
-                                            occurrences.map { if (it.occursAt == target.occursAt) reverted else it },
+                                            occurrences.map {
+                                                if (AppViewModel.sameOccurrenceInstant(it.occursAt, target.occursAt)) reverted else it
+                                            },
                                         )
                                     }
                                 }

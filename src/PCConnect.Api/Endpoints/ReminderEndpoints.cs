@@ -44,13 +44,13 @@ public static class ReminderEndpoints
             .WithName("updateReminder");
 
         group.MapDelete("/{reminderId:guid}", async (
-            Guid reminderId, ReminderService reminders, HttpContext http, CancellationToken ct) =>
+            Guid reminderId, [FromQuery] bool? entireSeries, ReminderService reminders, HttpContext http, CancellationToken ct) =>
         {
-            await reminders.DeleteAsync(await http.CallerAsync(ct), reminderId, ct);
+            await reminders.DeleteAsync(await http.CallerAsync(ct), reminderId, entireSeries ?? false, ct);
             return Results.NoContent();
         })
             .WithName("deleteReminder")
-            .WithSummary("Soft delete; recoverable until the retention job runs.");
+            .WithSummary("Cancels future occurrences for recurring reminders, or soft-deletes the entire series when `entireSeries=true`.");
 
         group.MapPost("/{reminderId:guid}/restore", async (
             Guid reminderId, ReminderService reminders, HttpContext http, CancellationToken ct) =>

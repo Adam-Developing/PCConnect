@@ -1,5 +1,6 @@
 package uk.co.adamkhattab.pcconnect.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -26,6 +28,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -37,15 +40,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import uk.co.adamkhattab.pcconnect.data.Device
 import uk.co.adamkhattab.pcconnect.data.Reminder
 import java.time.Instant
@@ -55,6 +65,27 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 
 private val WeekdayInitials = listOf("M", "T", "W", "T", "F", "S", "S")
+
+internal fun hasUnsavedReminderDraftChanges(
+    body: String,
+    initialBody: String,
+    date: LocalDate,
+    initialDate: LocalDate,
+    times: List<LocalTime>,
+    initialTimes: List<LocalTime>,
+    repeat: RepeatSpec,
+    initialRepeat: RepeatSpec,
+    allPcs: Boolean,
+    initialAllPcs: Boolean,
+    chosen: Set<String>,
+    initialChosen: Set<String>,
+): Boolean =
+    body != initialBody ||
+        date != initialDate ||
+        times.sorted() != initialTimes.sorted() ||
+        repeat != initialRepeat ||
+        allPcs != initialAllPcs ||
+        (!allPcs && chosen != initialChosen)
 
 /**
  * The reminder sheet for adding or editing a reminder.
@@ -68,11 +99,18 @@ fun ReminderEditorSheet(
     reminderToEdit: Reminder? = null,
     onDismiss: () -> Unit,
     onSave: (String?, String, LocalDate, List<LocalTime>, RepeatSpec, List<String>?) -> Unit,
+    onCancelFuture: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val isEditing = reminderToEdit != null
     val is24Hour = rememberIs24HourFormat()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { targetValue -> targetValue != SheetValue.Hidden },
+    )
 
+    val initialBody = remember(reminderToEdit) { reminderToEdit?.body.orEmpty() }
     val initialDate = remember(reminderToEdit) {
         reminderToEdit?.let {
             AppViewModel.zoned(it.dueAt)?.toLocalDate()
@@ -83,42 +121,93 @@ fun ReminderEditorSheet(
             AppViewModel.zoned(it.dueAt)?.toLocalTime() ?: AppViewModel.defaultReminderTime()
         } ?: AppViewModel.defaultReminderTime()
     }
+    val initialTimes = remember(initialTime) { listOf(initialTime) }
     val initialRepeat = remember(reminderToEdit) {
         reminderToEdit?.let {
             fromRrule(it.rrule, it.recurrenceUntil)
         } ?: RepeatSpec()
     }
-
-    var body by remember(reminderToEdit) { mutableStateOf(reminderToEdit?.body.orEmpty()) }
-    var date by remember(reminderToEdit) { mutableStateOf(initialDate) }
-    var times by remember(reminderToEdit) { mutableStateOf(listOf(initialTime)) }
-    var repeat by remember(reminderToEdit) { mutableStateOf(initialRepeat) }
-    var allPcs by remember(reminderToEdit) { mutableStateOf(reminderToEdit?.deviceIds == null && initialDeviceId == null) }
-    var chosen by remember(reminderToEdit) {
-        mutableStateOf(reminderToEdit?.deviceIds?.toSet() ?: setOfNotNull(initialDeviceId))
+    val initialAllPcs = remember(reminderToEdit, initialDeviceId) {
+        reminderToEdit?.deviceIds == null && initialDeviceId == null
+    }
+    val initialChosen = remember(reminderToEdit, initialDeviceId) {
+        reminderToEdit?.deviceIds?.toSet() ?: setOfNotNull(initialDeviceId)
     }
 
+    var body by remember(reminderToEdit) { mutableStateOf(initialBody) }
+    var date by remember(reminderToEdit) { mutableStateOf(initialDate) }
+    var times by remember(reminderToEdit) { mutableStateOf(initialTimes) }
+    var repeat by remember(reminderToEdit) { mutableStateOf(initialRepeat) }
+    var allPcs by remember(reminderToEdit) { mutableStateOf(initialAllPcs) }
+    var chosen by remember(reminderToEdit) { mutableStateOf(initialChosen) }
+
     var picking by remember { mutableStateOf<Picker?>(null) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges = remember(body, date, times, repeat, allPcs, chosen, reminderToEdit, initialDate, initialTimes, initialRepeat, initialAllPcs, initialChosen) {
+        hasUnsavedReminderDraftChanges(
+            body = body,
+            initialBody = initialBody,
+            date = date,
+            initialDate = initialDate,
+            times = times,
+            initialTimes = initialTimes,
+            repeat = repeat,
+            initialRepeat = initialRepeat,
+            allPcs = allPcs,
+            initialAllPcs = initialAllPcs,
+            chosen = chosen,
+            initialChosen = initialChosen,
+        )
+    }
+
+    val requestClose: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+            scope.launch {
+                if (!sheetState.isVisible) {
+                    runCatching { sheetState.show() }
+                }
+            }
+        } else {
+            onDismiss()
+        }
+    }
+
+    // Consume leftover downward scroll/fling so scrolling back to the top of
+    // the form never accidentally drags the bottom sheet closed.
+    val blockDownwardSheetDrag = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset = if (available.y > 0f) Offset(0f, available.y) else Offset.Zero
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity,
+            ): Velocity = if (available.y > 0f) Velocity(0f, available.y) else Velocity.Zero
+        }
+    }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestClose,
         sheetState = sheetState,
         containerColor = PcColors.Surface,
         shape = PcShapes.Sheet,
         dragHandle = null,
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp)) {
-                Box(
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(PcShapes.Pill)
-                        .background(PcColors.Border),
-                )
+        BackHandler(enabled = hasUnsavedChanges && picking == null && !showDiscardConfirm) {
+            showDiscardConfirm = true
+        }
 
-                Spacer(Modifier.height(14.dp))
-
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .nestedScroll(blockDownwardSheetDrag),
+        ) {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -129,7 +218,7 @@ fun ReminderEditorSheet(
                         color = PcColors.Ink,
                         style = PcType.Heading,
                     )
-                    IconAction(PcIcons.Close, "Close", onDismiss)
+                    IconAction(PcIcons.Close, "Close", requestClose)
                 }
             }
 
@@ -195,6 +284,32 @@ fun ReminderEditorSheet(
                             chosen = if (id in chosen) chosen - id else chosen + id
                         },
                     )
+                }
+
+                if (isEditing && (onCancelFuture != null || onDelete != null)) {
+                    RowDivider()
+                    if (onCancelFuture != null) {
+                        QuietButton(
+                            text = "Cancel future occurrences",
+                            onClick = onCancelFuture,
+                            icon = PcIcons.Close,
+                            contentColour = PcColors.WarnInk,
+                            iconTint = PcColors.WarnInk,
+                        )
+                    }
+                    if (onDelete != null) {
+                        QuietButton(
+                            text = if (!reminderToEdit?.rrule.isNullOrBlank()) {
+                                "Delete recurring reminder"
+                            } else {
+                                "Delete reminder"
+                            },
+                            onClick = onDelete,
+                            icon = PcIcons.Delete,
+                            contentColour = PcColors.DangerInk,
+                            iconTint = PcColors.DangerInk,
+                        )
+                    }
                 }
             }
 
@@ -264,6 +379,43 @@ fun ReminderEditorSheet(
         }
 
         null -> Unit
+    }
+
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            containerColor = PcColors.Surface,
+            shape = PcShapes.Dialog,
+            title = {
+                Text(
+                    if (isEditing) "Discard changes?" else "Discard reminder?",
+                    color = PcColors.Ink,
+                    style = PcType.Heading,
+                )
+            },
+            text = {
+                Text(
+                    "You have unsaved changes. Closing now will lose what you entered.",
+                    color = PcColors.InkSoft,
+                    style = PcType.BodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        onDismiss()
+                    },
+                ) {
+                    Text("Discard", color = PcColors.DangerInk, style = PcType.BodyStrong)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardConfirm = false }) {
+                    Text("Keep editing", color = PcColors.Primary, style = PcType.BodyStrong)
+                }
+            },
+        )
     }
 }
 

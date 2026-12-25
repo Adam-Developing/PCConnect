@@ -144,6 +144,13 @@ public partial class ShellViewModel(
             }
         });
         reminders.OccurrencesChanged += () => UiDispatcher.Run(RebuildWeek);
+        reminders.SelectedRangeChanged += (fromUtc, toUtc) =>
+        {
+            if (IsSignedIn && !_isInitialisingSignIn)
+            {
+                _ = FetchOccurrencesRangeAsync(fromUtc, toUtc);
+            }
+        };
         reminders.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(RemindersViewModel.StatusMessage))
@@ -831,6 +838,36 @@ public partial class ShellViewModel(
         await Task.WhenAll(recurringIds.Select(id => FetchAndCacheOccurrencesAsync(id, fromUtc, weekEndUtc)));
     }
 
+    private async Task FetchOccurrencesRangeAsync(DateTimeOffset fromUtc, DateTimeOffset toUtc)
+    {
+        var recurringIds = reminders.Items
+            .Where(static r => !string.IsNullOrEmpty(r.Rrule))
+            .Select(static r => r.Id)
+            .ToList();
+
+        if (recurringIds.Count == 0 || fromUtc > toUtc)
+        {
+            return;
+        }
+
+        // Chunk in 7-day windows so hourly series (168 occurrences/week) stay inside the 200-item API cap
+        var windowSpan = TimeSpan.FromDays(7);
+        var cursor = fromUtc;
+        while (cursor <= toUtc)
+        {
+            var chunkEnd = cursor + windowSpan;
+            if (chunkEnd > toUtc)
+            {
+                chunkEnd = toUtc;
+            }
+
+            var start = cursor;
+            var end = chunkEnd;
+            await Task.WhenAll(recurringIds.Select(id => FetchAndCacheOccurrencesAsync(id, start, end)));
+            cursor = chunkEnd.AddSeconds(1);
+        }
+    }
+
     private async Task RefreshReminderOccurrencesAsync(string reminderId)
     {
         var rem = reminders.Items.FirstOrDefault(r => r.Id == reminderId);
@@ -938,7 +975,8 @@ public partial class ShellViewModel(
                     snoozeLabel: rr.SnoozeLabel,
                     isDismissed: rr.IsDismissed,
                     isRecurring: isRecurring,
-                    reminder: reminder);
+                    reminder: reminder,
+                    focusOccurrenceAt: rr.OccurrenceAt);
                 break;
             }
         }
@@ -955,7 +993,8 @@ public partial class ShellViewModel(
         string? snoozeLabel,
         bool isDismissed,
         bool isRecurring,
-        ReminderResponse? reminder)
+        ReminderResponse? reminder,
+        DateTimeOffset? focusOccurrenceAt = null)
     {
         var (statusText, statusTone) = DescribeEventStatus(isCompleted, isSnoozed, snoozeLabel, isDismissed);
         ActiveEventDetail = new EventDetailModalViewModel
@@ -975,7 +1014,14 @@ public partial class ShellViewModel(
 
         if (isRecurring)
         {
-            _ = LoadOccurrencesForActiveDetailAsync(ActiveEventDetail, id, reminder?.Rrule, reminder?.DueAt, title, reminder?.RecurrenceUntil);
+            _ = LoadOccurrencesForActiveDetailAsync(
+                ActiveEventDetail,
+                id,
+                reminder?.Rrule,
+                reminder?.DueAt,
+                title,
+                reminder?.RecurrenceUntil,
+                focusOccurrenceAt);
         }
 
         IsEventDetailOpen = true;
@@ -997,7 +1043,8 @@ public partial class ShellViewModel(
         string? rrule,
         DateTimeOffset? dueAt,
         string body,
-        DateTimeOffset? recurrenceUntil)
+        DateTimeOffset? recurrenceUntil,
+        DateTimeOffset? focusOccurrenceAt = null)
     {
         OccurrenceItemViewModel CreateOccurrenceItem(
             DateTimeOffset occursAt,
@@ -1023,23 +1070,76 @@ public partial class ShellViewModel(
         detail.IsLoadingOccurrences = true;
         detail.Occurrences.Clear();
 
-        try
+        var nowUtc = DateTimeOffset.UtcNow;
+        var isEnded = recurrenceUntil is { } untilVal && untilVal < nowUtc;
+
+        if (offlineStore is null || !ReminderOfflineStore.IsLocalId(reminderId))
         {
-            var serverOccurrences = await api.GetReminderOccurrencesAsync(reminderId);
-            if (serverOccurrences is not null && serverOccurrences.Count > 0)
+            try
             {
-                reminders.SetOccurrences(reminderId, serverOccurrences);
-                foreach (var occ in SortOccurrencesOldestToNewest(serverOccurrences))
+                Task<IReadOnlyList<ReminderOccurrenceResponse>?> defaultTask = api.GetReminderOccurrencesAsync(reminderId);
+                Task<IReadOnlyList<ReminderOccurrenceResponse>?>? rangeTask = null;
+                Task<IReadOnlyList<ReminderOccurrenceResponse>?>? focusTask = null;
+
+                if (isEnded && recurrenceUntil is { } endedUntil)
                 {
-                    detail.Occurrences.Add(CreateOccurrenceItem(occ.OccursAt, occ.EffectiveBody, occ.CustomBody, occ.Status));
+                    var lookback = OccurrenceLookbackSpan(rrule, isEnded: true);
+                    var candidateFrom = endedUntil - lookback;
+                    var fromBound = dueAt is { } d && d > candidateFrom && d <= endedUntil ? d : candidateFrom;
+                    rangeTask = api.GetReminderOccurrencesAsync(reminderId, from: fromBound, to: endedUntil, limit: 200);
                 }
-                detail.IsLoadingOccurrences = false;
-                return;
+                else if (dueAt is { } startUtc && startUtc < nowUtc)
+                {
+                    var lookback = OccurrenceLookbackSpan(rrule, isEnded: false);
+                    var candidateFrom = nowUtc - lookback;
+                    var fromBound = startUtc > candidateFrom ? startUtc : candidateFrom;
+                    rangeTask = api.GetReminderOccurrencesAsync(reminderId, from: fromBound, to: nowUtc, limit: 200);
+
+                    if (focusOccurrenceAt is { } focusUtc && (focusUtc < fromBound || focusUtc > nowUtc))
+                    {
+                        focusTask = api.GetReminderOccurrencesAsync(
+                            reminderId,
+                            from: focusUtc.AddHours(-12),
+                            to: focusUtc.AddHours(12),
+                            limit: 50);
+                    }
+                }
+
+                var defaultList = await defaultTask;
+                IReadOnlyList<ReminderOccurrenceResponse>? rangeList = rangeTask is not null ? await rangeTask : null;
+                IReadOnlyList<ReminderOccurrenceResponse>? focusList = focusTask is not null ? await focusTask : null;
+
+                var mergedServer = MergeOccurrencesForDetail(
+                    rrule: rrule,
+                    recurrenceUntil: recurrenceUntil,
+                    defaultServerList: defaultList,
+                    pastRangeServerList: rangeList,
+                    focusRangeServerList: focusList,
+                    focusOccurrenceAt: focusOccurrenceAt,
+                    nowUtc: nowUtc);
+
+                if (mergedServer.Count > 0)
+                {
+                    reminders.SetOccurrences(reminderId, mergedServer);
+                    foreach (var occ in mergedServer)
+                    {
+                        if (reminders.TryGetOccurrence(reminderId, occ.OccursAt, out var cached) && cached is not null)
+                        {
+                            detail.Occurrences.Add(CreateOccurrenceItem(occ.OccursAt, cached.EffectiveBody, cached.CustomBody, cached.Status));
+                        }
+                        else
+                        {
+                            detail.Occurrences.Add(CreateOccurrenceItem(occ.OccursAt, occ.EffectiveBody, occ.CustomBody, occ.Status));
+                        }
+                    }
+                    detail.IsLoadingOccurrences = false;
+                    return;
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            logger.LogDebug(ex, "Could not fetch occurrences from API for {ReminderId}, generating locally", reminderId);
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Could not fetch occurrences from API for {ReminderId}, generating locally", reminderId);
+            }
         }
 
         // Local fallback expansion if offline or no server response
@@ -1064,10 +1164,8 @@ public partial class ShellViewModel(
 
             var maxYears = rrule.Contains("FREQ=YEARLY", StringComparison.OrdinalIgnoreCase) ? 6 : 2;
             var maxDays = rrule.Contains("FREQ=HOURLY", StringComparison.OrdinalIgnoreCase) ? 30 : (maxYears * 365);
-            var fromDate = startDate > today ? startDate : today;
             var horizon = today.AddDays(maxDays);
             var untilDate = recurrenceUntil.HasValue ? DateOnly.FromDateTime(recurrenceUntil.Value.ToLocalTime().Date) : horizon;
-            var toDate = untilDate < horizon ? untilDate : horizon;
 
             var timeOfDay = TimeOnly.FromTimeSpan(localDue.TimeOfDay);
             var isHourly = rrule.Contains("FREQ=HOURLY", StringComparison.OrdinalIgnoreCase);
@@ -1077,7 +1175,22 @@ public partial class ShellViewModel(
                 var intervalHours = ParseHourlyInterval(rrule);
                 var curDt = localDue.DateTime;
                 var cutoffDt = DateTime.Now.AddMinutes(-5);
-                if (curDt < cutoffDt)
+                var untilLocal = recurrenceUntil?.ToLocalTime().DateTime;
+
+                if (isEnded && untilLocal.HasValue)
+                {
+                    var totalHours = (untilLocal.Value - curDt).TotalHours;
+                    if (totalHours >= 0)
+                    {
+                        var totalSteps = (long)Math.Floor(totalHours / intervalHours);
+                        var skipSteps = Math.Max(0, totalSteps - (targetCount - 1));
+                        if (skipSteps > 0)
+                        {
+                            curDt = curDt.AddHours(skipSteps * intervalHours);
+                        }
+                    }
+                }
+                else if (curDt < cutoffDt)
                 {
                     var elapsedHours = (cutoffDt - curDt).TotalHours;
                     var steps = (long)Math.Ceiling(elapsedHours / intervalHours);
@@ -1087,7 +1200,6 @@ public partial class ShellViewModel(
                     }
                 }
 
-                var untilLocal = recurrenceUntil?.ToLocalTime().DateTime;
                 var count = 0;
                 while (count < targetCount && count < 50 && (!untilLocal.HasValue || curDt <= untilLocal.Value))
                 {
@@ -1097,8 +1209,34 @@ public partial class ShellViewModel(
                     curDt = curDt.AddHours(intervalHours);
                 }
             }
+            else if (isEnded && recurrenceUntil.HasValue)
+            {
+                var lookbackDays = (int)Math.Ceiling(OccurrenceLookbackSpan(rrule, isEnded: true).TotalDays);
+                var candidateStart = untilDate.AddDays(-lookbackDays);
+                var cur = startDate > candidateStart ? startDate : candidateStart;
+                var candidates = new List<DateTimeOffset>();
+                while (cur <= untilDate)
+                {
+                    if (Recurrence.OccursOn(rrule, startDate, cur))
+                    {
+                        var dto = new DateTimeOffset(DateTime.SpecifyKind(cur.ToDateTime(timeOfDay), DateTimeKind.Local));
+                        if (dto <= recurrenceUntil.Value)
+                        {
+                            candidates.Add(dto);
+                        }
+                    }
+                    cur = cur.AddDays(1);
+                }
+
+                foreach (var dto in candidates.TakeLast(targetCount))
+                {
+                    AddFallbackOccurrence(dto);
+                }
+            }
             else
             {
+                var fromDate = startDate > today ? startDate : today;
+                var toDate = untilDate < horizon ? untilDate : horizon;
                 var cur = fromDate;
                 var count = 0;
                 while (cur <= toDate && count < targetCount)
@@ -1115,6 +1253,139 @@ public partial class ShellViewModel(
         }
 
         detail.IsLoadingOccurrences = false;
+    }
+
+    internal static TimeSpan OccurrenceLookbackSpan(string? rrule, bool isEnded)
+    {
+        var rule = rrule ?? string.Empty;
+        var interval = ParseHourlyInterval(rrule);
+        if (rule.Contains("FREQ=HOURLY", StringComparison.OrdinalIgnoreCase))
+        {
+            var hours = isEnded ? 168 : 120;
+            return TimeSpan.FromHours(Math.Min(interval * hours, Math.Max(hours, interval * 24)));
+        }
+        if (rule.Contains("FREQ=DAILY", StringComparison.OrdinalIgnoreCase))
+        {
+            var days = isEnded ? 60 : 30;
+            return TimeSpan.FromDays(Math.Min(180 * interval, Math.Max(days, interval * 14)));
+        }
+        if (rule.Contains("FREQ=WEEKLY", StringComparison.OrdinalIgnoreCase))
+        {
+            return TimeSpan.FromDays(Math.Max(120, interval * 70));
+        }
+        if (rule.Contains("FREQ=MONTHLY", StringComparison.OrdinalIgnoreCase))
+        {
+            return TimeSpan.FromDays(730);
+        }
+        if (rule.Contains("FREQ=YEARLY", StringComparison.OrdinalIgnoreCase))
+        {
+            return TimeSpan.FromDays(3650);
+        }
+        return TimeSpan.FromDays(30);
+    }
+
+    internal static IReadOnlyList<ReminderOccurrenceResponse> MergeOccurrencesForDetail(
+        string? rrule,
+        DateTimeOffset? recurrenceUntil,
+        IReadOnlyList<ReminderOccurrenceResponse>? defaultServerList,
+        IReadOnlyList<ReminderOccurrenceResponse>? pastRangeServerList,
+        IReadOnlyList<ReminderOccurrenceResponse>? focusRangeServerList = null,
+        DateTimeOffset? focusOccurrenceAt = null,
+        DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        var targetCount = Recurrence.TargetOccurrenceCount(rrule);
+        var isEnded = recurrenceUntil is { } until && until < now;
+        var focusSec = focusOccurrenceAt?.ToUniversalTime().ToUnixTimeSeconds();
+
+        static long KeyOf(ReminderOccurrenceResponse o) =>
+            o.OccursAt.ToUniversalTime().ToUnixTimeSeconds();
+
+        static ReminderOccurrenceResponse Prefer(ReminderOccurrenceResponse? existing, ReminderOccurrenceResponse candidate)
+        {
+            if (existing is null) return candidate;
+            if (candidate.Id > 0 && existing.Id == 0) return candidate;
+            if (existing.Id > 0 && candidate.Id == 0) return existing;
+            if (!string.Equals(candidate.Status, "pending", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.Status, "pending", StringComparison.OrdinalIgnoreCase))
+            {
+                return candidate;
+            }
+            return candidate;
+        }
+
+        if (isEnded)
+        {
+            var combined = new Dictionary<long, ReminderOccurrenceResponse>();
+            foreach (var occ in defaultServerList ?? [])
+            {
+                var k = KeyOf(occ);
+                combined[k] = Prefer(combined.GetValueOrDefault(k), occ);
+            }
+            foreach (var occ in pastRangeServerList ?? [])
+            {
+                var k = KeyOf(occ);
+                combined[k] = Prefer(combined.GetValueOrDefault(k), occ);
+            }
+            foreach (var occ in focusRangeServerList ?? [])
+            {
+                var k = KeyOf(occ);
+                combined[k] = Prefer(combined.GetValueOrDefault(k), occ);
+            }
+
+            var sorted = SortOccurrencesOldestToNewest(combined.Values);
+            var maxKeep = Math.Max(targetCount, 10);
+            if (sorted.Count <= maxKeep)
+            {
+                return sorted;
+            }
+
+            var tail = sorted.TakeLast(maxKeep).ToList();
+            if (focusSec.HasValue && tail.All(o => KeyOf(o) != focusSec.Value))
+            {
+                var focused = sorted.FirstOrDefault(o => KeyOf(o) == focusSec.Value);
+                if (focused is not null)
+                {
+                    return SortOccurrencesOldestToNewest(tail.Append(focused));
+                }
+            }
+            return tail;
+        }
+
+        var merged = new Dictionary<long, ReminderOccurrenceResponse>();
+        foreach (var occ in defaultServerList ?? [])
+        {
+            var k = KeyOf(occ);
+            merged[k] = Prefer(merged.GetValueOrDefault(k), occ);
+        }
+
+        var pastInteracted = SortOccurrencesOldestToNewest(
+            (pastRangeServerList ?? []).Where(occ =>
+                occ.Id > 0 ||
+                !string.Equals(occ.Status, "pending", StringComparison.OrdinalIgnoreCase) ||
+                !string.IsNullOrWhiteSpace(occ.CustomBody) ||
+                (focusSec.HasValue && KeyOf(occ) == focusSec.Value)))
+            .TakeLast(Math.Max(5, targetCount));
+
+        foreach (var occ in pastInteracted)
+        {
+            var k = KeyOf(occ);
+            merged[k] = Prefer(merged.GetValueOrDefault(k), occ);
+        }
+
+        if (focusSec.HasValue)
+        {
+            var focusMatch = (focusRangeServerList ?? [])
+                .Concat(pastRangeServerList ?? [])
+                .FirstOrDefault(o => KeyOf(o) == focusSec.Value);
+            if (focusMatch is not null)
+            {
+                var k = KeyOf(focusMatch);
+                merged[k] = Prefer(merged.GetValueOrDefault(k), focusMatch);
+            }
+        }
+
+        return SortOccurrencesOldestToNewest(merged.Values);
     }
 
     private void SyncCachedOccurrence(OccurrenceItemViewModel item) =>
@@ -1449,6 +1720,15 @@ public partial class ShellViewModel(
         CloseEventDetail();
         Page = CompanionPage.Reminders;
         reminders.StartEdit(row);
+    }
+
+    [RelayCommand]
+    public async Task CancelFutureActiveEventAsync()
+    {
+        if (ActiveEventDetail is null || string.IsNullOrEmpty(ActiveEventDetail.Id)) return;
+        EnsureRemindersHooked();
+        await reminders.CancelFutureOccurrencesCommand.ExecuteAsync(ActiveEventDetail.Id);
+        CloseEventDetail();
     }
 
     [RelayCommand]

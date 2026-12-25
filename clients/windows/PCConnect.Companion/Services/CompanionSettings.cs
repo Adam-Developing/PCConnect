@@ -128,6 +128,18 @@ public sealed class CompanionSettings
         }
     }
 
+    public bool HasCompletedFirstOpen
+    {
+        get => _state.HasCompletedFirstOpen;
+        set
+        {
+            if (_state.HasCompletedFirstOpen != value)
+            {
+                Update(_state with { HasCompletedFirstOpen = value });
+            }
+        }
+    }
+
     public IReadOnlyList<string> DismissedReminders => _state.DismissedReminders ?? Array.Empty<string>();
 
     public void SaveDismissedReminders(IEnumerable<string> value) =>
@@ -156,6 +168,7 @@ public sealed class CompanionSettings
                         .ToArray(),
                     Use24HourClock = loaded.Use24HourClock,
                     HideRecurring = loaded.HideRecurring,
+                    HasCompletedFirstOpen = loaded.HasCompletedFirstOpen || !string.IsNullOrWhiteSpace(loaded.ThisDeviceId),
                 };
             }
         }
@@ -215,5 +228,7 @@ public sealed class CompanionSettings
         public bool Use24HourClock { get; init; } = true;
 
         public bool HideRecurring { get; init; } = false;
+
+        public bool HasCompletedFirstOpen { get; init; } = false;
     }
 }

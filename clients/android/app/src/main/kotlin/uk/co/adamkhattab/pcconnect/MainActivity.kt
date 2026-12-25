@@ -2,16 +2,19 @@ package uk.co.adamkhattab.pcconnect
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import uk.co.adamkhattab.pcconnect.data.CommandTypes
 import uk.co.adamkhattab.pcconnect.ui.AppViewModel
 import uk.co.adamkhattab.pcconnect.ui.PcConnectApp
 import uk.co.adamkhattab.pcconnect.ui.PcConnectTheme
@@ -19,6 +22,8 @@ import uk.co.adamkhattab.pcconnect.ui.PcConnectTheme
 // FragmentActivity rather than ComponentActivity: BiometricPrompt needs a
 // fragment host to show its system dialog.
 class MainActivity : FragmentActivity() {
+
+    private var isBiometricPromptActive = false
 
     private val viewModel: AppViewModel by lazy {
         val application = application as PcConnectApplication
@@ -38,14 +43,32 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
 
         setContent {
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            LaunchedEffect(state.isAppLocked) {
+                if (state.isAppLocked) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
             PcConnectTheme {
                 PcConnectApp(
                     viewModel = viewModel,
                     onShareDownloadLink = ::shareDownloadLink,
                     onBiometricPrompt = ::promptBiometric,
                     biometricAvailable = canAuthenticate(),
+                    onExitApp = { moveTaskToBack(true) },
                 )
             }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !isBiometricPromptActive) {
+            viewModel.lockIfEnabled()
         }
     }
 
@@ -80,21 +103,33 @@ class MainActivity : FragmentActivity() {
             this,
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onResult(true)
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    isBiometricPromptActive = false
+                    onResult(true)
+                }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onResult(false)
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    isBiometricPromptActive = false
+                    onResult(false)
+                }
             },
         )
 
-        prompt.authenticate(
-            BiometricPrompt.PromptInfo.Builder()
-                .setTitle(title)
-                .setSubtitle(subtitle)
-                .setNegativeButtonText("Use password")
-                .setAllowedAuthenticators(
-                    BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
-                )
-                .build(),
-        )
+        isBiometricPromptActive = true
+        runCatching {
+            prompt.authenticate(
+                BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(title)
+                    .setSubtitle(subtitle)
+                    .setNegativeButtonText("Use password")
+                    .setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
+                    )
+                    .build(),
+            )
+        }.onFailure {
+            isBiometricPromptActive = false
+            onResult(false)
+        }
     }
 }

@@ -30,7 +30,6 @@ public partial class App : Application
     private IntPtr _agentJobHandle;
     private InstanceCoordinator? _instanceCoordinator;
     private MainWindow? _mainWindow;
-    private bool _openConsoleWhenAlertCloses;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -41,8 +40,10 @@ public partial class App : Application
 
         base.OnStartup(e);
 
+        var isAutomaticStartup = StartupRegistration.IsAutomaticStartupLaunch(e.Args);
+
         _instanceCoordinator = new InstanceCoordinator();
-        if (!await _instanceCoordinator.EnsureSingleInstanceAsync())
+        if (!await _instanceCoordinator.EnsureSingleInstanceAsync(showExistingWindow: !isAutomaticStartup))
         {
             _instanceCoordinator.Dispose();
             _instanceCoordinator = null;
@@ -92,48 +93,63 @@ public partial class App : Application
         _host = builder.Build();
         await _host.StartAsync();
 
+        _host.Services.GetRequiredService<StartupRegistration>().EnsureCurrentCommandIfEnabled();
+
         StartSessionCommandServer();
         await EnsureLocalAgentRunningAsync();
 
         _host.Services.GetRequiredService<RemindersViewModel>().Initialise();
 
+        var settings = _host.Services.GetRequiredService<CompanionSettings>();
         var shell = _host.Services.GetRequiredService<ShellViewModel>();
-        _mainWindow = new MainWindow { DataContext = shell };
-        MainWindow = _mainWindow;
 
         var appLogger = _host.Services.GetRequiredService<ILoggerFactory>().CreateLogger<App>();
         _instanceCoordinator.StartListening(
-            () => Dispatcher.InvokeAsync(ShowMainWindow),
+            () => Dispatcher.InvokeAsync(ShowMainWindow).Task,
             appLogger);
 
         await shell.InitialiseAsync();
+
+        var shouldShowConsole = StartupRegistration.ShouldShowConsoleOnStartup(
+            isAutomaticStartup: isAutomaticStartup,
+            hasCompletedFirstOpen: settings.HasCompletedFirstOpen,
+            isSignedIn: shell.IsSignedIn);
+
+        if (shell.IsSignedIn)
+        {
+            settings.HasCompletedFirstOpen = true;
+        }
+
+        shell.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ShellViewModel.IsSignedIn) && shell.IsSignedIn)
+            {
+                settings.HasCompletedFirstOpen = true;
+            }
+        };
 
         var api = _host.Services.GetRequiredService<PcConnectClient>();
         _ = Task.Run(() => api.RunProactiveRefreshLoopAsync(_sessionServerCts!.Token));
         _ = Task.Run(() => shell.RunOfflineSyncLoopAsync(_sessionServerCts!.Token));
 
-        _host.Services.GetRequiredService<TrayIcon>().Show(ShowMainWindow, Shutdown);
+        _host.Services.GetRequiredService<TrayIcon>().Show(
+            () => Dispatcher.Invoke(ShowMainWindow),
+            () => Dispatcher.Invoke(Shutdown));
 
-        // Open the console first, then start ReminderPresenter so any startup
-        // catch-up overlay opens cleanly on top of the console and returns focus
-        // to the console once acknowledged.
-        ShowMainWindow();
+        if (shouldShowConsole)
+        {
+            ShowMainWindow();
+        }
 
         var presenter = _host.Services.GetRequiredService<ReminderPresenter>();
         presenter.AlertOverlayClosed += OnAlertOverlayClosed;
         presenter.Start();
-        _openConsoleWhenAlertCloses = presenter.HasActiveOverlay;
     }
 
     private void OnAlertOverlayClosed()
     {
-        if (_openConsoleWhenAlertCloses)
-        {
-            _openConsoleWhenAlertCloses = false;
-            ShowMainWindow();
-            return;
-        }
-
+        // Never pop open a hidden console after completing or snoozing a reminder.
+        // Only return keyboard focus if the console was already visibly open on screen.
         if (_mainWindow is { IsVisible: true } visible && visible.WindowState != WindowState.Minimized)
         {
             visible.Activate();
@@ -147,19 +163,18 @@ public partial class App : Application
             return;
         }
 
-        if (_mainWindow is null || !_mainWindow.IsLoaded && PresentationSource.FromVisual(_mainWindow) is null && _mainWindow.IsVisible)
+        if (_mainWindow is null)
         {
-            _mainWindow ??= new MainWindow { DataContext = _host.Services.GetRequiredService<ShellViewModel>() };
-            MainWindow = _mainWindow;
-        }
-
-        // If a full-screen reminder overlay is currently open on screen, ensure
-        // the console opens right behind it and comes into focus as soon as the
-        // user finishes acknowledging the reminders.
-        var presenter = _host.Services.GetService<ReminderPresenter>();
-        if (presenter is { HasActiveOverlay: true })
-        {
-            _openConsoleWhenAlertCloses = true;
+            var window = new MainWindow { DataContext = _host.Services.GetRequiredService<ShellViewModel>() };
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_mainWindow, window))
+                {
+                    _mainWindow = null;
+                }
+            };
+            _mainWindow = window;
+            MainWindow = window;
         }
 
         _mainWindow.Show();
@@ -168,14 +183,27 @@ public partial class App : Application
             _mainWindow.WindowState = WindowState.Normal;
         }
 
+        var presenter = _host.Services.GetService<ReminderPresenter>();
         if (presenter is not { HasActiveOverlay: true })
         {
-            _mainWindow.Activate();
+            BringWindowToForeground(_mainWindow);
         }
         else
         {
             presenter.BringOverlayToFront();
         }
+    }
+
+    private static void BringWindowToForeground(Window window)
+    {
+        if (!window.Activate())
+        {
+            window.Topmost = true;
+            window.Topmost = false;
+            window.Activate();
+        }
+
+        window.Focus();
     }
 
     /// <summary>
