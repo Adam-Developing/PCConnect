@@ -238,7 +238,12 @@ app.Use(async (context, next) =>
 
     // An API that never renders HTML should never be allowed to load anything;
     // in local Development when previewing `site/`, allow same-origin static assets.
-    if (!context.Request.Path.StartsWithSegments("/openapi", StringComparison.Ordinal) &&
+    // The Google OAuth browser callback returns a self-contained styled HTML card.
+    if (context.Request.Path.StartsWithSegments("/v2/integrations/google-calendar/callback", StringComparison.OrdinalIgnoreCase))
+    {
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+    }
+    else if (!context.Request.Path.StartsWithSegments("/openapi", StringComparison.Ordinal) &&
         (!serveDevSite || isApiPath))
     {
         headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
@@ -295,6 +300,7 @@ app.MapAuthEndpoints();
 app.MapDeviceEndpoints();
 app.MapCommandEndpoints();
 app.MapReminderEndpoints();
+app.MapGoogleCalendarEndpoints();
 app.MapAccountEndpoints();
 app.MapMetaEndpoints();
 app.MapSiteEndpoints();

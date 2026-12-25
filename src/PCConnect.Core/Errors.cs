@@ -57,6 +57,13 @@ public static class ErrorCodes
     public const string ReminderTargetsEmpty = "reminder.targets_empty";
     public const string ReminderTargetUnknown = "reminder.target_unknown";
 
+    // integrations (Google Calendar)
+    public const string GoogleCalendarNotConfigured = "google_calendar.not_configured";
+    public const string GoogleCalendarNotConnected = "google_calendar.not_connected";
+    public const string GoogleCalendarOAuthFailed = "google_calendar.oauth_failed";
+    public const string GoogleCalendarNoCalendarsSelected = "google_calendar.no_calendars_selected";
+    public const string GoogleCalendarUpstreamFailed = "google_calendar.upstream_failed";
+
     // platform
     public const string Internal = "server.internal_error";
     public const string Unavailable = "server.unavailable";

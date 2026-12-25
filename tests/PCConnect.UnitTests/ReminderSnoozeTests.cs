@@ -332,6 +332,34 @@ public sealed class ReminderSnoozeTests : IDisposable
         }
     }
 
+    [Fact]
+    public void SnoozeBatch_of_5_items_triggers_RowsReset_once_while_preserving_per_item_events()
+    {
+        var snoozedCount = 0;
+        var batchSnoozedCount = 0;
+        var rowsResetCount = 0;
+
+        _snoozeService.ReminderSnoozed += _ => snoozedCount++;
+        _snoozeService.ReminderBatchSnoozed += batch =>
+        {
+            batchSnoozedCount++;
+            batch.Count.ShouldBe(5);
+        };
+        _vm.RowsReset += () => rowsResetCount++;
+
+        var start = new DateTimeOffset(DateTime.Today.AddHours(8));
+        var items = Enumerable.Range(0, 5)
+            .Select(i => ($"rem-batch-{i}", $"Task {i}", start.AddHours(i)))
+            .ToList();
+
+        _snoozeService.SnoozeBatch(items, TimeSpan.FromMinutes(10));
+
+        snoozedCount.ShouldBe(5);
+        batchSnoozedCount.ShouldBe(1);
+        rowsResetCount.ShouldBe(1);
+        _vm.StatusMessage.ShouldBe("5 reminders snoozed for 10 mins.");
+    }
+
     public void Dispose()
     {
         _http.Dispose();

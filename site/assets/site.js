@@ -926,6 +926,19 @@
     const reminderDeviceBoxes = document.getElementById("reminder-device-checkboxes");
     const saveReminderBtn = document.getElementById("btn-save-reminder");
     const cancelReminderBtn = document.getElementById("btn-cancel-reminder");
+    const gcalStatusPill = document.getElementById("gcal-status-pill");
+    const gcalConnectBtn = document.getElementById("btn-gcal-connect");
+    const gcalSyncBtn = document.getElementById("btn-gcal-sync");
+    const gcalDisconnectBtn = document.getElementById("btn-gcal-disconnect");
+    const gcalErrorAlert = document.getElementById("gcal-error-alert");
+    const gcalNotConfigured = document.getElementById("gcal-not-configured");
+    const gcalConnectedPanel = document.getElementById("gcal-connected-panel");
+    const gcalEmailEl = document.getElementById("gcal-email");
+    const gcalLastSyncEl = document.getElementById("gcal-last-sync");
+    const gcalImportedCountEl = document.getElementById("gcal-imported-count");
+    const gcalSyncEnabledCheckbox = document.getElementById("gcal-sync-enabled");
+    const gcalCalendarsList = document.getElementById("gcal-calendars-list");
+    let currentGoogleCalendar = null;
     let currentProfile = null;
     let currentDevices = [];
     let currentReminders = [];
@@ -1389,6 +1402,128 @@
       });
     }
 
+    function renderGoogleCalendar(status) {
+      currentGoogleCalendar = status || null;
+      if (!gcalStatusPill) return;
+
+      hideAlert(gcalErrorAlert);
+
+      if (!status) {
+        gcalStatusPill.textContent = "Unavailable";
+        gcalStatusPill.className = "pill";
+        if (gcalConnectBtn) gcalConnectBtn.classList.add("hidden");
+        if (gcalSyncBtn) gcalSyncBtn.classList.add("hidden");
+        if (gcalDisconnectBtn) gcalDisconnectBtn.classList.add("hidden");
+        if (gcalNotConfigured) gcalNotConfigured.classList.add("hidden");
+        if (gcalConnectedPanel) gcalConnectedPanel.classList.add("hidden");
+        return;
+      }
+
+      if (status.lastSyncError) {
+        showAlert(gcalErrorAlert, "error", status.lastSyncError);
+      }
+
+      if (status.isConnected) {
+        gcalStatusPill.textContent = "Connected";
+        gcalStatusPill.className = "pill pill-online";
+        if (gcalConnectBtn) gcalConnectBtn.classList.add("hidden");
+        if (gcalSyncBtn) gcalSyncBtn.classList.remove("hidden");
+        if (gcalDisconnectBtn) gcalDisconnectBtn.classList.remove("hidden");
+        if (gcalNotConfigured) gcalNotConfigured.classList.add("hidden");
+        if (gcalConnectedPanel) gcalConnectedPanel.classList.remove("hidden");
+
+        if (gcalEmailEl) gcalEmailEl.textContent = status.googleEmail || "-";
+        if (gcalLastSyncEl) {
+          gcalLastSyncEl.textContent = status.lastSyncedAt
+            ? formatWebDue(status.lastSyncedAt)
+            : "Initial sync pending";
+        }
+        if (gcalImportedCountEl) {
+          const count = Number(status.importedReminderCount || 0);
+          gcalImportedCountEl.textContent = count === 1
+            ? "1 imported reminder"
+            : count + " imported reminders";
+        }
+        if (gcalSyncEnabledCheckbox) {
+          gcalSyncEnabledCheckbox.checked = Boolean(status.syncEnabled);
+        }
+
+        if (gcalCalendarsList) {
+          gcalCalendarsList.innerHTML = "";
+          const calendars = Array.isArray(status.calendars) ? status.calendars : [];
+          if (!calendars.length) {
+            const empty = document.createElement("div");
+            empty.className = "data-row-meta";
+            empty.textContent = "No calendars found.";
+            gcalCalendarsList.appendChild(empty);
+          } else {
+            calendars.forEach((cal) => {
+              const label = document.createElement("label");
+              label.className = "checkbox-row";
+              label.style.margin = "0";
+              label.style.alignItems = "center";
+
+              const cb = document.createElement("input");
+              cb.type = "checkbox";
+              cb.value = cal.id;
+              cb.checked = Boolean(cal.isSelected);
+              cb.style.marginTop = "0";
+              cb.addEventListener("change", async function () {
+                const nextIds = Array.from(
+                  gcalCalendarsList.querySelectorAll('input[type="checkbox"]:checked')
+                ).map((el) => el.value);
+
+                if (!nextIds.length && gcalSyncEnabledCheckbox && gcalSyncEnabledCheckbox.checked) {
+                  cb.checked = true;
+                  showAlert(gcalErrorAlert, "error", "Select at least one calendar to sync, or turn automatic sync off.");
+                  return;
+                }
+
+                hideAlert(gcalErrorAlert);
+                cb.disabled = true;
+                try {
+                  const updated = await apiRequest(
+                    "PATCH",
+                    "/v2/integrations/google-calendar",
+                    { selectedCalendarIds: nextIds },
+                    { auth: true }
+                  );
+                  renderGoogleCalendar(updated);
+                  currentReminders = await fetchAllReminders();
+                  renderReminders();
+                } catch (err) {
+                  cb.checked = !cb.checked;
+                  showAlert(gcalErrorAlert, "error", err.message);
+                } finally {
+                  cb.disabled = false;
+                }
+              });
+
+              const span = document.createElement("span");
+              span.textContent = cal.isPrimary ? cal.summary + " (Primary)" : cal.summary;
+
+              label.appendChild(cb);
+              label.appendChild(span);
+              gcalCalendarsList.appendChild(label);
+            });
+          }
+        }
+      } else {
+        gcalStatusPill.textContent = status.isConfigured ? "Not linked" : "Not configured";
+        gcalStatusPill.className = "pill";
+        if (gcalSyncBtn) gcalSyncBtn.classList.add("hidden");
+        if (gcalDisconnectBtn) gcalDisconnectBtn.classList.add("hidden");
+        if (gcalConnectedPanel) gcalConnectedPanel.classList.add("hidden");
+        if (status.isConfigured) {
+          if (gcalConnectBtn) gcalConnectBtn.classList.remove("hidden");
+          if (gcalNotConfigured) gcalNotConfigured.classList.add("hidden");
+        } else {
+          if (gcalConnectBtn) gcalConnectBtn.classList.add("hidden");
+          if (gcalNotConfigured) gcalNotConfigured.classList.remove("hidden");
+        }
+      }
+    }
+
     async function refreshPortal() {
       const session = loadSession();
       if (!session || !session.accessToken) {
@@ -1399,11 +1534,12 @@
       }
 
       try {
-        const [profile, devicesPage, sessionsPage, remindersList] = await Promise.all([
+        const [profile, devicesPage, sessionsPage, remindersList, gcalStatus] = await Promise.all([
           apiRequest("GET", "/v2/account/profile", null, { auth: true }),
           apiRequest("GET", "/v2/devices", null, { auth: true }),
           apiRequest("GET", "/v2/account/sessions", null, { auth: true }),
           fetchAllReminders().catch(() => []),
+          apiRequest("GET", "/v2/integrations/google-calendar", null, { auth: true }).catch(() => null),
         ]);
 
         currentProfile = profile;
@@ -1429,6 +1565,7 @@
         renderDevices(currentDevices);
         renderSessions((sessionsPage && sessionsPage.items) || []);
         renderReminders();
+        renderGoogleCalendar(gcalStatus);
       } catch {
         clearSession();
         loginView.classList.remove("hidden");
@@ -1986,6 +2123,134 @@
           showAlert(portalAlert, "error", err.message);
         }
       });
+    }
+
+    if (gcalConnectBtn) {
+      gcalConnectBtn.addEventListener("click", async function () {
+        hideAlert(gcalErrorAlert);
+        gcalConnectBtn.disabled = true;
+        gcalConnectBtn.textContent = "Redirecting...";
+        try {
+          const res = await apiRequest(
+            "POST",
+            "/v2/integrations/google-calendar/connect",
+            { clientKind: "web" },
+            { auth: true }
+          );
+          if (res && res.authorizationUrl) {
+            window.location.href = res.authorizationUrl;
+            return;
+          }
+          showAlert(gcalErrorAlert, "error", "Could not start Google Calendar sign-in.");
+        } catch (err) {
+          showAlert(gcalErrorAlert, "error", err.message);
+        } finally {
+          gcalConnectBtn.disabled = false;
+          gcalConnectBtn.textContent = "Connect Google Calendar";
+        }
+      });
+    }
+
+    if (gcalSyncBtn) {
+      gcalSyncBtn.addEventListener("click", async function () {
+        hideAlert(gcalErrorAlert);
+        gcalSyncBtn.disabled = true;
+        gcalSyncBtn.textContent = "Syncing...";
+        try {
+          const res = await apiRequest(
+            "POST",
+            "/v2/integrations/google-calendar/sync",
+            null,
+            { auth: true }
+          );
+          if (res && res.status) {
+            renderGoogleCalendar(res.status);
+          }
+          currentReminders = await fetchAllReminders();
+          renderReminders();
+          showAlert(
+            portalAlert,
+            "success",
+            "Google Calendar synced (" + res.created + " added, " + res.updated + " updated)."
+          );
+        } catch (err) {
+          showAlert(gcalErrorAlert, "error", err.message);
+        } finally {
+          gcalSyncBtn.disabled = false;
+          gcalSyncBtn.textContent = "Sync Now";
+        }
+      });
+    }
+
+    if (gcalSyncEnabledCheckbox) {
+      gcalSyncEnabledCheckbox.addEventListener("change", async function () {
+        hideAlert(gcalErrorAlert);
+        const enabled = gcalSyncEnabledCheckbox.checked;
+        gcalSyncEnabledCheckbox.disabled = true;
+        try {
+          const updated = await apiRequest(
+            "PATCH",
+            "/v2/integrations/google-calendar",
+            { syncEnabled: enabled },
+            { auth: true }
+          );
+          renderGoogleCalendar(updated);
+          if (enabled) {
+            currentReminders = await fetchAllReminders();
+            renderReminders();
+          }
+        } catch (err) {
+          gcalSyncEnabledCheckbox.checked = !enabled;
+          showAlert(gcalErrorAlert, "error", err.message);
+        } finally {
+          gcalSyncEnabledCheckbox.disabled = false;
+        }
+      });
+    }
+
+    if (gcalDisconnectBtn) {
+      gcalDisconnectBtn.addEventListener("click", async function () {
+        if (!window.confirm("Disconnect Google Calendar and remove uncompleted imported reminders?")) return;
+        hideAlert(gcalErrorAlert);
+        gcalDisconnectBtn.disabled = true;
+        try {
+          await apiRequest("DELETE", "/v2/integrations/google-calendar", null, { auth: true });
+          const nextStatus = await apiRequest("GET", "/v2/integrations/google-calendar", null, { auth: true }).catch(() => ({
+            isConfigured: Boolean(currentGoogleCalendar && currentGoogleCalendar.isConfigured),
+            isConnected: false,
+            calendars: [],
+            importedReminderCount: 0,
+            syncEnabled: false,
+          }));
+          renderGoogleCalendar(nextStatus);
+          currentReminders = await fetchAllReminders();
+          renderReminders();
+          showAlert(portalAlert, "success", "Google Calendar disconnected.");
+        } catch (err) {
+          showAlert(gcalErrorAlert, "error", err.message);
+        } finally {
+          gcalDisconnectBtn.disabled = false;
+        }
+      });
+    }
+
+    const gcalParams = new URLSearchParams(window.location.search);
+    const gcalOutcome = gcalParams.get("gcal");
+    if (gcalOutcome) {
+      const gcalReason = gcalParams.get("reason") || "";
+      gcalParams.delete("gcal");
+      gcalParams.delete("reason");
+      const nextSearch = gcalParams.toString();
+      const nextUrl = window.location.pathname + (nextSearch ? "?" + nextSearch : "") + window.location.hash;
+      try {
+        window.history.replaceState({}, document.title, nextUrl);
+      } catch {}
+
+      if (gcalOutcome === "connected") {
+        showAlert(portalAlert, "success", "Google Calendar connected and upcoming events imported.");
+      } else if (gcalOutcome === "error") {
+        showAlert(portalAlert, "error", gcalReason || "Could not connect Google Calendar.");
+      }
     }
 
     refreshPortal();

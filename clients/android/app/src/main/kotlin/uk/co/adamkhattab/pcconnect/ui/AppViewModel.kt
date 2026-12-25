@@ -21,6 +21,7 @@ import uk.co.adamkhattab.pcconnect.data.CommandTypes
 import uk.co.adamkhattab.pcconnect.data.CreateReminderRequest
 import uk.co.adamkhattab.pcconnect.data.Device
 import uk.co.adamkhattab.pcconnect.data.ErrorCodes
+import uk.co.adamkhattab.pcconnect.data.GoogleCalendarStatus
 import uk.co.adamkhattab.pcconnect.data.PcConnectApi
 import uk.co.adamkhattab.pcconnect.data.Profile
 import uk.co.adamkhattab.pcconnect.data.RealtimeClient
@@ -32,6 +33,7 @@ import uk.co.adamkhattab.pcconnect.data.StepUpMethods
 import uk.co.adamkhattab.pcconnect.data.ThemeMode
 import uk.co.adamkhattab.pcconnect.data.TokenStore
 import uk.co.adamkhattab.pcconnect.data.UpdateDeviceRequest
+import uk.co.adamkhattab.pcconnect.data.UpdateGoogleCalendarRequest
 import uk.co.adamkhattab.pcconnect.data.UpdateReminderOccurrenceRequest
 import uk.co.adamkhattab.pcconnect.data.UpdateReminderRequest
 import java.time.Instant
@@ -80,6 +82,8 @@ data class AppState(
      * which is what the server actually does.
      */
     val remindersTargetable: Boolean = false,
+    val googleCalendar: GoogleCalendarStatus? = null,
+    val isGoogleCalendarBusy: Boolean = false,
 )
 
 class AppViewModel(
@@ -434,6 +438,7 @@ class AppViewModel(
         } else {
             null
         }
+        val googleCalendarStatus = runCatching { api.googleCalendarStatus() }.getOrNull()
 
         _state.update {
             it.copy(
@@ -441,6 +446,7 @@ class AppViewModel(
                 devices = devices,
                 commands = runCatching { api.commands() }.getOrDefault(it.commands),
                 reminders = mergedReminders ?: it.reminders,
+                googleCalendar = googleCalendarStatus ?: it.googleCalendar,
             )
         }
     }
@@ -1320,6 +1326,124 @@ class AppViewModel(
                 optimistic
             } else {
                 throw error
+            }
+        }
+    }
+
+    // ── Google Calendar integration ──────────────────────────────────────────
+
+    fun refreshGoogleCalendarStatus() {
+        viewModelScope.launch {
+            val status = runCatching { api.googleCalendarStatus() }.getOrNull() ?: return@launch
+            val wasConnected = _state.value.googleCalendar?.isConnected == true
+            _state.update { it.copy(googleCalendar = status) }
+            if (!wasConnected && status.isConnected) {
+                emitMessage("Google Calendar connected.")
+                runCatching { refreshReminders() }
+            }
+        }
+    }
+
+    fun connectGoogleCalendar(onOpenUrl: (String) -> Unit) {
+        if (_state.value.isGoogleCalendarBusy) return
+        viewModelScope.launch {
+            _state.update { it.copy(isGoogleCalendarBusy = true) }
+            try {
+                val res = api.connectGoogleCalendar(clientKind = "mobile")
+                onOpenUrl(res.authorizationUrl)
+            } catch (failure: ApiException) {
+                emitMessage(failure.message)
+            } finally {
+                _state.update { it.copy(isGoogleCalendarBusy = false) }
+            }
+        }
+    }
+
+    fun syncGoogleCalendar() {
+        if (_state.value.isGoogleCalendarBusy) return
+        viewModelScope.launch {
+            _state.update { it.copy(isGoogleCalendarBusy = true) }
+            try {
+                val res = api.syncGoogleCalendar()
+                _state.update { it.copy(googleCalendar = res.status) }
+                runCatching { refreshReminders() }
+                emitMessage("Synced Google Calendar (${res.created} added, ${res.updated} updated).")
+            } catch (failure: ApiException) {
+                emitMessage(failure.message)
+            } finally {
+                _state.update { it.copy(isGoogleCalendarBusy = false) }
+            }
+        }
+    }
+
+    fun toggleGoogleCalendarSync(enabled: Boolean) {
+        if (_state.value.isGoogleCalendarBusy) return
+        viewModelScope.launch {
+            _state.update { it.copy(isGoogleCalendarBusy = true) }
+            try {
+                val updated = api.updateGoogleCalendar(UpdateGoogleCalendarRequest(syncEnabled = enabled))
+                _state.update { it.copy(googleCalendar = updated) }
+                if (enabled) runCatching { refreshReminders() }
+            } catch (failure: ApiException) {
+                emitMessage(failure.message)
+            } finally {
+                _state.update { it.copy(isGoogleCalendarBusy = false) }
+            }
+        }
+    }
+
+    fun toggleGoogleCalendarSelection(calendarId: String) {
+        val status = _state.value.googleCalendar ?: return
+        if (_state.value.isGoogleCalendarBusy) return
+
+        val nextIds = status.calendars.mapNotNull { cal ->
+            val selected = if (cal.id == calendarId) !cal.isSelected else cal.isSelected
+            if (selected) cal.id else null
+        }
+
+        if (nextIds.isEmpty() && status.syncEnabled) {
+            emitMessage("Select at least one calendar to sync, or turn automatic sync off.")
+            return
+        }
+
+        viewModelScope.launch {
+            _state.update { it.copy(isGoogleCalendarBusy = true) }
+            try {
+                val updated = api.updateGoogleCalendar(UpdateGoogleCalendarRequest(selectedCalendarIds = nextIds))
+                _state.update { it.copy(googleCalendar = updated) }
+                runCatching { refreshReminders() }
+            } catch (failure: ApiException) {
+                emitMessage(failure.message)
+            } finally {
+                _state.update { it.copy(isGoogleCalendarBusy = false) }
+            }
+        }
+    }
+
+    fun disconnectGoogleCalendar() {
+        if (_state.value.isGoogleCalendarBusy) return
+        viewModelScope.launch {
+            _state.update { it.copy(isGoogleCalendarBusy = true) }
+            try {
+                api.disconnectGoogleCalendar(keepImportedReminders = false)
+                val updated = runCatching { api.googleCalendarStatus() }.getOrNull()
+                    ?: _state.value.googleCalendar?.copy(
+                        isConnected = false,
+                        googleEmail = null,
+                        syncEnabled = false,
+                        connectedAt = null,
+                        lastSyncedAt = null,
+                        lastSyncError = null,
+                        importedReminderCount = 0,
+                        calendars = emptyList(),
+                    )
+                _state.update { it.copy(googleCalendar = updated) }
+                runCatching { refreshReminders() }
+                emitMessage("Google Calendar disconnected.")
+            } catch (failure: ApiException) {
+                emitMessage(failure.message)
+            } finally {
+                _state.update { it.copy(isGoogleCalendarBusy = false) }
             }
         }
     }

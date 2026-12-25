@@ -30,7 +30,7 @@
   <link rel="apple-touch-icon" href="./assets/logo.png" />
   <link rel="manifest" href="./site.webmanifest" />
   <link rel="stylesheet" href="./assets/site.css?v=13" />
-  <script src="./assets/site.js?v=13" defer></script>
+  <script src="./assets/site.js?v=14" defer></script>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -275,6 +275,47 @@
             </div>
 
             <div id="account-reminders-list" class="data-list reminders-scroll-list"></div>
+          </div>
+
+          <div class="card" id="account-gcal-card">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;">
+              <div>
+                <span class="section-eyebrow" style="margin-bottom:6px;">Integrations</span>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <h2 style="margin:0;font-size:1.2rem;">Google Calendar</h2>
+                  <span class="pill" id="gcal-status-pill">Checking...</span>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" id="btn-gcal-connect" class="btn btn-primary btn-sm hidden">Connect Google Calendar</button>
+                <button type="button" id="btn-gcal-sync" class="btn btn-secondary btn-sm hidden">Sync Now</button>
+                <button type="button" id="btn-gcal-disconnect" class="btn btn-danger btn-sm hidden">Disconnect</button>
+              </div>
+            </div>
+            <p style="margin:0 0 12px;color:var(--ink-muted);font-size:0.92rem;">Import upcoming Google Calendar events and trigger PCConnect reminders using each event's &ldquo;Remind me X before&rdquo; notification setting (or at start time if none is set).</p>
+            <div id="gcal-error-alert" class="alert alert-error hidden" role="alert" style="margin-bottom:12px;"></div>
+            <div id="gcal-not-configured" class="hidden" style="color:var(--ink-muted);font-size:0.88rem;">Google Calendar OAuth is not configured on this server.</div>
+            <div id="gcal-connected-panel" class="hidden" style="display:grid;gap:12px;">
+              <div class="grid-2">
+                <div class="stat-tile">
+                  <div class="data-row-meta">Connected Account</div>
+                  <div class="data-row-title" id="gcal-email">-</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="data-row-meta">Sync Status</div>
+                  <div class="data-row-title" id="gcal-last-sync">-</div>
+                  <div class="data-row-meta" id="gcal-imported-count">0 imported reminders</div>
+                </div>
+              </div>
+              <label class="checkbox-row" style="margin:0;align-items:center;">
+                <input type="checkbox" id="gcal-sync-enabled" style="margin-top:0;" />
+                <span>Automatically sync upcoming Google Calendar events</span>
+              </label>
+              <div id="gcal-calendars-section">
+                <div class="data-row-meta" style="margin-bottom:6px;">Calendars to import</div>
+                <div id="gcal-calendars-list" style="display:grid;gap:6px;"></div>
+              </div>
+            </div>
           </div>
 
           <div class="grid-2">

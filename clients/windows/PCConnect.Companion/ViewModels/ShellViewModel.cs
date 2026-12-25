@@ -113,11 +113,16 @@ public partial class ShellViewModel(
     private string _lastFormattedToday = string.Empty;
     private DateOnly _lastDate = DateOnly.FromDateTime(DateTime.Today);
     private bool _isRemindersHooked;
+    private bool _isSnoozeHooked;
     private bool _isDevicesHooked;
-    private bool _isLiveDeviceRefreshHooked;
     private bool _isSettingsHooked;
     private bool _isRealtimeSubscribed;
     private bool _isInitialisingSignIn;
+    private bool _weekRebuildPending;
+    private readonly Dictionary<string, (string? Rrule, DateTimeOffset DueAt, string? Timezone, DateTimeOffset? RecurrenceUntil)> _syncedRecurringSchedules =
+        new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _inFlightDetailMutations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset> _lastDetailMutationUtc = new(StringComparer.Ordinal);
 
     public void WarmSession()
     {
@@ -135,15 +140,49 @@ public partial class ShellViewModel(
         }
 
         _isRemindersHooked = true;
-        reminders.ItemsChanged += () => UiDispatcher.Run(() =>
+        reminders.ItemsChanged += () =>
         {
-            RebuildWeek();
+            RequestRebuildWeek();
             if (IsSignedIn && !_isInitialisingSignIn)
             {
-                _ = RefreshWeekOccurrencesAsync();
+                _ = RefreshChangedRecurringOccurrencesAsync();
             }
-        });
-        reminders.OccurrencesChanged += () => UiDispatcher.Run(RebuildWeek);
+        };
+        reminders.OccurrencesChanged += RequestRebuildWeek;
+        if (snoozeService is not null && !_isSnoozeHooked)
+        {
+            _isSnoozeHooked = true;
+            snoozeService.ReminderSnoozed += _ =>
+            {
+                if (snoozeService.IsBatchUpdating)
+                {
+                    return;
+                }
+
+                RequestRebuildWeek();
+                UiDispatcher.Run(RefreshActiveEventDetailSnoozeState);
+            };
+            snoozeService.ReminderBatchSnoozed += _ =>
+            {
+                RequestRebuildWeek();
+                UiDispatcher.Run(RefreshActiveEventDetailSnoozeState);
+            };
+            snoozeService.ReminderUnsnoozed += _ =>
+            {
+                if (snoozeService.IsBatchUpdating)
+                {
+                    return;
+                }
+
+                RequestRebuildWeek();
+                UiDispatcher.Run(RefreshActiveEventDetailSnoozeState);
+            };
+            snoozeService.ReminderBatchUnsnoozed += () =>
+            {
+                RequestRebuildWeek();
+                UiDispatcher.Run(RefreshActiveEventDetailSnoozeState);
+            };
+        }
         reminders.SelectedRangeChanged += (fromUtc, toUtc) =>
         {
             if (IsSignedIn && !_isInitialisingSignIn)
@@ -208,6 +247,7 @@ public partial class ShellViewModel(
         if (!_isSettingsHooked)
         {
             _isSettingsHooked = true;
+            appSettings.RemindersRefreshRequested += () => reminders.LoadAsync();
             settings.TimeFormatChanged += () => UiDispatcher.Run(() =>
             {
                 OnPropertyChanged(nameof(Today));
@@ -220,6 +260,7 @@ public partial class ShellViewModel(
                 IsStartupHydrated = false;
                 IsSignedIn = false;
                 IsAccountMenuOpen = false;
+                appSettings.ResetGoogleCalendar();
                 StatusMessage = "Your session has ended. Sign in again.";
 
                 try { await realtime.DisposeAsync(); }
@@ -289,6 +330,10 @@ public partial class ShellViewModel(
     {
         Page = page;
         IsAccountMenuOpen = false;
+        if (page == CompanionPage.Settings && IsSignedIn)
+        {
+            _ = appSettings.LoadGoogleCalendarAsync();
+        }
     }
 
     [RelayCommand]
@@ -445,7 +490,8 @@ public partial class ShellViewModel(
             await Task.WhenAll(
                 account.LoadAsync(),
                 devices.LoadAsync(),
-                reminders.LoadAsync());
+                reminders.LoadAsync(),
+                appSettings.LoadGoogleCalendarAsync());
             await RefreshWeekOccurrencesAsync();
 
             await ResolveThisPcAsync();
@@ -468,22 +514,6 @@ public partial class ShellViewModel(
                 RefreshLastCommand();
                 reminders.RefreshTargets();
             });
-        }
-
-        if (!_isLiveDeviceRefreshHooked)
-        {
-            _isLiveDeviceRefreshHooked = true;
-            reminders.ItemsChanged += () =>
-            {
-                if (IsSignedIn)
-                {
-                    _ = UiDispatcher.RunAsync(async () =>
-                    {
-                        await devices.LoadAsync();
-                        await ResolveThisPcAsync();
-                    });
-                }
-            };
         }
 
         if (!_isRealtimeSubscribed)
@@ -529,10 +559,23 @@ public partial class ShellViewModel(
             realtime.ReminderChanged += change =>
                 UiDispatcher.RunAsync(async () =>
                 {
-                    await reminders.ApplyReminderChangedAsync(change);
-                    if (!string.Equals(change.Type, "deleted", StringComparison.OrdinalIgnoreCase) &&
-                        !string.IsNullOrEmpty(change.ReminderId))
+                    var isDelete = string.Equals(change.Type, "deleted", StringComparison.OrdinalIgnoreCase);
+                    var contentUnchanged = false;
+                    if (!isDelete && change.Reminder is { } incoming && !string.IsNullOrEmpty(change.ReminderId))
                     {
+                        var existing = reminders.Items.FirstOrDefault(r => string.Equals(r.Id, change.ReminderId, StringComparison.Ordinal));
+                        contentUnchanged = existing is not null && ReminderContentMatches(existing, incoming);
+                    }
+
+                    await reminders.ApplyReminderChangedAsync(change);
+
+                    if (!isDelete && !string.IsNullOrEmpty(change.ReminderId))
+                    {
+                        if (contentUnchanged && IsRecentLocalOccurrenceMutation(change.ReminderId))
+                        {
+                            return;
+                        }
+
                         await RefreshReminderOccurrencesAsync(change.ReminderId);
                         if (IsEventDetailOpen &&
                             ActiveEventDetail is { IsRecurring: true } detail &&
@@ -787,6 +830,23 @@ public partial class ShellViewModel(
                         isCompleted = entry.Reminder.IsCompleted;
                     }
 
+                    bool itemIsSnoozed;
+                    string? itemSnoozeLabel;
+                    if (entry.IsRecurring)
+                    {
+                        ReminderSnoozeInfo? occSInfo = null;
+                        itemIsSnoozed = !isCompleted && snoozeService is not null &&
+                                        snoozeService.IsOccurrenceSnoozed(entry.Reminder.Id, occLocal, out occSInfo);
+                        itemSnoozeLabel = itemIsSnoozed && occSInfo is not null
+                            ? $"Snoozed for {occSInfo.FormattedDuration}"
+                            : null;
+                    }
+                    else
+                    {
+                        itemIsSnoozed = !isCompleted && entry.IsSnoozed;
+                        itemSnoozeLabel = itemIsSnoozed ? entry.SnoozeLabel : null;
+                    }
+
                     dayOccurrences.Add((
                         occLocal.TimeOfDay,
                         new WeekItem(
@@ -798,8 +858,8 @@ public partial class ShellViewModel(
                             RecurrenceText: entry.RecurrenceText,
                             TargetText: entry.TargetText,
                             IsCompleted: isCompleted,
-                            IsSnoozed: entry.IsSnoozed,
-                            SnoozeLabel: entry.SnoozeLabel,
+                            IsSnoozed: itemIsSnoozed,
+                            SnoozeLabel: itemSnoozeLabel,
                             IsDismissed: entry.IsDismissed)));
                 }
             }
@@ -820,14 +880,76 @@ public partial class ShellViewModel(
         TodayColumn = Week.FirstOrDefault(d => d.IsToday) ?? new DayColumn(DateTime.Today.ToString("ddd", CultureInfo.CurrentCulture), "", true, []);
     }
 
+    private void RequestRebuildWeek()
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null)
+        {
+            RebuildWeek();
+            return;
+        }
+
+        if (_weekRebuildPending)
+        {
+            return;
+        }
+
+        _weekRebuildPending = true;
+        _ = dispatcher.InvokeAsync(() =>
+        {
+            _weekRebuildPending = false;
+            RebuildWeek();
+        }, DispatcherPriority.Background);
+    }
+
     public async Task RefreshWeekOccurrencesAsync()
     {
-        var recurringIds = reminders.Items
+        var recurringItems = reminders.Items
             .Where(static r => !string.IsNullOrEmpty(r.Rrule))
-            .Select(static r => r.Id)
             .ToList();
 
-        if (recurringIds.Count == 0)
+        _syncedRecurringSchedules.Clear();
+        if (recurringItems.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var r in recurringItems)
+        {
+            _syncedRecurringSchedules[r.Id] = (r.Rrule, r.DueAt, r.Timezone, r.RecurrenceUntil);
+        }
+
+        var (weekStartUtc, weekEndUtc) = CurrentWeekBoundsUtc();
+        var lookbackStartUtc = DateTimeOffset.UtcNow.AddHours(-26);
+        var fromUtc = lookbackStartUtc < weekStartUtc ? lookbackStartUtc : weekStartUtc;
+        await Task.WhenAll(recurringItems.Select(r => FetchAndCacheOccurrencesAsync(r.Id, fromUtc, weekEndUtc)));
+    }
+
+    private async Task RefreshChangedRecurringOccurrencesAsync()
+    {
+        var activeRecurring = reminders.Items
+            .Where(static r => !string.IsNullOrEmpty(r.Rrule))
+            .ToList();
+
+        var activeIds = activeRecurring.Select(static r => r.Id).ToHashSet(StringComparer.Ordinal);
+        var removedIds = _syncedRecurringSchedules.Keys.Where(id => !activeIds.Contains(id)).ToList();
+        foreach (var id in removedIds)
+        {
+            _syncedRecurringSchedules.Remove(id);
+        }
+
+        var toFetch = new List<string>();
+        foreach (var r in activeRecurring)
+        {
+            var signature = (r.Rrule, r.DueAt, r.Timezone, r.RecurrenceUntil);
+            if (!_syncedRecurringSchedules.TryGetValue(r.Id, out var previous) || previous != signature)
+            {
+                _syncedRecurringSchedules[r.Id] = signature;
+                toFetch.Add(r.Id);
+            }
+        }
+
+        if (toFetch.Count == 0)
         {
             return;
         }
@@ -835,7 +957,7 @@ public partial class ShellViewModel(
         var (weekStartUtc, weekEndUtc) = CurrentWeekBoundsUtc();
         var lookbackStartUtc = DateTimeOffset.UtcNow.AddHours(-26);
         var fromUtc = lookbackStartUtc < weekStartUtc ? lookbackStartUtc : weekStartUtc;
-        await Task.WhenAll(recurringIds.Select(id => FetchAndCacheOccurrencesAsync(id, fromUtc, weekEndUtc)));
+        await Task.WhenAll(toFetch.Select(id => FetchAndCacheOccurrencesAsync(id, fromUtc, weekEndUtc)));
     }
 
     private async Task FetchOccurrencesRangeAsync(DateTimeOffset fromUtc, DateTimeOffset toUtc)
@@ -1037,6 +1159,105 @@ public partial class ShellViewModel(
         : isSnoozed ? (snoozeLabel ?? "Snoozed", "Warn")
         : ("Scheduled", "Offline");
 
+    private static bool ReminderContentMatches(ReminderResponse a, ReminderResponse b) =>
+        a.Id == b.Id &&
+        a.Body == b.Body &&
+        a.DueAt == b.DueAt &&
+        a.DueLocalTime == b.DueLocalTime &&
+        a.Timezone == b.Timezone &&
+        a.Rrule == b.Rrule &&
+        a.RecurrenceUntil == b.RecurrenceUntil &&
+        a.IsCompleted == b.IsCompleted &&
+        a.CompletedAt == b.CompletedAt &&
+        ((a.DeviceIds is null && b.DeviceIds is null) ||
+         (a.DeviceIds is not null && b.DeviceIds is not null && a.DeviceIds.SequenceEqual(b.DeviceIds)));
+
+    private void BeginLocalOccurrenceMutation(string reminderId)
+    {
+        _inFlightDetailMutations[reminderId] = _inFlightDetailMutations.GetValueOrDefault(reminderId) + 1;
+        _lastDetailMutationUtc[reminderId] = DateTimeOffset.UtcNow;
+    }
+
+    private void EndLocalOccurrenceMutation(string reminderId)
+    {
+        if (_inFlightDetailMutations.TryGetValue(reminderId, out var count))
+        {
+            if (count <= 1)
+            {
+                _inFlightDetailMutations.Remove(reminderId);
+            }
+            else
+            {
+                _inFlightDetailMutations[reminderId] = count - 1;
+            }
+        }
+
+        _lastDetailMutationUtc[reminderId] = DateTimeOffset.UtcNow;
+    }
+
+    private bool IsRecentLocalOccurrenceMutation(string reminderId)
+    {
+        if (_inFlightDetailMutations.GetValueOrDefault(reminderId) > 0)
+        {
+            return true;
+        }
+
+        return _lastDetailMutationUtc.TryGetValue(reminderId, out var last) &&
+               DateTimeOffset.UtcNow - last < TimeSpan.FromSeconds(2.5);
+    }
+
+    private void RefreshActiveEventDetailSnoozeState()
+    {
+        if (ActiveEventDetail is not { } detail || string.IsNullOrEmpty(detail.Id))
+        {
+            return;
+        }
+
+        foreach (var occVm in detail.Occurrences)
+        {
+            if (snoozeService is not null &&
+                !occVm.IsCompleted &&
+                !occVm.IsSkipped &&
+                snoozeService.IsOccurrenceSnoozed(detail.Id, occVm.OccursAt, out var occSnooze))
+            {
+                occVm.IsSnoozed = true;
+                occVm.SnoozeLabel = $"Snoozed for {occSnooze.FormattedDuration}";
+            }
+            else
+            {
+                occVm.IsSnoozed = false;
+                occVm.SnoozeLabel = null;
+            }
+        }
+
+        ReminderSnoozeInfo? earliest = null;
+        if (snoozeService is not null && (!detail.IsCompleted || detail.IsRecurring))
+        {
+            foreach (var s in snoozeService.GetSnoozesForReminder(detail.Id))
+            {
+                if (reminders.TryGetOccurrence(detail.Id, s.DueAt, out var cached) &&
+                    cached is not null &&
+                    (string.Equals(cached.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(cached.Status, "skipped", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                if (earliest is null || s.SnoozedUntil < earliest.SnoozedUntil)
+                {
+                    earliest = s;
+                }
+            }
+        }
+
+        var isSnoozed = earliest is not null;
+        var snoozeLabel = earliest is not null ? $"Snoozed for {earliest.FormattedDuration}" : null;
+        detail.IsSnoozed = isSnoozed;
+        var (statusText, statusTone) = DescribeEventStatus(detail.IsCompleted, isSnoozed, snoozeLabel, detail.IsDismissed);
+        detail.StatusText = statusText;
+        detail.StatusTone = statusTone;
+    }
+
     private async Task LoadOccurrencesForActiveDetailAsync(
         EventDetailModalViewModel detail,
         string reminderId,
@@ -1054,6 +1275,13 @@ public partial class ShellViewModel(
         {
             var localTime = occursAt.ToLocalTime();
             var timeStr = TimeFormatting.FormatTime(localTime.DateTime, settings.Use24HourClock);
+            var isTerminal = string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(status, "skipped", StringComparison.OrdinalIgnoreCase);
+            ReminderSnoozeInfo? snoozeInfo = null;
+            var isSnoozed = !isTerminal &&
+                            snoozeService is not null &&
+                            snoozeService.IsOccurrenceSnoozed(reminderId, occursAt, out snoozeInfo);
+
             return new OccurrenceItemViewModel
             {
                 ReminderId = reminderId,
@@ -1063,15 +1291,22 @@ public partial class ShellViewModel(
                 CustomBody = customBody,
                 Status = status,
                 DateLabel = $"{localTime.ToString("ddd d MMM", CultureInfo.CurrentCulture)} · {timeStr}",
+                IsSnoozed = isSnoozed,
+                SnoozeLabel = isSnoozed && snoozeInfo is not null ? $"Snoozed for {snoozeInfo.FormattedDuration}" : null,
                 EditText = effectiveBody,
             };
         }
 
-        detail.IsLoadingOccurrences = true;
-        detail.Occurrences.Clear();
+        if (detail.Occurrences.Count == 0)
+        {
+            detail.IsLoadingOccurrences = true;
+        }
 
         var nowUtc = DateTimeOffset.UtcNow;
         var isEnded = recurrenceUntil is { } untilVal && untilVal < nowUtc;
+        var snoozedOccurrences = snoozeService?.GetSnoozesForReminder(reminderId)
+            .Select(s => new ReminderOccurrenceResponse(0, reminderId, s.DueAt, "pending", null, null, body))
+            .ToList();
 
         if (offlineStore is null || !ReminderOfflineStore.IsLocalId(reminderId))
         {
@@ -1116,22 +1351,27 @@ public partial class ShellViewModel(
                     pastRangeServerList: rangeList,
                     focusRangeServerList: focusList,
                     focusOccurrenceAt: focusOccurrenceAt,
-                    nowUtc: nowUtc);
+                    nowUtc: nowUtc,
+                    snoozedOccurrences: snoozedOccurrences);
 
                 if (mergedServer.Count > 0)
                 {
                     reminders.SetOccurrences(reminderId, mergedServer);
+                    var desired = new List<OccurrenceItemViewModel>(mergedServer.Count);
                     foreach (var occ in mergedServer)
                     {
                         if (reminders.TryGetOccurrence(reminderId, occ.OccursAt, out var cached) && cached is not null)
                         {
-                            detail.Occurrences.Add(CreateOccurrenceItem(occ.OccursAt, cached.EffectiveBody, cached.CustomBody, cached.Status));
+                            desired.Add(CreateOccurrenceItem(occ.OccursAt, cached.EffectiveBody, cached.CustomBody, cached.Status));
                         }
                         else
                         {
-                            detail.Occurrences.Add(CreateOccurrenceItem(occ.OccursAt, occ.EffectiveBody, occ.CustomBody, occ.Status));
+                            desired.Add(CreateOccurrenceItem(occ.OccursAt, occ.EffectiveBody, occ.CustomBody, occ.Status));
                         }
                     }
+
+                    SyncDetailOccurrencesInPlace(detail.Occurrences, desired);
+                    RefreshActiveEventDetailSnoozeState();
                     detail.IsLoadingOccurrences = false;
                     return;
                 }
@@ -1143,17 +1383,18 @@ public partial class ShellViewModel(
         }
 
         // Local fallback expansion if offline or no server response
+        var fallbackDesired = new List<OccurrenceItemViewModel>();
         if (!string.IsNullOrEmpty(rrule) && dueAt.HasValue)
         {
             void AddFallbackOccurrence(DateTimeOffset dto)
             {
                 if (reminders.TryGetOccurrence(reminderId, dto, out var cached) && cached is not null)
                 {
-                    detail.Occurrences.Add(CreateOccurrenceItem(dto, cached.EffectiveBody, cached.CustomBody, cached.Status));
+                    fallbackDesired.Add(CreateOccurrenceItem(dto, cached.EffectiveBody, cached.CustomBody, cached.Status));
                 }
                 else
                 {
-                    detail.Occurrences.Add(CreateOccurrenceItem(dto, body, null, "pending"));
+                    fallbackDesired.Add(CreateOccurrenceItem(dto, body, null, "pending"));
                 }
             }
 
@@ -1252,7 +1493,86 @@ public partial class ShellViewModel(
             }
         }
 
+        if (snoozedOccurrences is { Count: > 0 })
+        {
+            var presentMinutes = fallbackDesired
+                .Select(static o => o.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60)
+                .ToHashSet();
+            foreach (var snoozed in snoozedOccurrences)
+            {
+                var minute = snoozed.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60;
+                if (presentMinutes.Add(minute))
+                {
+                    if (reminders.TryGetOccurrence(reminderId, snoozed.OccursAt, out var cached) && cached is not null)
+                    {
+                        fallbackDesired.Add(CreateOccurrenceItem(snoozed.OccursAt, cached.EffectiveBody, cached.CustomBody, cached.Status));
+                    }
+                    else
+                    {
+                        fallbackDesired.Add(CreateOccurrenceItem(snoozed.OccursAt, body, null, "pending"));
+                    }
+                }
+            }
+
+            fallbackDesired.Sort(static (a, b) => a.OccursAt.ToUniversalTime().CompareTo(b.OccursAt.ToUniversalTime()));
+        }
+
+        SyncDetailOccurrencesInPlace(detail.Occurrences, fallbackDesired);
+        RefreshActiveEventDetailSnoozeState();
         detail.IsLoadingOccurrences = false;
+    }
+
+    private static void SyncDetailOccurrencesInPlace(
+        ObservableCollection<OccurrenceItemViewModel> target,
+        IReadOnlyList<OccurrenceItemViewModel> desired)
+    {
+        static long MinuteKey(DateTimeOffset dt) => dt.ToUniversalTime().ToUnixTimeSeconds() / 60;
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var next = desired[i];
+            var nextKey = MinuteKey(next.OccursAt);
+
+            var existingIndex = -1;
+            for (var j = i; j < target.Count; j++)
+            {
+                if (MinuteKey(target[j].OccursAt) == nextKey)
+                {
+                    existingIndex = j;
+                    break;
+                }
+            }
+
+            if (existingIndex >= 0)
+            {
+                while (existingIndex > i)
+                {
+                    target.RemoveAt(i);
+                    existingIndex--;
+                }
+
+                var existing = target[i];
+                existing.Status = next.Status;
+                existing.CustomBody = next.CustomBody;
+                existing.DateLabel = next.DateLabel;
+                existing.IsSnoozed = next.IsSnoozed;
+                existing.SnoozeLabel = next.SnoozeLabel;
+                if (!existing.IsEditing)
+                {
+                    existing.Body = next.Body;
+                    existing.EditText = next.EditText;
+                }
+            }
+            else
+            {
+                target.Insert(i, next);
+            }
+        }
+
+        while (target.Count > desired.Count)
+        {
+            target.RemoveAt(target.Count - 1);
+        }
     }
 
     internal static TimeSpan OccurrenceLookbackSpan(string? rrule, bool isEnded)
@@ -1284,14 +1604,15 @@ public partial class ShellViewModel(
         return TimeSpan.FromDays(30);
     }
 
-    internal static IReadOnlyList<ReminderOccurrenceResponse> MergeOccurrencesForDetail(
+    public static IReadOnlyList<ReminderOccurrenceResponse> MergeOccurrencesForDetail(
         string? rrule,
         DateTimeOffset? recurrenceUntil,
         IReadOnlyList<ReminderOccurrenceResponse>? defaultServerList,
         IReadOnlyList<ReminderOccurrenceResponse>? pastRangeServerList,
         IReadOnlyList<ReminderOccurrenceResponse>? focusRangeServerList = null,
         DateTimeOffset? focusOccurrenceAt = null,
-        DateTimeOffset? nowUtc = null)
+        DateTimeOffset? nowUtc = null,
+        IReadOnlyList<ReminderOccurrenceResponse>? snoozedOccurrences = null)
     {
         var now = nowUtc ?? DateTimeOffset.UtcNow;
         var targetCount = Recurrence.TargetOccurrenceCount(rrule);
@@ -1328,6 +1649,11 @@ public partial class ShellViewModel(
                 combined[k] = Prefer(combined.GetValueOrDefault(k), occ);
             }
             foreach (var occ in focusRangeServerList ?? [])
+            {
+                var k = KeyOf(occ);
+                combined[k] = Prefer(combined.GetValueOrDefault(k), occ);
+            }
+            foreach (var occ in snoozedOccurrences ?? [])
             {
                 var k = KeyOf(occ);
                 combined[k] = Prefer(combined.GetValueOrDefault(k), occ);
@@ -1371,6 +1697,18 @@ public partial class ShellViewModel(
         {
             var k = KeyOf(occ);
             merged[k] = Prefer(merged.GetValueOrDefault(k), occ);
+        }
+
+        if (snoozedOccurrences is { Count: > 0 })
+        {
+            foreach (var snoozed in snoozedOccurrences)
+            {
+                var k = KeyOf(snoozed);
+                var match = (pastRangeServerList ?? [])
+                    .Concat(focusRangeServerList ?? [])
+                    .FirstOrDefault(o => KeyOf(o) == k);
+                merged[k] = Prefer(merged.GetValueOrDefault(k), match ?? snoozed);
+            }
         }
 
         if (focusSec.HasValue)
@@ -1428,8 +1766,16 @@ public partial class ShellViewModel(
         if (item is null) return;
         EnsureRemindersHooked();
         var nextStatus = item.IsCompleted ? "pending" : "completed";
+        if (nextStatus == "completed")
+        {
+            snoozeService?.CancelOccurrenceSnooze(item.ReminderId, item.OccursAt);
+            item.IsSnoozed = false;
+            item.SnoozeLabel = null;
+        }
+
         item.Status = nextStatus;
         SyncCachedOccurrence(item);
+        RefreshActiveEventDetailSnoozeState();
 
         var request = new UpdateReminderOccurrenceRequest(item.OccursAt, Status: nextStatus);
         if (offlineStore is not null && ReminderOfflineStore.IsLocalId(item.ReminderId))
@@ -1438,6 +1784,7 @@ public partial class ShellViewModel(
             return;
         }
 
+        BeginLocalOccurrenceMutation(item.ReminderId);
         try
         {
             var updated = await api.UpdateReminderOccurrenceAsync(item.ReminderId, request);
@@ -1454,6 +1801,10 @@ public partial class ShellViewModel(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to toggle occurrence complete for {ReminderId}", item.ReminderId);
+        }
+        finally
+        {
+            EndLocalOccurrenceMutation(item.ReminderId);
         }
     }
 
@@ -1494,6 +1845,7 @@ public partial class ShellViewModel(
             return;
         }
 
+        BeginLocalOccurrenceMutation(item.ReminderId);
         try
         {
             var saved = await api.UpdateReminderOccurrenceAsync(item.ReminderId, editRequest);
@@ -1532,6 +1884,10 @@ public partial class ShellViewModel(
         {
             logger.LogWarning(ex, "Failed to save occurrence text for {ReminderId}", item.ReminderId);
         }
+        finally
+        {
+            EndLocalOccurrenceMutation(item.ReminderId);
+        }
     }
 
     [RelayCommand]
@@ -1559,6 +1915,7 @@ public partial class ShellViewModel(
             return;
         }
 
+        BeginLocalOccurrenceMutation(item.ReminderId);
         try
         {
             var reset = await api.UpdateReminderOccurrenceAsync(item.ReminderId, resetRequest);
@@ -1596,6 +1953,10 @@ public partial class ShellViewModel(
         {
             logger.LogWarning(ex, "Failed to reset occurrence text for {ReminderId}", item.ReminderId);
         }
+        finally
+        {
+            EndLocalOccurrenceMutation(item.ReminderId);
+        }
     }
 
     [RelayCommand]
@@ -1611,8 +1972,12 @@ public partial class ShellViewModel(
         if (item is null) return;
         var previousStatus = item.Status;
         EnsureRemindersHooked();
+        snoozeService?.CancelOccurrenceSnooze(item.ReminderId, item.OccursAt);
+        item.IsSnoozed = false;
+        item.SnoozeLabel = null;
         item.Status = "skipped";
         SyncCachedOccurrence(item);
+        RefreshActiveEventDetailSnoozeState();
 
         if (offlineStore is not null && ReminderOfflineStore.IsLocalId(item.ReminderId))
         {
@@ -1621,6 +1986,7 @@ public partial class ShellViewModel(
             return;
         }
 
+        BeginLocalOccurrenceMutation(item.ReminderId);
         try
         {
             await api.DeleteReminderOccurrenceAsync(item.ReminderId, item.OccursAt);
@@ -1653,6 +2019,10 @@ public partial class ShellViewModel(
         {
             logger.LogWarning(ex, "Failed to stop occurrence for {ReminderId}", item.ReminderId);
         }
+        finally
+        {
+            EndLocalOccurrenceMutation(item.ReminderId);
+        }
     }
 
     [RelayCommand]
@@ -1670,6 +2040,7 @@ public partial class ShellViewModel(
             return;
         }
 
+        BeginLocalOccurrenceMutation(item.ReminderId);
         try
         {
             var restored = await api.UpdateReminderOccurrenceAsync(item.ReminderId, restoreRequest);
@@ -1685,6 +2056,10 @@ public partial class ShellViewModel(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to restore occurrence for {ReminderId}", item.ReminderId);
+        }
+        finally
+        {
+            EndLocalOccurrenceMutation(item.ReminderId);
         }
     }
 

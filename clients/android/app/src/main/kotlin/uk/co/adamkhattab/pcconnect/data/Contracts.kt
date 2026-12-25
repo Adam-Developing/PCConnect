@@ -261,6 +261,56 @@ data class Discovery(
     val serverTime: String,
 )
 
+// ── integrations (Google Calendar) ───────────────────────────────────────────
+
+@Serializable
+data class GoogleCalendarItem(
+    val id: String,
+    val summary: String,
+    val timeZone: String? = null,
+    val isPrimary: Boolean = false,
+    val isSelected: Boolean = false,
+)
+
+@Serializable
+data class GoogleCalendarStatus(
+    val isConfigured: Boolean = false,
+    val isConnected: Boolean = false,
+    val googleEmail: String? = null,
+    val syncEnabled: Boolean = false,
+    val connectedAt: String? = null,
+    val lastSyncedAt: String? = null,
+    val lastSyncError: String? = null,
+    val importedReminderCount: Int = 0,
+    val calendars: List<GoogleCalendarItem> = emptyList(),
+)
+
+@Serializable
+data class GoogleCalendarConnectRequest(
+    val clientKind: String = "mobile",
+)
+
+@Serializable
+data class GoogleCalendarConnectResponse(
+    val authorizationUrl: String,
+    val expiresInSeconds: Int = 600,
+)
+
+@Serializable
+data class UpdateGoogleCalendarRequest(
+    val syncEnabled: Boolean? = null,
+    val selectedCalendarIds: List<String>? = null,
+)
+
+@Serializable
+data class GoogleCalendarSyncResponse(
+    val created: Int = 0,
+    val updated: Int = 0,
+    val removed: Int = 0,
+    val syncedAt: String = "",
+    val status: GoogleCalendarStatus,
+)
+
 // ── realtime (05 §3) ─────────────────────────────────────────────────────────
 
 @Serializable
@@ -358,6 +408,8 @@ object CommandPolicy {
 object Capabilities {
     /** Reminders can name the devices they show on. */
     const val REMINDER_TARGETS = "reminders.targets"
+    /** Server supports linking and importing events from Google Calendar. */
+    const val GOOGLE_CALENDAR = "integrations.google_calendar"
 }
 
 /** Stable error codes the UI switches on. It never switches on `message`. */

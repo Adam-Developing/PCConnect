@@ -13,11 +13,14 @@ import uk.co.adamkhattab.pcconnect.data.CreateReminderRequest
 import uk.co.adamkhattab.pcconnect.data.Device
 import uk.co.adamkhattab.pcconnect.data.Discovery
 import uk.co.adamkhattab.pcconnect.data.FallbackPollingPolicy
+import uk.co.adamkhattab.pcconnect.data.GoogleCalendarStatus
+import uk.co.adamkhattab.pcconnect.data.GoogleCalendarSyncResponse
 import uk.co.adamkhattab.pcconnect.data.PasswordVerifier
 import uk.co.adamkhattab.pcconnect.data.PcConnectApi
 import uk.co.adamkhattab.pcconnect.data.Reminder
 import uk.co.adamkhattab.pcconnect.data.ReminderOccurrenceResponse
 import uk.co.adamkhattab.pcconnect.data.ReminderOfflineStore
+import uk.co.adamkhattab.pcconnect.data.UpdateGoogleCalendarRequest
 import uk.co.adamkhattab.pcconnect.data.UpdateReminderOccurrenceRequest
 import uk.co.adamkhattab.pcconnect.data.UpdateReminderRequest
 import androidx.compose.ui.graphics.Color
@@ -1164,5 +1167,65 @@ class PaletteContrastTest {
         // White text/icons on filled primary and danger buttons (WCAG AA large/UI)
         assertContrastAtLeast("white on primary", Color.White, p.primary, 3.0f)
         assertContrastAtLeast("white on danger", Color.White, p.danger, 3.0f)
+    }
+}
+
+class GoogleCalendarContractTest {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun `decodes google calendar status and sync response and encodes update request`() {
+        val statusPayload = """
+            {
+              "isConfigured": true,
+              "isConnected": true,
+              "googleEmail": "adam@example.com",
+              "syncEnabled": true,
+              "connectedAt": "2026-12-25T10:00:00Z",
+              "lastSyncedAt": "2026-12-25T16:00:00Z",
+              "lastSyncError": null,
+              "importedReminderCount": 2,
+              "calendars": [
+                {
+                  "id": "primary",
+                  "summary": "Personal",
+                  "timeZone": "Europe/London",
+                  "isPrimary": true,
+                  "isSelected": true
+                }
+              ],
+              "futureField": "ignored"
+            }
+        """.trimIndent()
+
+        val status = json.decodeFromString<GoogleCalendarStatus>(statusPayload)
+        assertTrue(status.isConfigured)
+        assertTrue(status.isConnected)
+        assertEquals("adam@example.com", status.googleEmail)
+        assertEquals(2, status.importedReminderCount)
+        assertEquals("Personal", status.calendars.single().summary)
+
+        val syncPayload = """
+            {
+              "created": 1,
+              "updated": 1,
+              "removed": 0,
+              "syncedAt": "2026-12-25T16:05:00Z",
+              "status": $statusPayload
+            }
+        """.trimIndent()
+
+        val sync = json.decodeFromString<GoogleCalendarSyncResponse>(syncPayload)
+        assertEquals(1, sync.created)
+        assertEquals(1, sync.updated)
+        assertTrue(sync.status.isConnected)
+
+        val updateJson = Json { explicitNulls = false }.encodeToString(
+            UpdateGoogleCalendarRequest.serializer(),
+            UpdateGoogleCalendarRequest(selectedCalendarIds = listOf("primary")),
+        )
+        assertTrue(updateJson.contains("\"selectedCalendarIds\":[\"primary\"]"))
+        assertFalse(updateJson.contains("syncEnabled"))
     }
 }

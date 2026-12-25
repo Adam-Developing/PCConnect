@@ -36,8 +36,14 @@ public sealed class ReminderOfflineStore
     private readonly string _filePath;
     private readonly ILogger<ReminderOfflineStore> _logger;
     private readonly object _gate = new();
+    private readonly object _persistGate = new();
     private readonly SemaphoreSlim _flushLock = new(1, 1);
+    private readonly SemaphoreSlim _writerLock = new(1, 1);
     private StoreState _state = new();
+    private byte[]? _pendingSnapshot;
+    private long _pendingVersion;
+    private long _clearedVersion;
+    private Task _activeWriteTask = Task.CompletedTask;
 
     public event Action? Flushed;
 
@@ -109,12 +115,10 @@ public sealed class ReminderOfflineStore
                 var normalized = string.Equals(item.ReminderId, reminderId, StringComparison.Ordinal)
                     ? item
                     : item with { ReminderId = reminderId };
-                var minute = normalized.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60;
-                _state.Occurrences.RemoveAll(o =>
-                    string.Equals(o.ReminderId, reminderId, StringComparison.Ordinal) &&
-                    o.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60 == minute);
-                _state.Occurrences.Add(normalized);
-                changed = true;
+                if (UpsertOccurrenceLocked(normalized))
+                {
+                    changed = true;
+                }
             }
 
             if (changed)
@@ -122,6 +126,57 @@ public sealed class ReminderOfflineStore
                 PersistLocked();
             }
         }
+    }
+
+    public void UpsertOccurrencesBatch(IReadOnlyList<ReminderOccurrenceResponse> items)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            var changed = false;
+            foreach (var item in items)
+            {
+                if (UpsertOccurrenceLocked(item))
+                {
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                PersistLocked();
+            }
+        }
+    }
+
+    private bool UpsertOccurrenceLocked(ReminderOccurrenceResponse normalized)
+    {
+        var minute = normalized.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60;
+        var existingIndex = _state.Occurrences.FindIndex(o =>
+            string.Equals(o.ReminderId, normalized.ReminderId, StringComparison.Ordinal) &&
+            o.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60 == minute);
+
+        if (existingIndex >= 0)
+        {
+            var existing = _state.Occurrences[existingIndex];
+            if (string.Equals(existing.Status, normalized.Status, StringComparison.OrdinalIgnoreCase) &&
+                existing.CompletedAt == normalized.CompletedAt &&
+                string.Equals(existing.CustomBody, normalized.CustomBody, StringComparison.Ordinal) &&
+                string.Equals(existing.EffectiveBody, normalized.EffectiveBody, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            _state.Occurrences[existingIndex] = normalized;
+            return true;
+        }
+
+        _state.Occurrences.Add(normalized);
+        return true;
     }
 
     public void RemoveOccurrencesForReminder(string reminderId)
@@ -194,8 +249,35 @@ public sealed class ReminderOfflineStore
     {
         lock (_gate)
         {
-            UpsertLocked(reminder);
-            PersistLocked();
+            if (UpsertLockedIfChanged(reminder))
+            {
+                PersistLocked();
+            }
+        }
+    }
+
+    public void UpsertCachedRemindersBatch(IReadOnlyList<ReminderResponse> reminders)
+    {
+        if (reminders.Count == 0)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            var changed = false;
+            foreach (var reminder in reminders)
+            {
+                if (UpsertLockedIfChanged(reminder))
+                {
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                PersistLocked();
+            }
         }
     }
 
@@ -370,6 +452,11 @@ public sealed class ReminderOfflineStore
         lock (_gate)
         {
             _state = new StoreState();
+            lock (_persistGate)
+            {
+                _pendingSnapshot = null;
+                _clearedVersion = ++_pendingVersion;
+            }
             try
             {
                 if (File.Exists(_filePath))
@@ -382,6 +469,17 @@ public sealed class ReminderOfflineStore
                 _logger.LogWarning(ex, "Could not delete offline reminder cache");
             }
         }
+    }
+
+    public async Task FlushPersistenceAsync()
+    {
+        Task pending;
+        lock (_persistGate)
+        {
+            pending = _activeWriteTask;
+        }
+
+        await pending.ConfigureAwait(false);
     }
 
     /// <summary>
@@ -568,6 +666,38 @@ public sealed class ReminderOfflineStore
         _state.Reminders.Add(reminder);
     }
 
+    private bool UpsertLockedIfChanged(ReminderResponse reminder)
+    {
+        var existingIndex = _state.Reminders.FindIndex(r => string.Equals(r.Id, reminder.Id, StringComparison.Ordinal));
+        if (existingIndex >= 0)
+        {
+            if (ReminderEquals(_state.Reminders[existingIndex], reminder))
+            {
+                return false;
+            }
+
+            _state.Reminders[existingIndex] = reminder;
+            return true;
+        }
+
+        _state.Reminders.Add(reminder);
+        return true;
+    }
+
+    private static bool ReminderEquals(ReminderResponse a, ReminderResponse b) =>
+        a.Id == b.Id &&
+        a.Body == b.Body &&
+        a.DueAt == b.DueAt &&
+        a.DueLocalTime == b.DueLocalTime &&
+        a.Timezone == b.Timezone &&
+        a.Rrule == b.Rrule &&
+        a.RecurrenceUntil == b.RecurrenceUntil &&
+        a.IsCompleted == b.IsCompleted &&
+        a.CompletedAt == b.CompletedAt &&
+        a.UpdatedAt == b.UpdatedAt &&
+        ((a.DeviceIds is null && b.DeviceIds is null) ||
+         (a.DeviceIds is not null && b.DeviceIds is not null && a.DeviceIds.SequenceEqual(b.DeviceIds)));
+
     private void LoadFromDisk()
     {
         try
@@ -594,6 +724,68 @@ public sealed class ReminderOfflineStore
 
     private void PersistLocked()
     {
+        byte[] jsonBytes;
+        try
+        {
+            jsonBytes = JsonSerializer.SerializeToUtf8Bytes(_state, JsonOptions);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not serialize offline reminder cache");
+            return;
+        }
+
+        // Keep persistence synchronous in headless unit tests so immediate reloads see writes.
+        if (System.Windows.Application.Current is null)
+        {
+            WriteEncryptedSnapshot(jsonBytes);
+            return;
+        }
+
+        lock (_persistGate)
+        {
+            _pendingSnapshot = jsonBytes;
+            _pendingVersion++;
+            if (_activeWriteTask.IsCompleted)
+            {
+                _activeWriteTask = Task.Run(DrainPendingWritesAsync);
+            }
+        }
+    }
+
+    private async Task DrainPendingWritesAsync()
+    {
+        await _writerLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            while (true)
+            {
+                byte[]? snapshot;
+                long version;
+                lock (_persistGate)
+                {
+                    if (_pendingSnapshot is null || _pendingVersion <= _clearedVersion)
+                    {
+                        _pendingSnapshot = null;
+                        return;
+                    }
+
+                    snapshot = _pendingSnapshot;
+                    version = _pendingVersion;
+                    _pendingSnapshot = null;
+                }
+
+                WriteEncryptedSnapshot(snapshot, version);
+            }
+        }
+        finally
+        {
+            _writerLock.Release();
+        }
+    }
+
+    private void WriteEncryptedSnapshot(byte[] jsonBytes, long version = long.MaxValue)
+    {
         try
         {
             var directory = Path.GetDirectoryName(_filePath);
@@ -602,11 +794,18 @@ public sealed class ReminderOfflineStore
                 Directory.CreateDirectory(directory);
             }
 
-            var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(_state, JsonOptions);
             var encrypted = ProtectedData.Protect(jsonBytes, null, DataProtectionScope.CurrentUser);
-            var tempPath = _filePath + ".tmp";
-            File.WriteAllBytes(tempPath, encrypted);
-            File.Move(tempPath, _filePath, overwrite: true);
+            lock (_persistGate)
+            {
+                if (version <= _clearedVersion)
+                {
+                    return;
+                }
+
+                var tempPath = _filePath + ".tmp";
+                File.WriteAllBytes(tempPath, encrypted);
+                File.Move(tempPath, _filePath, overwrite: true);
+            }
         }
         catch (Exception ex)
         {

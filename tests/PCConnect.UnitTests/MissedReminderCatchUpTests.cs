@@ -199,6 +199,47 @@ public sealed class MissedReminderCatchUpTests : IDisposable
     }
 
     [Fact]
+    public async Task CompleteManyFromAlertAsync_batches_24_hourly_occurrences_into_single_event_and_zero_item_events()
+    {
+        var start = new DateTimeOffset(DateTime.SpecifyKind(DateTime.Today.AddDays(-1), DateTimeKind.Local)).ToUniversalTime();
+        var series = new ReminderResponse(
+            "rem-hourly-24",
+            "Hourly water",
+            start,
+            "00:00",
+            "Etc/UTC",
+            "FREQ=HOURLY",
+            null,
+            false,
+            null,
+            start,
+            start);
+
+        _reminders.Items.Add(series);
+
+        var itemsChangedCount = 0;
+        var occurrencesChangedCount = 0;
+        _reminders.ItemsChanged += () => itemsChangedCount++;
+        _reminders.OccurrencesChanged += () => occurrencesChangedCount++;
+
+        var batch = Enumerable.Range(0, 24)
+            .Select(h => ("rem-hourly-24", start.AddHours(h)))
+            .ToList();
+
+        _handler.PostCompleteAsync = () => Task.FromResult(series with { UpdatedAt = DateTimeOffset.UtcNow });
+
+        await _reminders.CompleteManyFromAlertAsync(batch);
+
+        occurrencesChangedCount.ShouldBe(1);
+        itemsChangedCount.ShouldBe(0);
+        foreach (var (_, dueAt) in batch)
+        {
+            _reminders.TryGetOccurrence("rem-hourly-24", dueAt, out var occ).ShouldBeTrue();
+            occ!.Status.ShouldBe("completed");
+        }
+    }
+
+    [Fact]
     public void AlertReminderRowItem_RemapId_updates_local_id_to_server_id_in_place()
     {
         var due = new DateTimeOffset(2026, 12, 24, 14, 0, 0, TimeSpan.Zero);
@@ -223,6 +264,33 @@ public sealed class MissedReminderCatchUpTests : IDisposable
         row.ReminderId.ShouldBe("0194-server-id");
         row.Key.ShouldBe(newKey);
         row.ToDueAlertItem().ReminderId.ShouldBe("0194-server-id");
+    }
+
+    [Fact]
+    public void AlertReminderRowItem_formats_snooze_labels_with_full_units()
+    {
+        var due = new DateTimeOffset(2026, 12, 24, 14, 0, 0, TimeSpan.Zero);
+        var source10m = new DueAlertItem(
+            ReminderPresenter.OccurrenceKey("rem-10", due),
+            "rem-10",
+            "Check inbox",
+            due,
+            IsRecurring: false,
+            SnoozedFor: TimeSpan.FromMinutes(10));
+
+        var row10m = new AlertReminderRowItem(
+            source10m,
+            use24HourClock: true,
+            Brushes.White,
+            Brushes.Transparent,
+            Brushes.Gray,
+            Brushes.Gray);
+
+        row10m.SnoozedLabel.ShouldBe("Snoozed for 10 mins");
+        row10m.SelectedSnoozeShortLabel.ShouldBe("Snooze 10 mins");
+
+        row10m.SelectedSnooze = TimeSpan.FromHours(1);
+        row10m.SelectedSnoozeShortLabel.ShouldBe("Snooze 1 hour");
     }
 
     public void Dispose()

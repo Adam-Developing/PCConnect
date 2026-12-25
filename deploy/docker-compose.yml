@@ -79,6 +79,10 @@ services:
       PCCONNECT_RESEND__REPLYTO: ${RESEND_REPLY_TO:-pcconnect@adamdeveloping.co.uk}
       PCCONNECT_HCAPTCHA__SITEKEY: ${HCAPTCHA_SITE_KEY:-}
       PCCONNECT_HCAPTCHA__SECRETKEY: ${HCAPTCHA_SECRET_KEY:-}
+      PCCONNECT_GOOGLECALENDAR__CLIENTID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+      PCCONNECT_GOOGLECALENDAR__CLIENTSECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
+      PCCONNECT_GOOGLECALENDAR__REDIRECTURI: "https://${PCCONNECT_DOMAIN}/v2/integrations/google-calendar/callback"
+      PCCONNECT_GOOGLECALENDAR__WEBACCOUNTURL: "https://${PCCONNECT_DOMAIN}${SITE_PATH_PREFIX:-}/account"
       PCCONNECT_IDENTITY__PASSWORDRESETURLTEMPLATE: "https://${PCCONNECT_DOMAIN}${SITE_PATH_PREFIX:-}/password-reset?token={0}"
       PCCONNECT_IDENTITY__EMAILVERIFYURLTEMPLATE: "https://${PCCONNECT_DOMAIN}${SITE_PATH_PREFIX:-}/verify-email?token={0}"
       PCCONNECT_ARGON2__MEMORYKIB: ${ARGON2_MEMORY_KIB:-19456}
@@ -127,6 +131,10 @@ services:
       # The expiry sweep is what makes "never executed after its TTL" true
       # rather than intended, so it runs often and cheaply (05 §4.2).
       PCCONNECT_WORKER__COMMANDSWEEPSECONDS: ${COMMAND_SWEEP_SECONDS:-5}
+      PCCONNECT_GOOGLECALENDAR__CLIENTID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+      PCCONNECT_GOOGLECALENDAR__CLIENTSECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
+      PCCONNECT_GOOGLECALENDAR__REDIRECTURI: "https://${PCCONNECT_DOMAIN}/v2/integrations/google-calendar/callback"
+      PCCONNECT_GOOGLECALENDAR__WEBACCOUNTURL: "https://${PCCONNECT_DOMAIN}${SITE_PATH_PREFIX:-}/account"
     depends_on:
       postgres:
         condition: service_healthy
@@ -134,7 +142,9 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    networks: [internal]
+    # Worker joins `edge` as well as `internal` so background Google Calendar
+    # sync can reach Google's OAuth and Calendar HTTPS endpoints.
+    networks: [edge, internal]
 
   # Migrations run as their own one-shot service rather than at API startup, so
   # a rolling deploy cannot have two instances racing to migrate, and a failed

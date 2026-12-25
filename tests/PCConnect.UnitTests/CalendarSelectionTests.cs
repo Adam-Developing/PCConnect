@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using PCConnect.Client;
+using PCConnect.Companion.Services;
 using PCConnect.Companion.ViewModels;
 using PCConnect.Core.Contracts;
 using Shouldly;
@@ -434,6 +435,57 @@ public sealed class CalendarSelectionTests : IDisposable
         _calendar.HideRecurringButtonText.ShouldBe("Hide recurring");
         _calendar.ShowRecurringSection.ShouldBeTrue();
         _calendar.Rows.Select(r => r.Id).ShouldBe(["one-time-1", "recurring-weekly"]);
+    }
+
+    [Fact]
+    public void CompanionSettings_defaults_show_recurring_on_even_if_file_persisted_hide_recurring_true()
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"pcconnect_settings_rec_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tempPath, """{ "HideRecurring": true, "Use24HourClock": false }""");
+
+            var settings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempPath);
+            settings.HideRecurring.ShouldBeFalse();
+            settings.Use24HourClock.ShouldBeFalse();
+
+            // Stale true value on disk should be cleaned back to false on load.
+            File.ReadAllText(tempPath).ShouldContain("\"HideRecurring\": false");
+
+            var api = new PcConnectClient(_http, new PcConnectClientOptions(), new InMemoryTokenStore());
+            var vm = new RemindersViewModel(
+                api,
+                new DevicesViewModel(api, NullLogger<DevicesViewModel>.Instance),
+                NullLogger<RemindersViewModel>.Instance,
+                settings: settings);
+            vm.Initialise();
+
+            var day = _month.AddDays(5);
+            var due = new DateTimeOffset(day.ToDateTime(new TimeOnly(9, 0), DateTimeKind.Local));
+            vm.Items.Add(new ReminderResponse("rec-1", "Hourly check", due, "09:00", TimeZoneInfo.Local.Id,
+                "FREQ=HOURLY", null, false, null, due, due));
+            vm.ClearSelectionCommand.Execute(null);
+
+            vm.HideRecurring.ShouldBeFalse();
+            vm.Rows.Select(r => r.Id).ShouldBe(["rec-1"]);
+
+            // In-session toggle still hides recurring reminders without persisting true to disk.
+            vm.ToggleHideRecurringCommand.Execute(null);
+            vm.HideRecurring.ShouldBeTrue();
+            vm.Rows.ShouldBeEmpty();
+            File.ReadAllText(tempPath).ShouldContain("\"HideRecurring\": false");
+
+            // Reloading resets back to show recurring ON.
+            var reloaded = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempPath);
+            reloaded.HideRecurring.ShouldBeFalse();
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
     }
 
     private void Click(DateOnly day, bool extend = false, bool toggle = false)

@@ -22,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,14 +31,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import uk.co.adamkhattab.pcconnect.BuildConfig
 import uk.co.adamkhattab.pcconnect.data.CommandTypes
+import uk.co.adamkhattab.pcconnect.data.GoogleCalendarStatus
 import uk.co.adamkhattab.pcconnect.data.ThemeMode
 
 @Composable
@@ -48,6 +54,12 @@ fun SettingsScreen(
     onToggleBiometric: (Boolean) -> Unit,
     onToggleCommandProtection: (String) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit = {},
+    onConnectGoogleCalendar: ((String) -> Unit) -> Unit = {},
+    onRefreshGoogleCalendar: () -> Unit = {},
+    onSyncGoogleCalendar: () -> Unit = {},
+    onToggleGoogleCalendarSync: (Boolean) -> Unit = {},
+    onToggleGoogleCalendarSelection: (String) -> Unit = {},
+    onDisconnectGoogleCalendar: () -> Unit = {},
     baseUrl: String,
     onBaseUrl: (String) -> Unit,
     onChangePassword: (String, String) -> Unit,
@@ -66,6 +78,18 @@ fun SettingsScreen(
             AppearanceCard(
                 themeMode = state.themeMode,
                 onSelectThemeMode = onSelectThemeMode,
+            )
+        }
+        item {
+            GoogleCalendarCard(
+                status = state.googleCalendar,
+                busy = state.isGoogleCalendarBusy,
+                onConnect = onConnectGoogleCalendar,
+                onRefreshStatus = onRefreshGoogleCalendar,
+                onSyncNow = onSyncGoogleCalendar,
+                onToggleSync = onToggleGoogleCalendarSync,
+                onToggleCalendar = onToggleGoogleCalendarSelection,
+                onDisconnect = onDisconnectGoogleCalendar,
             )
         }
         item {
@@ -206,6 +230,206 @@ private fun AppearanceCard(
                 selectedIndex = modes.indexOf(themeMode).coerceAtLeast(0),
                 onSelect = { index -> modes.getOrNull(index)?.let(onSelectThemeMode) },
             )
+        }
+    }
+}
+
+@Composable
+private fun GoogleCalendarCard(
+    status: GoogleCalendarStatus?,
+    busy: Boolean,
+    onConnect: ((String) -> Unit) -> Unit,
+    onRefreshStatus: () -> Unit,
+    onSyncNow: () -> Unit,
+    onToggleSync: (Boolean) -> Unit,
+    onToggleCalendar: (String) -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val uriHandler = LocalUriHandler.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val is24Hour = rememberIs24HourFormat()
+    var awaitingAuth by rememberSaveable { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, awaitingAuth) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && awaitingAuth) {
+                awaitingAuth = false
+                onRefreshStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val isConnected = status?.isConnected == true
+    val isConfigured = status?.isConfigured == true
+
+    PcCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (isConnected) PcColors.OnlineBg else PcColors.PrimaryTint),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PcIcon(
+                        PcIcons.CalendarToday,
+                        contentDescription = null,
+                        size = 20.dp,
+                        tint = if (isConnected) PcColors.OnlineInk else PcColors.Primary,
+                    )
+                }
+
+                Column(Modifier.weight(1f)) {
+                    Text("Google Calendar", color = PcColors.Ink, style = PcType.BodyStrong)
+                    Caption(
+                        when {
+                            status == null -> "Checking connection status..."
+                            isConnected -> status.googleEmail ?: "Connected"
+                            !isConfigured -> "Not configured on this server"
+                            else -> "Import events using their reminder lead time"
+                        },
+                    )
+                }
+
+                if (status != null) {
+                    StatusPill(
+                        text = if (isConnected) "Connected" else "Not linked",
+                        ink = if (isConnected) PcColors.OnlineInk else PcColors.InkSoft,
+                        background = if (isConnected) PcColors.OnlineBg else PcColors.Track,
+                        dot = if (isConnected) PcColors.OnlineDot else null,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Caption(
+                "Events trigger reminders using Google Calendar's 'Remind me X before' setting, or at start time if none is set.",
+            )
+
+            status?.lastSyncError?.takeIf { it.isNotBlank() }?.let { err ->
+                Spacer(Modifier.height(10.dp))
+                InfoNote(
+                    text = err,
+                    icon = PcIcons.Info,
+                    background = PcColors.DangerBg,
+                    iconTint = PcColors.DangerInk,
+                )
+            }
+
+            if (status != null && isConfigured && !isConnected) {
+                Spacer(Modifier.height(12.dp))
+                PrimaryButton(
+                    text = "Connect Google Calendar",
+                    enabled = !busy,
+                    loading = busy,
+                    height = 44.dp,
+                    onClick = {
+                        onConnect { url ->
+                            awaitingAuth = true
+                            runCatching { uriHandler.openUri(url) }
+                        }
+                    },
+                )
+            }
+
+            if (isConnected && status != null) {
+                Spacer(Modifier.height(10.dp))
+                Caption(
+                    buildString {
+                        status.lastSyncedAt?.let {
+                            append("Last synced ${AppViewModel.formatLogTime(it, is24Hour)}")
+                        } ?: append("Initial sync pending")
+                        append(" · ")
+                        append(
+                            if (status.importedReminderCount == 1) {
+                                "1 imported reminder"
+                            } else {
+                                "${status.importedReminderCount} imported reminders"
+                            },
+                        )
+                    },
+                    color = PcColors.InkSoft,
+                )
+
+                Spacer(Modifier.height(10.dp))
+                RowDivider()
+
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !busy) { onToggleSync(!status.syncEnabled) }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Automatic sync", color = PcColors.Ink, style = PcType.Body)
+                        Caption("Keep upcoming events imported in the background")
+                    }
+                    PcSwitch(
+                        checked = status.syncEnabled,
+                        onCheckedChange = onToggleSync,
+                        enabled = !busy,
+                    )
+                }
+
+                if (status.calendars.isNotEmpty()) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(PcShapes.Control)
+                            .border(1.dp, PcColors.Border, PcShapes.Control),
+                    ) {
+                        status.calendars.forEachIndexed { index, cal ->
+                            if (index > 0) RowDivider()
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !busy) { onToggleCalendar(cal.id) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                PcCheck(checked = cal.isSelected)
+                                Text(
+                                    if (cal.isPrimary) "${cal.summary} (Primary)" else cal.summary,
+                                    color = PcColors.Ink,
+                                    style = PcType.BodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuietButton(
+                        text = "Sync now",
+                        icon = PcIcons.Sync,
+                        enabled = !busy,
+                        height = 42.dp,
+                        onClick = onSyncNow,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuietButton(
+                        text = "Disconnect",
+                        enabled = !busy,
+                        height = 42.dp,
+                        contentColour = PcColors.DangerInk,
+                        onClick = onDisconnect,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
     }
 }

@@ -356,4 +356,117 @@ public sealed class ShellWeekTests : IDisposable
         var otherDayIdx = today == monday ? 1 : 0;
         shell.Week[otherDayIdx].Items.Single().IsCompleted.ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task Completing_snoozed_recurring_occurrence_clears_snooze_and_updates_in_place_without_reset()
+    {
+        using var stubHttp = new HttpClient(new EmptyOccurrencesHandler());
+        var api = new PcConnectClient(stubHttp, new PcConnectClientOptions { BaseAddress = "http://localhost" }, new InMemoryTokenStore());
+        var realtime = new PcConnectRealtimeClient(api, NullLogger<PcConnectRealtimeClient>.Instance);
+        var settings = new CompanionSettings(NullLogger<CompanionSettings>.Instance) { Use24HourClock = true };
+        var startup = new StartupRegistration(NullLogger<StartupRegistration>.Instance);
+        var provisioning = new ProvisioningPipeClient(NullLogger<ProvisioningPipeClient>.Instance);
+        var snooze = new ReminderSnoozeService(settings, (_, _) => new NoopDisposable());
+        var devices = new DevicesViewModel(api, NullLogger<DevicesViewModel>.Instance);
+        var reminders = new RemindersViewModel(api, devices, NullLogger<RemindersViewModel>.Instance, snoozeService: snooze, settings: settings);
+        var account = new AccountViewModel(api, NullLogger<AccountViewModel>.Instance);
+        var appSettings = new SettingsViewModel(api, settings, startup, devices, NullLogger<SettingsViewModel>.Instance);
+        var shell = new ShellViewModel(api, realtime, settings, provisioning, devices, reminders, account, appSettings, NullLogger<ShellViewModel>.Instance, snoozeService: snooze);
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var daysFromMonday = ((int)today.DayOfWeek + 6) % 7;
+        var monday = today.AddDays(-daysFromMonday);
+        var mondayDue = new DateTimeOffset(DateTime.SpecifyKind(monday.ToDateTime(new TimeOnly(9, 0)), DateTimeKind.Local));
+        var todayOccTime = new DateTimeOffset(DateTime.SpecifyKind(today.ToDateTime(new TimeOnly(9, 0)), DateTimeKind.Local));
+
+        reminders.Items.Add(new ReminderResponse(
+            Id: "rem-snoozed-rec",
+            Body: "Drink water",
+            DueAt: mondayDue.ToUniversalTime(),
+            DueLocalTime: "09:00",
+            Timezone: TimeZoneInfo.Local.Id,
+            Rrule: "FREQ=DAILY",
+            RecurrenceUntil: null,
+            IsCompleted: false,
+            CompletedAt: null,
+            CreatedAt: DateTimeOffset.UtcNow,
+            UpdatedAt: DateTimeOffset.UtcNow,
+            DeviceIds: null));
+
+        // Snooze today's occurrence (locally only; server would report Id=0, pending)
+        snooze.Snooze("rem-snoozed-rec", "Drink water", todayOccTime, TimeSpan.FromMinutes(10));
+        reminders.RebuildRows();
+        shell.RebuildWeek();
+
+        reminders.RecurringRows.Single().IsSnoozed.ShouldBeTrue();
+        reminders.RecurringRows.Single().SnoozeLabel.ShouldBe("Snoozed for 10 mins");
+        shell.TodayColumn.Items.Single().IsSnoozed.ShouldBeTrue();
+        var otherDayIdx = today == monday ? 1 : 0;
+        shell.Week[otherDayIdx].Items.Single().IsSnoozed.ShouldBeFalse();
+
+        // MergeOccurrencesForDetail must include the locally-snoozed occurrence even with Id == 0
+        var merged = ShellViewModel.MergeOccurrencesForDetail(
+            rrule: "FREQ=DAILY",
+            recurrenceUntil: null,
+            defaultServerList: [],
+            pastRangeServerList: [new ReminderOccurrenceResponse(0, "rem-snoozed-rec", todayOccTime.ToUniversalTime(), "pending", null, null, "Drink water")],
+            snoozedOccurrences: [new ReminderOccurrenceResponse(0, "rem-snoozed-rec", todayOccTime.ToUniversalTime(), "pending", null, null, "Drink water")]);
+        merged.ShouldContain(o => o.OccursAt.ToUniversalTime() == todayOccTime.ToUniversalTime());
+
+        // Open Event Detail and ensure no Reset actions fire on completion
+        shell.ShowEventDetailCommand.Execute(reminders.RecurringRows.Single());
+        var detail = shell.ActiveEventDetail!;
+        for (var i = 0; i < 40 && detail.IsLoadingOccurrences; i++)
+        {
+            await Task.Delay(10);
+        }
+        detail.IsLoadingOccurrences.ShouldBeFalse();
+
+        var occResetCount = 0;
+        var recurringRowsResetCount = 0;
+        var nonRecurringRowsResetCount = 0;
+        detail.Occurrences.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) occResetCount++;
+        };
+        reminders.RecurringRows.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) recurringRowsResetCount++;
+        };
+        reminders.NonRecurringRows.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) nonRecurringRowsResetCount++;
+        };
+
+        var targetOcc = detail.Occurrences.First(o => o.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60 == todayOccTime.ToUniversalTime().ToUnixTimeSeconds() / 60);
+        targetOcc.IsSnoozed.ShouldBeTrue();
+        targetOcc.SnoozeLabel.ShouldBe("Snoozed for 10 mins");
+
+        await shell.ToggleOccurrenceCompleteCommand.ExecuteAsync(targetOcc);
+
+        snooze.IsOccurrenceSnoozed("rem-snoozed-rec", todayOccTime, out _).ShouldBeFalse();
+        targetOcc.IsCompleted.ShouldBeTrue();
+        targetOcc.IsSnoozed.ShouldBeFalse();
+        detail.IsSnoozed.ShouldBeFalse();
+        reminders.RecurringRows.Single().IsSnoozed.ShouldBeFalse();
+        shell.TodayColumn.Items.Single().IsCompleted.ShouldBeTrue();
+        shell.TodayColumn.Items.Single().IsSnoozed.ShouldBeFalse();
+        occResetCount.ShouldBe(0);
+        recurringRowsResetCount.ShouldBe(0);
+        nonRecurringRowsResetCount.ShouldBe(0);
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public void Dispose() { }
+    }
+
+    private sealed class EmptyOccurrencesHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("[]"),
+            });
+    }
 }

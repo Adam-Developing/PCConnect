@@ -8,6 +8,7 @@ using PCConnect.Core;
 using PCConnect.Core.Contracts;
 using PCConnect.Infrastructure.Contexts.Commands;
 using PCConnect.Infrastructure.Contexts.Identity;
+using PCConnect.Infrastructure.Contexts.Integrations;
 using PCConnect.Infrastructure.Contexts.Reminders;
 using PCConnect.Infrastructure.Data;
 
@@ -23,6 +24,8 @@ public sealed class WorkerOptions
     public int CommandSweepSeconds { get; set; } = 5;
 
     public int ReminderTickSeconds { get; set; } = 5;
+
+    public int GoogleCalendarSyncSeconds { get; set; } = 120;
 
     public int RecurrenceHorizonMinutes { get; set; } = 60;
 
@@ -161,6 +164,27 @@ public sealed class ReminderSchedulerJob(
     }
 }
 
+public sealed class GoogleCalendarSyncJob(
+    IServiceProvider services,
+    IOptions<WorkerOptions> options,
+    ILogger<GoogleCalendarSyncJob> logger) : IntervalJob(services, logger)
+{
+    protected override TimeSpan Interval => TimeSpan.FromSeconds(options.Value.GoogleCalendarSyncSeconds);
+
+    protected override string Name => "google-calendar-sync";
+
+    protected override async Task RunOnceAsync(IServiceProvider scope, CancellationToken ct)
+    {
+        var gcal = scope.GetRequiredService<GoogleCalendarService>();
+        var synced = await gcal.SyncDueAccountsAsync(50, TimeSpan.FromSeconds(90), ct);
+
+        if (synced > 0)
+        {
+            logger.LogInformation("Synced Google Calendar for {Count} account(s)", synced);
+        }
+    }
+}
+
 public sealed class RecurrenceHorizonJob(
     IServiceProvider services,
     IOptions<WorkerOptions> options,
@@ -239,11 +263,16 @@ public sealed class RetentionJob(
                AND deleted_at < now() - make_interval(days => @Days)
             """, new { Days = settings.SoftDeleteGraceDays }, cancellationToken: ct));
 
+        var purgedGcalEvents = await connection.ExecuteAsync(new CommandDefinition("""
+            DELETE FROM google_calendar_synced_events
+             WHERE event_start_utc < now() - make_interval(days => @Days)
+            """, new { Days = settings.SoftDeleteGraceDays }, cancellationToken: ct));
+
         logger.LogInformation(
             "Retention: {Events} command events, {Challenges} challenges, {Tokens} tokens, " +
             "{Idempotency} idempotency keys, {Anonymised} security events anonymised, " +
-            "{Accounts} accounts and {Reminders} reminders hard-deleted",
-            events, challenges, tokens, idempotency, anonymised, purgedAccounts, purgedReminders);
+            "{Accounts} accounts, {Reminders} reminders, and {GcalEvents} Google Calendar mappings hard-deleted",
+            events, challenges, tokens, idempotency, anonymised, purgedAccounts, purgedReminders, purgedGcalEvents);
     }
 }
 
@@ -311,6 +340,7 @@ public static class JobRegistration
         services.Configure<WorkerOptions>(configuration.GetSection("Worker"));
         services.AddHostedService<CommandExpiryJob>();
         services.AddHostedService<ReminderSchedulerJob>();
+        services.AddHostedService<GoogleCalendarSyncJob>();
         services.AddHostedService<RecurrenceHorizonJob>();
         services.AddHostedService<RetentionJob>();
         services.AddHostedService<VerificationJob>();

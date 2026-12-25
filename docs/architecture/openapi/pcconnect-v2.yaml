@@ -702,6 +702,67 @@ paths:
       responses:
         '200':
           description: OK
+  /v2/integrations/google-calendar:
+    get:
+      tags:
+      - Integrations
+      summary: Returns whether Google Calendar is configured, linked, and which calendars are synced.
+      operationId: getGoogleCalendarStatus
+      responses:
+        '200':
+          description: OK
+    patch:
+      tags:
+      - Integrations
+      summary: Toggles automatic Google Calendar sync or updates which calendars are imported.
+      operationId: updateGoogleCalendarSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateGoogleCalendarRequest'
+        required: true
+      responses:
+        '200':
+          description: OK
+    delete:
+      tags:
+      - Integrations
+      summary: Disconnects Google Calendar, revokes the OAuth token, and optionally keeps imported reminders.
+      operationId: disconnectGoogleCalendar
+      parameters:
+      - name: keepImportedReminders
+        in: query
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: OK
+  /v2/integrations/google-calendar/connect:
+    post:
+      tags:
+      - Integrations
+      summary: Starts Google OAuth 2.0 linking (PKCE) and returns the authorisation URL.
+      operationId: connectGoogleCalendar
+      requestBody:
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: 'null'
+              - $ref: '#/components/schemas/GoogleCalendarConnectRequest'
+      responses:
+        '200':
+          description: OK
+  /v2/integrations/google-calendar/sync:
+    post:
+      tags:
+      - Integrations
+      summary: Immediately imports upcoming events and notification offsets from selected Google calendars.
+      operationId: syncGoogleCalendar
+      responses:
+        '200':
+          description: OK
   /v2/account/profile:
     get:
       tags:
@@ -937,6 +998,13 @@ components:
           - 'null'
           - string
       additionalProperties: false
+    GoogleCalendarConnectRequest:
+      type: object
+      properties:
+        clientKind:
+          type: string
+          default: web
+      additionalProperties: false
     HeartbeatRequest:
       type: object
       properties:
@@ -1132,6 +1200,20 @@ components:
           items:
             type: string
         passwordRequiredCommands:
+          type:
+          - 'null'
+          - array
+          items:
+            type: string
+      additionalProperties: false
+    UpdateGoogleCalendarRequest:
+      type: object
+      properties:
+        syncEnabled:
+          type:
+          - 'null'
+          - boolean
+        selectedCalendarIds:
           type:
           - 'null'
           - array

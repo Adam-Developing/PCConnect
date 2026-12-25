@@ -10,6 +10,7 @@ using PCConnect.Infrastructure.Contexts;
 using PCConnect.Infrastructure.Contexts.Commands;
 using PCConnect.Infrastructure.Contexts.Devices;
 using PCConnect.Infrastructure.Contexts.Identity;
+using PCConnect.Infrastructure.Contexts.Integrations;
 using PCConnect.Infrastructure.Contexts.Reminders;
 using PCConnect.Infrastructure.Contexts.Site;
 using PCConnect.Infrastructure.Data;
@@ -51,6 +52,7 @@ public static class DependencyInjection
         services.Configure<IdentityOptions>(configuration.GetSection("Identity"));
         services.Configure<ResendOptions>(configuration.GetSection("Resend"));
         services.Configure<HCaptchaOptions>(configuration.GetSection("HCaptcha"));
+        services.Configure<GoogleCalendarOptions>(configuration.GetSection("GoogleCalendar"));
 
         // Configuration is validated at boot, not at first use: a missing key
         // must stop the process rather than surface as a 500 on the request that
@@ -125,6 +127,7 @@ public static class DependencyInjection
         services.AddScoped<DeviceService>();
         services.AddScoped<CommandService>();
         services.AddScoped<ReminderService>();
+        services.AddScoped<GoogleCalendarService>();
         services.AddScoped<SiteService>();
 
         services.AddHttpClient<IBreachedPasswordChecker, PwnedPasswordChecker>(client =>
@@ -137,6 +140,12 @@ public static class DependencyInjection
         services.AddHttpClient<ICaptchaVerifier, HCaptchaVerifier>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(8);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("PCConnect/2.0");
+        });
+
+        services.AddHttpClient<IGoogleCalendarGateway, GoogleCalendarHttpGateway>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(20);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("PCConnect/2.0");
         });
 

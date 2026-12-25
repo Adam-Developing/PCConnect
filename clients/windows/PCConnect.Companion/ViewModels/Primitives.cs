@@ -32,14 +32,36 @@ public sealed partial class DayCell : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
+    private bool _inMonth;
+    private bool _isToday;
+    private bool _hasEvents;
+
     public required DateOnly Date { get; init; }
 
-    public required bool InMonth { get; init; }
+    public required bool InMonth
+    {
+        get => _inMonth;
+        set => SetProperty(ref _inMonth, value);
+    }
 
-    public required bool IsToday { get; init; }
+    public required bool IsToday
+    {
+        get => _isToday;
+        set => SetProperty(ref _isToday, value);
+    }
 
     /// <summary>Whether anything is scheduled on this day, which is what the dot means.</summary>
-    public required bool HasEvents { get; init; }
+    public required bool HasEvents
+    {
+        get => _hasEvents;
+        set
+        {
+            if (SetProperty(ref _hasEvents, value))
+            {
+                OnPropertyChanged(nameof(Tooltip));
+            }
+        }
+    }
 
     public string Number => Date.Day.ToString(CultureInfo.CurrentCulture);
 
@@ -138,6 +160,8 @@ public sealed record ReminderRow(
     }
 
     public bool IsOccurrenceRow => IsRecurring && OccurrenceAt.HasValue;
+
+    public bool CanToggleComplete => !IsRecurring || IsOccurrenceRow;
 
     public string SelectionKey => IsOccurrenceRow && OccurrenceAt is { } occAt
         ? $"occ:{Id}:{occAt.ToUniversalTime().ToUnixTimeSeconds() / 60}"
@@ -328,6 +352,12 @@ public sealed partial class OccurrenceItemViewModel : ObservableObject
 
     [ObservableProperty]
     private string _dateLabel = string.Empty;
+
+    [ObservableProperty]
+    private bool _isSnoozed;
+
+    [ObservableProperty]
+    private string? _snoozeLabel;
 
     [ObservableProperty]
     private bool _isEditing;
@@ -1064,17 +1094,25 @@ public static class Recurrence
         return new DateTimeOffset(unspecified, tz.GetUtcOffset(unspecified)).ToLocalTime();
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, TimeZoneInfo> TimeZoneCache =
+        new(StringComparer.Ordinal);
+
     private static TimeZoneInfo ResolveTimeZoneOrLocal(string? timezone)
     {
-        if (!string.IsNullOrWhiteSpace(timezone))
+        if (string.IsNullOrWhiteSpace(timezone))
+        {
+            return TimeZoneInfo.Local;
+        }
+
+        return TimeZoneCache.GetOrAdd(timezone, static id =>
         {
             try
             {
-                return TimeZoneInfo.FindSystemTimeZoneById(timezone);
+                return TimeZoneInfo.FindSystemTimeZoneById(id);
             }
             catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException)
             {
-                if (TimeZoneInfo.TryConvertIanaIdToWindowsId(timezone, out var winId))
+                if (TimeZoneInfo.TryConvertIanaIdToWindowsId(id, out var winId))
                 {
                     try
                     {
@@ -1086,9 +1124,9 @@ public static class Recurrence
                     }
                 }
             }
-        }
 
-        return TimeZoneInfo.Local;
+            return TimeZoneInfo.Local;
+        });
     }
 
     private static int DayBit(ReadOnlySpan<char> code)

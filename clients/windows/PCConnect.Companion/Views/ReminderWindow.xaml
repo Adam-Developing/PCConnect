@@ -51,16 +51,21 @@
         Background="#8C0F172A"
         HorizontalAlignment="Stretch"
         VerticalAlignment="Stretch"
-        Opacity="0">
-    <Border x:Name="Card" Width="680" MaxWidth="680" Margin="32" VerticalAlignment="Center" HorizontalAlignment="Center"
-            CornerRadius="16" Padding="40,36,40,32" Background="#0B1120"
-            RenderTransformOrigin="0.5,0.5">
-      <Border.RenderTransform>
-        <ScaleTransform x:Name="CardScale" ScaleX="0.94" ScaleY="0.94" />
-      </Border.RenderTransform>
-      <Border.Effect>
-        <DropShadowEffect BlurRadius="60" ShadowDepth="20" Opacity="0.45" Color="#000000" />
-      </Border.Effect>
+        Opacity="1">
+    <Grid x:Name="CardHost" Width="680" MaxWidth="680" Margin="32"
+          VerticalAlignment="Center" HorizontalAlignment="Center">
+      <!-- Isolated childless cached shadow layer so hovering, clicking, and
+           scrolling inside Card never trigger software re-blurring of its tree. -->
+      <Border x:Name="CardShadow" CornerRadius="16" Background="#0B1120" IsHitTestVisible="False">
+        <Border.CacheMode>
+          <BitmapCache />
+        </Border.CacheMode>
+        <Border.Effect>
+          <DropShadowEffect BlurRadius="28" ShadowDepth="10" Opacity="0.42" Color="#000000" />
+        </Border.Effect>
+      </Border>
+      <Border x:Name="Card" CornerRadius="16" Padding="40,36,40,32" Background="#0B1120"
+              BorderBrush="#24FFFFFF" BorderThickness="1">
 
       <StackPanel>
         <!-- Shared Header -->
@@ -254,15 +259,32 @@
             </Border>
           </WrapPanel>
 
-          <!-- Scrollable List of Individual Due Reminders -->
-          <ScrollViewer x:Name="BatchListScrollViewer"
+          <!-- Virtualized Scrollable List of Individual Due Reminders -->
+          <ItemsControl x:Name="BatchItemsControl"
                         MaxHeight="370"
-                        Padding="0,0,6,0"
                         Background="Transparent"
-                        VerticalScrollBarVisibility="Auto"
-                        HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl x:Name="BatchItemsControl" Background="Transparent">
-              <ItemsControl.ItemTemplate>
+                        VirtualizingPanel.IsVirtualizing="True"
+                        VirtualizingPanel.VirtualizationMode="Recycling"
+                        VirtualizingPanel.ScrollUnit="Pixel"
+                        ScrollViewer.CanContentScroll="True">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.Template>
+              <ControlTemplate TargetType="ItemsControl">
+                <ScrollViewer MaxHeight="370"
+                              Padding="0,0,6,0"
+                              Background="Transparent"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              CanContentScroll="True">
+                  <ItemsPresenter />
+                </ScrollViewer>
+              </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemTemplate>
                 <DataTemplate>
                   <Border CornerRadius="10"
                           Padding="14,12"
@@ -370,9 +392,9 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-          </ScrollViewer>
         </StackPanel>
       </StackPanel>
     </Border>
+    </Grid>
   </Grid>
 </Window>

@@ -33,6 +33,7 @@ public sealed class DiscoveryOptions
         "commands.stepup",
         "reminders.rrule",
         "reminders.targets",
+        "integrations.google_calendar",
         "devices.provisioning",
         "realtime.signalr",
     ];

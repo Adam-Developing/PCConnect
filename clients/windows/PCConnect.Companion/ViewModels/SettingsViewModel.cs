@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Net.Http;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -31,6 +32,32 @@ public sealed partial class SettingsViewModel(
     /// <summary>The last locally saved name, which the box is compared against.</summary>
     private string _savedPcName = string.Empty;
     private bool _isLoading;
+    private CancellationTokenSource? _googleAuthPollCts;
+
+    public event Func<Task>? RemindersRefreshRequested;
+
+    [ObservableProperty]
+    private bool _isGoogleCalendarConfigured;
+
+    [ObservableProperty]
+    private bool _isGoogleCalendarConnected;
+
+    [ObservableProperty]
+    private bool _isGoogleCalendarBusy;
+
+    [ObservableProperty]
+    private string _googleCalendarEmail = string.Empty;
+
+    [ObservableProperty]
+    private string _googleCalendarStatusSummary = string.Empty;
+
+    [ObservableProperty]
+    private string _googleCalendarError = string.Empty;
+
+    [ObservableProperty]
+    private bool _googleCalendarSyncEnabled = true;
+
+    public ObservableCollection<GoogleCalendarRow> GoogleCalendars { get; } = [];
 
     [ObservableProperty]
     private string _reminderBackground = "#0B1120";
@@ -410,4 +437,325 @@ public sealed partial class SettingsViewModel(
 
         OnPropertyChanged(nameof(DeviceSettingsStatus));
     }
+
+    // ── Google Calendar integration ──────────────────────────────────────────
+
+    public async Task LoadGoogleCalendarAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var status = await api.GetGoogleCalendarStatusAsync(ct);
+            if (status is not null)
+            {
+                ApplyGoogleCalendarStatus(status);
+            }
+        }
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
+        {
+            logger.LogDebug(ex, "Google Calendar status load failed");
+        }
+    }
+
+    public void ResetGoogleCalendar()
+    {
+        CancelGoogleCalendarPoll();
+        IsGoogleCalendarConfigured = false;
+        IsGoogleCalendarConnected = false;
+        IsGoogleCalendarBusy = false;
+        GoogleCalendarEmail = string.Empty;
+        GoogleCalendarStatusSummary = string.Empty;
+        GoogleCalendarError = string.Empty;
+        GoogleCalendarSyncEnabled = true;
+        GoogleCalendars.Clear();
+    }
+
+    private void ApplyGoogleCalendarStatus(GoogleCalendarStatusResponse status)
+    {
+        IsGoogleCalendarConfigured = status.IsConfigured;
+        IsGoogleCalendarConnected = status.IsConnected;
+        GoogleCalendarEmail = status.GoogleEmail ?? string.Empty;
+        GoogleCalendarSyncEnabled = status.SyncEnabled;
+        GoogleCalendarError = status.LastSyncError ?? string.Empty;
+
+        if (!status.IsConnected)
+        {
+            GoogleCalendarStatusSummary = string.Empty;
+            GoogleCalendars.Clear();
+            return;
+        }
+
+        var parts = new List<string>();
+        if (status.LastSyncedAt is { } synced)
+        {
+            parts.Add($"Last synced {ShellViewModel.DescribeMoment(synced)}");
+        }
+        else
+        {
+            parts.Add("Initial sync pending");
+        }
+
+        parts.Add(status.ImportedReminderCount == 1
+            ? "1 imported reminder"
+            : $"{status.ImportedReminderCount} imported reminders");
+        GoogleCalendarStatusSummary = string.Join(" · ", parts);
+
+        GoogleCalendars.Clear();
+        foreach (var cal in status.Calendars)
+        {
+            GoogleCalendars.Add(new GoogleCalendarRow(cal.Id, cal.Summary, cal.IsPrimary, cal.IsSelected));
+        }
+    }
+
+    [RelayCommand]
+    private async Task ConnectGoogleCalendarAsync()
+    {
+        if (IsGoogleCalendarBusy)
+        {
+            return;
+        }
+
+        IsGoogleCalendarBusy = true;
+        GoogleCalendarError = string.Empty;
+
+        try
+        {
+            var connect = await api.ConnectGoogleCalendarAsync("desktop");
+            if (connect is null || string.IsNullOrWhiteSpace(connect.AuthorizationUrl))
+            {
+                GoogleCalendarError = "Could not start Google Calendar sign-in.";
+                return;
+            }
+
+            Process.Start(new ProcessStartInfo(connect.AuthorizationUrl) { UseShellExecute = true });
+            GoogleCalendarStatusSummary = "Complete Google sign-in in your browser...";
+            StartGoogleCalendarAuthPolling();
+        }
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        {
+            GoogleCalendarError = ex.Message;
+            logger.LogWarning(ex, "Could not start Google Calendar OAuth");
+        }
+        catch (Exception ex)
+        {
+            GoogleCalendarError = "Could not open your browser to connect Google Calendar.";
+            logger.LogWarning(ex, "Could not open browser for Google Calendar OAuth");
+        }
+        finally
+        {
+            IsGoogleCalendarBusy = false;
+        }
+    }
+
+    private void StartGoogleCalendarAuthPolling()
+    {
+        CancelGoogleCalendarPoll();
+        var cts = new CancellationTokenSource();
+        _googleAuthPollCts = cts;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (var attempt = 0; attempt < 40 && !cts.IsCancellationRequested; attempt++)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3), cts.Token);
+                    var status = await api.GetGoogleCalendarStatusAsync(cts.Token);
+                    if (status is { IsConnected: true })
+                    {
+                        UiDispatcher.Run(() => ApplyGoogleCalendarStatus(status));
+                        if (RemindersRefreshRequested is { } refresh)
+                        {
+                            await refresh();
+                        }
+
+                        return;
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Cancelled by disconnect, sign-out, or a newer connect attempt.
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Google Calendar auth polling ended");
+            }
+        }, cts.Token);
+    }
+
+    private void CancelGoogleCalendarPoll()
+    {
+        var previous = Interlocked.Exchange(ref _googleAuthPollCts, null);
+        if (previous is not null)
+        {
+            previous.Cancel();
+            previous.Dispose();
+        }
+    }
+
+    [RelayCommand]
+    private async Task SyncGoogleCalendarAsync()
+    {
+        if (IsGoogleCalendarBusy || !IsGoogleCalendarConnected)
+        {
+            return;
+        }
+
+        IsGoogleCalendarBusy = true;
+        GoogleCalendarError = string.Empty;
+
+        try
+        {
+            var result = await api.SyncGoogleCalendarAsync();
+            if (result is not null)
+            {
+                ApplyGoogleCalendarStatus(result.Status);
+                GoogleCalendarStatusSummary =
+                    $"Synced ({result.Created} added, {result.Updated} updated) · {result.Status.ImportedReminderCount} active";
+                if (RemindersRefreshRequested is { } refresh)
+                {
+                    await refresh();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        {
+            GoogleCalendarError = ex.Message;
+            logger.LogWarning(ex, "Google Calendar sync failed");
+        }
+        finally
+        {
+            IsGoogleCalendarBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ToggleGoogleCalendarSyncAsync()
+    {
+        if (IsGoogleCalendarBusy || !IsGoogleCalendarConnected)
+        {
+            return;
+        }
+
+        var next = !GoogleCalendarSyncEnabled;
+        IsGoogleCalendarBusy = true;
+        GoogleCalendarError = string.Empty;
+
+        try
+        {
+            var updated = await api.UpdateGoogleCalendarAsync(new UpdateGoogleCalendarRequest(SyncEnabled: next));
+            if (updated is not null)
+            {
+                ApplyGoogleCalendarStatus(updated);
+                if (next && RemindersRefreshRequested is { } refresh)
+                {
+                    await refresh();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        {
+            GoogleCalendarError = ex.Message;
+            logger.LogWarning(ex, "Google Calendar sync toggle failed");
+        }
+        finally
+        {
+            IsGoogleCalendarBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ToggleGoogleCalendarItemAsync(GoogleCalendarRow? row)
+    {
+        if (row is null || IsGoogleCalendarBusy || !IsGoogleCalendarConnected)
+        {
+            return;
+        }
+
+        var previous = row.IsSelected;
+        var nextIds = GoogleCalendars
+            .Where(c => ReferenceEquals(c, row) ? !previous : c.IsSelected)
+            .Select(c => c.Id)
+            .ToList();
+
+        if (nextIds.Count == 0 && GoogleCalendarSyncEnabled)
+        {
+            GoogleCalendarError = "Select at least one calendar to sync, or turn automatic sync off.";
+            return;
+        }
+
+        IsGoogleCalendarBusy = true;
+        GoogleCalendarError = string.Empty;
+
+        try
+        {
+            var updated = await api.UpdateGoogleCalendarAsync(
+                new UpdateGoogleCalendarRequest(SelectedCalendarIds: nextIds));
+            if (updated is not null)
+            {
+                ApplyGoogleCalendarStatus(updated);
+                if (RemindersRefreshRequested is { } refresh)
+                {
+                    await refresh();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        {
+            GoogleCalendarError = ex.Message;
+            logger.LogWarning(ex, "Google Calendar selection update failed");
+        }
+        finally
+        {
+            IsGoogleCalendarBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task DisconnectGoogleCalendarAsync()
+    {
+        if (IsGoogleCalendarBusy || !IsGoogleCalendarConnected)
+        {
+            return;
+        }
+
+        IsGoogleCalendarBusy = true;
+        GoogleCalendarError = string.Empty;
+        CancelGoogleCalendarPoll();
+
+        try
+        {
+            await api.DisconnectGoogleCalendarAsync(keepImportedReminders: false);
+            var isConfigured = IsGoogleCalendarConfigured;
+            ResetGoogleCalendar();
+            IsGoogleCalendarConfigured = isConfigured;
+            if (RemindersRefreshRequested is { } refresh)
+            {
+                await refresh();
+            }
+        }
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        {
+            GoogleCalendarError = ex.Message;
+            logger.LogWarning(ex, "Google Calendar disconnect failed");
+        }
+        finally
+        {
+            IsGoogleCalendarBusy = false;
+        }
+    }
+}
+
+public sealed partial class GoogleCalendarRow(string id, string summary, bool isPrimary, bool isSelected) : ObservableObject
+{
+    public string Id { get; } = id;
+
+    public string Summary { get; } = summary;
+
+    public bool IsPrimary { get; } = isPrimary;
+
+    public string DisplayLabel => IsPrimary ? $"{Summary} (Primary)" : Summary;
+
+    [ObservableProperty]
+    private bool _isSelected = isSelected;
 }

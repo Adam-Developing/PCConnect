@@ -438,12 +438,37 @@ public partial class RemindersViewModel(
         if (snoozeService is not null && !_isSnoozeHooked)
         {
             _isSnoozeHooked = true;
-            snoozeService.ReminderSnoozed += info => UiDispatcher.Run(() =>
+            snoozeService.ReminderSnoozed += info =>
             {
-                ShowStatus($"Reminder snoozed for {info.FormattedDuration}.", false);
+                if (snoozeService.IsBatchUpdating)
+                {
+                    return;
+                }
+
+                UiDispatcher.Run(() =>
+                {
+                    ShowStatus($"Reminder snoozed for {info.FormattedDuration}.", false);
+                    RebuildRows();
+                });
+            };
+            snoozeService.ReminderBatchSnoozed += batch => UiDispatcher.Run(() =>
+            {
+                if (batch.Count > 0)
+                {
+                    ShowStatus($"{batch.Count} reminders snoozed for {batch[0].FormattedDuration}.", false);
+                }
                 RebuildRows();
             });
-            snoozeService.ReminderUnsnoozed += _ => UiDispatcher.Run(RebuildRows);
+            snoozeService.ReminderUnsnoozed += _ =>
+            {
+                if (snoozeService.IsBatchUpdating)
+                {
+                    return;
+                }
+
+                UiDispatcher.Run(RebuildRows);
+            };
+            snoozeService.ReminderBatchUnsnoozed += () => UiDispatcher.Run(RebuildRows);
         }
 
         if (settings is not null && !_isSettingsHooked)
@@ -732,6 +757,10 @@ public partial class RemindersViewModel(
             Items.Clear();
             foreach (var reminder in effective.OrderBy(r => r.DueAt))
             {
+                if (string.IsNullOrEmpty(reminder.Rrule) && reminder.IsCompleted)
+                {
+                    snoozeService?.CancelSnooze(reminder.Id);
+                }
                 Items.Add(reminder);
             }
 
@@ -794,11 +823,24 @@ public partial class RemindersViewModel(
 
         foreach (var incoming in reminders)
         {
+            if (string.IsNullOrEmpty(incoming.Rrule) && incoming.IsCompleted)
+            {
+                snoozeService?.CancelSnooze(incoming.Id);
+            }
+
             var existingIndex = FindItemIndex(incoming.Id);
             if (existingIndex >= 0)
             {
                 if (ReminderEquals(Items[existingIndex], incoming))
                 {
+                    continue;
+                }
+
+                // Ignore pure UpdatedAt bumps (e.g. completing a single recurring occurrence)
+                // so they do not trigger redundant full calendar/row/week rebuilds.
+                if (ReminderContentEquals(Items[existingIndex], incoming))
+                {
+                    Items[existingIndex] = incoming;
                     continue;
                 }
 
@@ -848,7 +890,10 @@ public partial class RemindersViewModel(
     {
         var materialized = items as IReadOnlyList<ReminderOccurrenceResponse> ?? items.ToList();
         var accepted = new List<ReminderOccurrenceResponse>(materialized.Count);
-        var changed = false;
+        var storageChanged = false;
+        var visualChanged = false;
+        var skipVisibilityChanged = false;
+
         foreach (var item in materialized)
         {
             var key = (reminderId, UtcMinuteKey(item.OccursAt));
@@ -868,18 +913,56 @@ public partial class RemindersViewModel(
                 continue;
             }
 
+            var isTerminal = string.Equals(item.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(item.Status, "skipped", StringComparison.OrdinalIgnoreCase);
+            if (isTerminal)
+            {
+                snoozeService?.CancelOccurrenceSnooze(reminderId, item.OccursAt);
+            }
+
             accepted.Add(item);
-            if (!_occurrences.TryGetValue(key, out var existing) || !OccurrenceEquals(existing, item))
+            if (!_occurrences.TryGetValue(key, out var existing))
             {
                 _occurrences[key] = item;
-                changed = true;
+                storageChanged = true;
+                visualChanged = true;
+                if (string.Equals(item.Status, "skipped", StringComparison.OrdinalIgnoreCase))
+                {
+                    skipVisibilityChanged = true;
+                }
+            }
+            else
+            {
+                if (!OccurrenceVisualEquals(existing, item))
+                {
+                    visualChanged = true;
+                    if (string.Equals(existing.Status, "skipped", StringComparison.OrdinalIgnoreCase) !=
+                        string.Equals(item.Status, "skipped", StringComparison.OrdinalIgnoreCase))
+                    {
+                        skipVisibilityChanged = true;
+                    }
+                }
+
+                if (!OccurrenceEquals(existing, item) || existing.Id != item.Id)
+                {
+                    _occurrences[key] = item;
+                    storageChanged = true;
+                }
             }
         }
 
-        if (changed)
+        if (storageChanged)
         {
             offlineStore?.UpsertOccurrences(reminderId, accepted);
-            RebuildCalendar();
+        }
+
+        if (visualChanged)
+        {
+            if (skipVisibilityChanged)
+            {
+                RebuildCalendar();
+            }
+
             RebuildRows();
             OccurrencesChanged?.Invoke();
         }
@@ -898,10 +981,13 @@ public partial class RemindersViewModel(
         }
     }
 
-    private static bool OccurrenceEquals(ReminderOccurrenceResponse a, ReminderOccurrenceResponse b) =>
+    private static bool OccurrenceVisualEquals(ReminderOccurrenceResponse a, ReminderOccurrenceResponse b) =>
         string.Equals(a.Status, b.Status, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(a.CustomBody, b.CustomBody, StringComparison.Ordinal) &&
-        string.Equals(a.EffectiveBody, b.EffectiveBody, StringComparison.Ordinal) &&
+        string.Equals(a.EffectiveBody, b.EffectiveBody, StringComparison.Ordinal);
+
+    private static bool OccurrenceEquals(ReminderOccurrenceResponse a, ReminderOccurrenceResponse b) =>
+        OccurrenceVisualEquals(a, b) &&
         a.CompletedAt == b.CompletedAt;
 
     private int FindItemIndex(string id)
@@ -929,6 +1015,9 @@ public partial class RemindersViewModel(
     }
 
     private static bool ReminderEquals(ReminderResponse a, ReminderResponse b) =>
+        a.UpdatedAt == b.UpdatedAt && ReminderContentEquals(a, b);
+
+    private static bool ReminderContentEquals(ReminderResponse a, ReminderResponse b) =>
         a.Id == b.Id &&
         a.Body == b.Body &&
         a.DueAt == b.DueAt &&
@@ -938,7 +1027,6 @@ public partial class RemindersViewModel(
         a.RecurrenceUntil == b.RecurrenceUntil &&
         a.IsCompleted == b.IsCompleted &&
         a.CompletedAt == b.CompletedAt &&
-        a.UpdatedAt == b.UpdatedAt &&
         ((a.DeviceIds is null && b.DeviceIds is null) ||
          (a.DeviceIds is not null && b.DeviceIds is not null && a.DeviceIds.SequenceEqual(b.DeviceIds)));
 
@@ -946,8 +1034,6 @@ public partial class RemindersViewModel(
 
     public void RebuildCalendar()
     {
-        Days.Clear();
-
         var today = DateOnly.FromDateTime(DateTime.Today);
         var first = _viewMonth;
         var offset = ((int)first.DayOfWeek + 6) % 7;
@@ -971,6 +1057,12 @@ public partial class RemindersViewModel(
             }
         }
 
+        var canUpdateInPlace = Days.Count == cells && Days.Count > 0 && Days[0].Date == gridStart;
+        if (!canUpdateInPlace)
+        {
+            Days.Clear();
+        }
+
         for (var i = 0; i < cells; i++)
         {
             var day = gridStart.AddDays(i);
@@ -989,14 +1081,29 @@ public partial class RemindersViewModel(
                 }
             }
 
-            Days.Add(new DayCell
+            var inMonth = day.Month == first.Month && day.Year == first.Year;
+            var isToday = day == today;
+            var isSelected = _selectedDays.Contains(day);
+
+            if (canUpdateInPlace)
             {
-                Date = day,
-                InMonth = day.Month == first.Month && day.Year == first.Year,
-                IsToday = day == today,
-                HasEvents = hasEvents,
-                IsSelected = _selectedDays.Contains(day),
-            });
+                var cell = Days[i];
+                cell.InMonth = inMonth;
+                cell.IsToday = isToday;
+                cell.HasEvents = hasEvents;
+                cell.IsSelected = isSelected;
+            }
+            else
+            {
+                Days.Add(new DayCell
+                {
+                    Date = day,
+                    InMonth = inMonth,
+                    IsToday = isToday,
+                    HasEvents = hasEvents,
+                    IsSelected = isSelected,
+                });
+            }
         }
 
         OnPropertyChanged(nameof(MonthTitle));
@@ -1344,255 +1451,309 @@ public partial class RemindersViewModel(
         }
     }
 
+    private Dictionary<string, ReminderRow>? _reusableRowsByKey;
+
     public void RebuildRows()
     {
-        Rows.Clear();
-        NonRecurringRows.Clear();
-        RecurringRows.Clear();
-        _allRows.Clear();
-        _allNonRecurringRows.Clear();
-        _allRecurringRows.Clear();
-
-        var today = DateOnly.FromDateTime(DateTime.Today);
-        var nowTime = DateTime.Now.TimeOfDay;
-        var deviceLookup = BuildDeviceLookup();
-
-        if (HasSelection)
+        var reusable = new Dictionary<string, ReminderRow>(
+            _allNonRecurringRows.Count + _allRecurringRows.Count,
+            StringComparer.Ordinal);
+        foreach (var existing in _allNonRecurringRows)
         {
-            var days = _selectedDays.Order().ToList();
-            var multiDaySelection = days.Count > 1;
-            var projected = Items
-                .Select(r =>
-                {
-                    var local = r.DueAt.ToLocalTime();
-                    return (
-                        Reminder: r,
-                        Local: local,
-                        StartDate: DateOnly.FromDateTime(local.Date),
-                        UntilDate: r.RecurrenceUntil is { } u ? DateOnly.FromDateTime(u.ToLocalTime().Date) : (DateOnly?)null,
-                        IsRecurring: !string.IsNullOrEmpty(r.Rrule));
-                })
-                .OrderBy(x => x.Local.TimeOfDay)
-                .ToList();
+            reusable[existing.SelectionKey] = existing;
+        }
+        foreach (var existing in _allRecurringRows)
+        {
+            reusable[existing.SelectionKey] = existing;
+        }
 
-            foreach (var day in days)
+        _reusableRowsByKey = reusable;
+        try
+        {
+            _allRows.Clear();
+            _allNonRecurringRows.Clear();
+            _allRecurringRows.Clear();
+
+            var today = DateOnly.FromDateTime(DateTime.Today);
+            var nowTime = DateTime.Now.TimeOfDay;
+            var deviceLookup = BuildDeviceLookup();
+
+            if (HasSelection)
             {
-                var dayNonRecurring = new List<(TimeSpan SortTime, ReminderRow Row)>();
-                var dayRecurring = new List<(TimeSpan SortTime, ReminderRow Row)>();
-
-                foreach (var entry in projected)
-                {
-                    if (entry.IsRecurring)
+                var days = _selectedDays.Order().ToList();
+                var multiDaySelection = days.Count > 1;
+                var projected = Items
+                    .Select(r =>
                     {
-                        var instants = Recurrence.OccurrencesOn(
-                            entry.Reminder.Rrule,
-                            entry.Reminder.DueAt,
-                            day,
-                            entry.Reminder.RecurrenceUntil,
-                            entry.Reminder.Timezone);
+                        var local = r.DueAt.ToLocalTime();
+                        return (
+                            Reminder: r,
+                            Local: local,
+                            StartDate: DateOnly.FromDateTime(local.Date),
+                            UntilDate: r.RecurrenceUntil is { } u ? DateOnly.FromDateTime(u.ToLocalTime().Date) : (DateOnly?)null,
+                            IsRecurring: !string.IsNullOrEmpty(r.Rrule));
+                    })
+                    .OrderBy(x => x.Local.TimeOfDay)
+                    .ToList();
 
-                        foreach (var occLocal in instants)
+                foreach (var day in days)
+                {
+                    var dayNonRecurring = new List<(TimeSpan SortTime, ReminderRow Row)>();
+                    var dayRecurring = new List<(TimeSpan SortTime, ReminderRow Row)>();
+
+                    foreach (var entry in projected)
+                    {
+                        if (entry.IsRecurring)
                         {
-                            var bodyOverride = entry.Reminder.Body;
-                            var isCompleted = false;
+                            var instants = Recurrence.OccurrencesOn(
+                                entry.Reminder.Rrule,
+                                entry.Reminder.DueAt,
+                                day,
+                                entry.Reminder.RecurrenceUntil,
+                                entry.Reminder.Timezone);
 
-                            if (TryGetOccurrence(entry.Reminder.Id, occLocal, out var cachedOcc) && cachedOcc is not null)
+                            foreach (var occLocal in instants)
                             {
-                                if (string.Equals(cachedOcc.Status, "skipped", StringComparison.OrdinalIgnoreCase))
+                                var bodyOverride = entry.Reminder.Body;
+                                var isCompleted = false;
+
+                                if (TryGetOccurrence(entry.Reminder.Id, occLocal, out var cachedOcc) && cachedOcc is not null)
                                 {
-                                    continue;
+                                    if (string.Equals(cachedOcc.Status, "skipped", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        continue;
+                                    }
+
+                                    isCompleted = string.Equals(cachedOcc.Status, "completed", StringComparison.OrdinalIgnoreCase);
+                                    if (!string.IsNullOrWhiteSpace(cachedOcc.EffectiveBody))
+                                    {
+                                        bodyOverride = cachedOcc.EffectiveBody;
+                                    }
                                 }
 
-                                isCompleted = string.Equals(cachedOcc.Status, "completed", StringComparison.OrdinalIgnoreCase);
-                                if (!string.IsNullOrWhiteSpace(cachedOcc.EffectiveBody))
-                                {
-                                    bodyOverride = cachedOcc.EffectiveBody;
-                                }
+                                var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(entry.Reminder.Id, occLocal);
+                                var isPastTime = day < today || (day == today && occLocal.TimeOfDay <= nowTime);
+                                dayRecurring.Add((
+                                    occLocal.TimeOfDay,
+                                    CreateReminderRow(
+                                        entry.Reminder,
+                                        occLocal,
+                                        dayLabel: multiDaySelection ? Describe(day) : string.Empty,
+                                        recurrenceDesc: Recurrence.Describe(entry.Reminder.Rrule, entry.Local, Use24HourClock),
+                                        deviceLookup,
+                                        isCompleted,
+                                        isPast: !isSnoozed && (isPastTime || isCompleted),
+                                        isSnoozed,
+                                        snoozeInfo,
+                                        isDismissed,
+                                        isRecurring: true,
+                                        bodyOverride: bodyOverride,
+                                        occurrenceAt: occLocal)));
                             }
-
-                            var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(entry.Reminder.Id, occLocal);
-                            var isPastTime = day < today || (day == today && occLocal.TimeOfDay <= nowTime);
-                            dayRecurring.Add((
-                                occLocal.TimeOfDay,
+                        }
+                        else if (entry.StartDate == day)
+                        {
+                            var isCompleted = entry.Reminder.IsCompleted;
+                            var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(entry.Reminder.Id);
+                            var isPastTime = day < today || (day == today && entry.Local.TimeOfDay <= nowTime);
+                            dayNonRecurring.Add((
+                                entry.Local.TimeOfDay,
                                 CreateReminderRow(
                                     entry.Reminder,
-                                    occLocal,
+                                    entry.Local,
                                     dayLabel: multiDaySelection ? Describe(day) : string.Empty,
-                                    recurrenceDesc: Recurrence.Describe(entry.Reminder.Rrule, entry.Local, Use24HourClock),
+                                    recurrenceDesc: null,
                                     deviceLookup,
                                     isCompleted,
                                     isPast: !isSnoozed && (isPastTime || isCompleted),
                                     isSnoozed,
                                     snoozeInfo,
                                     isDismissed,
-                                    isRecurring: true,
-                                    bodyOverride: bodyOverride,
-                                    occurrenceAt: occLocal)));
+                                    isRecurring: false)));
                         }
                     }
-                    else if (entry.StartDate == day)
+
+                    dayNonRecurring.Sort((a, b) => a.SortTime.CompareTo(b.SortTime));
+                    dayRecurring.Sort((a, b) => a.SortTime.CompareTo(b.SortTime));
+                    _allNonRecurringRows.AddRange(dayNonRecurring.Select(static x => x.Row));
+                    _allRecurringRows.AddRange(dayRecurring.Select(static x => x.Row));
+                }
+
+                ListTitle = !multiDaySelection ? Describe(days[0]) : $"{days.Count} days selected";
+                HasCompletedReminders = false;
+                OnPropertyChanged(nameof(HasPastReminders));
+            }
+            else
+            {
+                ListTitle = "All events";
+                var pastCount = 0;
+
+                var oneOffs = new List<(ReminderResponse Reminder, DateTimeOffset Local)>();
+                var recurrings = new List<(ReminderResponse Reminder, DateTimeOffset Local)>();
+                foreach (var r in Items)
+                {
+                    var local = r.DueAt.ToLocalTime();
+                    if (string.IsNullOrEmpty(r.Rrule))
                     {
-                        var isCompleted = entry.Reminder.IsCompleted;
-                        var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(entry.Reminder.Id);
-                        var isPastTime = day < today || (day == today && entry.Local.TimeOfDay <= nowTime);
-                        dayNonRecurring.Add((
-                            entry.Local.TimeOfDay,
-                            CreateReminderRow(
-                                entry.Reminder,
-                                entry.Local,
-                                dayLabel: multiDaySelection ? Describe(day) : string.Empty,
-                                recurrenceDesc: null,
-                                deviceLookup,
-                                isCompleted,
-                                isPast: !isSnoozed && (isPastTime || isCompleted),
-                                isSnoozed,
-                                snoozeInfo,
-                                isDismissed,
-                                isRecurring: false)));
+                        oneOffs.Add((r, local));
+                    }
+                    else
+                    {
+                        recurrings.Add((r, local));
                     }
                 }
 
-                dayNonRecurring.Sort((a, b) => a.SortTime.CompareTo(b.SortTime));
-                dayRecurring.Sort((a, b) => a.SortTime.CompareTo(b.SortTime));
-                _allNonRecurringRows.AddRange(dayNonRecurring.Select(static x => x.Row));
-                _allRecurringRows.AddRange(dayRecurring.Select(static x => x.Row));
+                oneOffs.Sort((a, b) => a.Local.CompareTo(b.Local));
+                recurrings.Sort((a, b) => a.Local.TimeOfDay.CompareTo(b.Local.TimeOfDay));
+
+                // 1. One-time reminders
+                foreach (var (reminder, local) in oneOffs)
+                {
+                    var day = DateOnly.FromDateTime(local.Date);
+                    var isCompleted = reminder.IsCompleted;
+                    var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(reminder.Id);
+                    var isPastTime = day < today || (day == today && local.TimeOfDay <= nowTime);
+                    var isFilteredPast = !isSnoozed && (day < today || isCompleted);
+
+                    if (isFilteredPast)
+                    {
+                        pastCount++;
+                        if (!ShowCompletedReminders && !HasSearchQuery)
+                        {
+                            continue;
+                        }
+                    }
+
+                    _allNonRecurringRows.Add(CreateReminderRow(
+                        reminder,
+                        local,
+                        dayLabel: Describe(day),
+                        recurrenceDesc: null,
+                        deviceLookup,
+                        isCompleted,
+                        isPast: !isSnoozed && (isPastTime || isCompleted),
+                        isSnoozed,
+                        snoozeInfo,
+                        isDismissed));
+                }
+
+                // 2. Recurring reminders (distinct definition for each recurring series)
+                foreach (var (reminder, local) in recurrings)
+                {
+                    var hasHitEndDate = HasRecurringSeriesEnded(reminder);
+                    if (hasHitEndDate)
+                    {
+                        pastCount++;
+                        if (!ShowCompletedReminders && !HasSearchQuery)
+                        {
+                            continue;
+                        }
+                    }
+
+                    var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(reminder.Id);
+                    _allRecurringRows.Add(CreateReminderRow(
+                        reminder,
+                        local,
+                        dayLabel: string.Empty,
+                        recurrenceDesc: Recurrence.Describe(reminder.Rrule, local, Use24HourClock),
+                        deviceLookup,
+                        isCompleted: hasHitEndDate,
+                        isPast: false,
+                        isSnoozed,
+                        snoozeInfo,
+                        isDismissed,
+                        isRecurring: true));
+                }
+
+                HasCompletedReminders = pastCount > 0;
+                OnPropertyChanged(nameof(HasPastReminders));
             }
 
-            ListTitle = !multiDaySelection ? Describe(days[0]) : $"{days.Count} days selected";
-            HasCompletedReminders = false;
-            OnPropertyChanged(nameof(HasPastReminders));
-        }
-        else
-        {
-            ListTitle = "All events";
-            var pastCount = 0;
-
-            var oneOffs = new List<(ReminderResponse Reminder, DateTimeOffset Local)>();
-            var recurrings = new List<(ReminderResponse Reminder, DateTimeOffset Local)>();
-            foreach (var r in Items)
+            if (HasSearchQuery)
             {
-                var local = r.DueAt.ToLocalTime();
-                if (string.IsNullOrEmpty(r.Rrule))
+                var query = SearchQuery;
+                _allNonRecurringRows.RemoveAll(r => !MatchesSearch(r, query));
+                _allRecurringRows.RemoveAll(r => !MatchesSearch(r, query));
+                ListTitle = HasSelection ? $"{ListTitle} · search" : "Search results";
+            }
+
+            HasRecurringReminders = _allRecurringRows.Count > 0;
+            HasNonRecurringReminders = _allNonRecurringRows.Count > 0;
+
+            var pageCount = Math.Min(PageSize, _allNonRecurringRows.Count);
+            var desiredNonRecurring = _allNonRecurringRows.Take(pageCount).ToList();
+            var desiredRecurring = _allRecurringRows.ToList();
+            var desiredRows = new List<ReminderRow>(desiredNonRecurring.Count + desiredRecurring.Count);
+            desiredRows.AddRange(desiredNonRecurring);
+
+            _allRows.AddRange(_allNonRecurringRows);
+
+            var includeRecurring = !HideRecurring || HasSearchQuery;
+            if (includeRecurring)
+            {
+                _allRows.AddRange(_allRecurringRows);
+                desiredRows.AddRange(desiredRecurring);
+            }
+
+            SyncCollectionInPlace(NonRecurringRows, desiredNonRecurring);
+            SyncCollectionInPlace(RecurringRows, desiredRecurring);
+            SyncCollectionInPlace(Rows, desiredRows);
+
+            UpdateListSummary();
+            PruneCheckedRowsToCurrentView();
+            NotifyCheckedStateChanged();
+            OnPropertyChanged(nameof(EmptyRowsMessage));
+            OnPropertyChanged(nameof(ShowRecurringSection));
+            OnPropertyChanged(nameof(ShowNonRecurringHeader));
+            OnPropertyChanged(nameof(NonRecurringSectionTitle));
+            OnPropertyChanged(nameof(RecurringSectionTitle));
+            OnPropertyChanged(nameof(NonRecurringCountText));
+            OnPropertyChanged(nameof(RecurringCountText));
+            OnPropertyChanged(nameof(NoRows));
+            OnPropertyChanged(nameof(HasMoreRows));
+            RowsReset?.Invoke();
+        }
+        finally
+        {
+            _reusableRowsByKey = null;
+        }
+    }
+
+    private static void SyncCollectionInPlace(ObservableCollection<ReminderRow> target, IReadOnlyList<ReminderRow> desired)
+    {
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var next = desired[i];
+            if (i < target.Count)
+            {
+                if (ReferenceEquals(target[i], next))
                 {
-                    oneOffs.Add((r, local));
+                    continue;
+                }
+
+                if (string.Equals(target[i].SelectionKey, next.SelectionKey, StringComparison.Ordinal))
+                {
+                    target[i] = next;
+                }
+                else if (i + 1 < target.Count && ReferenceEquals(target[i + 1], next))
+                {
+                    target.RemoveAt(i);
                 }
                 else
                 {
-                    recurrings.Add((r, local));
+                    target.Insert(i, next);
                 }
             }
-
-            oneOffs.Sort((a, b) => a.Local.CompareTo(b.Local));
-            recurrings.Sort((a, b) => a.Local.TimeOfDay.CompareTo(b.Local.TimeOfDay));
-
-            // 1. One-time reminders
-            foreach (var (reminder, local) in oneOffs)
+            else
             {
-                var day = DateOnly.FromDateTime(local.Date);
-                var isCompleted = reminder.IsCompleted;
-                var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(reminder.Id);
-                var isPastTime = day < today || (day == today && local.TimeOfDay <= nowTime);
-                var isFilteredPast = !isSnoozed && (day < today || isCompleted);
-
-                if (isFilteredPast)
-                {
-                    pastCount++;
-                    if (!ShowCompletedReminders && !HasSearchQuery)
-                    {
-                        continue;
-                    }
-                }
-
-                _allNonRecurringRows.Add(CreateReminderRow(
-                    reminder,
-                    local,
-                    dayLabel: Describe(day),
-                    recurrenceDesc: null,
-                    deviceLookup,
-                    isCompleted,
-                    isPast: !isSnoozed && (isPastTime || isCompleted),
-                    isSnoozed,
-                    snoozeInfo,
-                    isDismissed));
-            }
-
-            // 2. Recurring reminders (distinct definition for each recurring series)
-            foreach (var (reminder, local) in recurrings)
-            {
-                var hasHitEndDate = HasRecurringSeriesEnded(reminder);
-                if (hasHitEndDate)
-                {
-                    pastCount++;
-                    if (!ShowCompletedReminders && !HasSearchQuery)
-                    {
-                        continue;
-                    }
-                }
-
-                var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(reminder.Id);
-                _allRecurringRows.Add(CreateReminderRow(
-                    reminder,
-                    local,
-                    dayLabel: string.Empty,
-                    recurrenceDesc: Recurrence.Describe(reminder.Rrule, local, Use24HourClock),
-                    deviceLookup,
-                    isCompleted: hasHitEndDate,
-                    isPast: false,
-                    isSnoozed,
-                    snoozeInfo,
-                    isDismissed,
-                    isRecurring: true));
-            }
-
-            HasCompletedReminders = pastCount > 0;
-            OnPropertyChanged(nameof(HasPastReminders));
-        }
-
-        if (HasSearchQuery)
-        {
-            var query = SearchQuery;
-            _allNonRecurringRows.RemoveAll(r => !MatchesSearch(r, query));
-            _allRecurringRows.RemoveAll(r => !MatchesSearch(r, query));
-            ListTitle = HasSelection ? $"{ListTitle} · search" : "Search results";
-        }
-
-        HasRecurringReminders = _allRecurringRows.Count > 0;
-        HasNonRecurringReminders = _allNonRecurringRows.Count > 0;
-
-        var pageCount = Math.Min(PageSize, _allNonRecurringRows.Count);
-        for (var i = 0; i < pageCount; i++)
-        {
-            var row = _allNonRecurringRows[i];
-            NonRecurringRows.Add(row);
-            Rows.Add(row);
-        }
-
-        _allRows.AddRange(_allNonRecurringRows);
-
-        var includeRecurring = !HideRecurring || HasSearchQuery;
-        foreach (var row in _allRecurringRows)
-        {
-            RecurringRows.Add(row);
-            if (includeRecurring)
-            {
-                _allRows.Add(row);
-                Rows.Add(row);
+                target.Add(next);
             }
         }
 
-        UpdateListSummary();
-        PruneCheckedRowsToCurrentView();
-        NotifyCheckedStateChanged();
-        OnPropertyChanged(nameof(EmptyRowsMessage));
-        OnPropertyChanged(nameof(ShowRecurringSection));
-        OnPropertyChanged(nameof(ShowNonRecurringHeader));
-        OnPropertyChanged(nameof(NonRecurringSectionTitle));
-        OnPropertyChanged(nameof(RecurringSectionTitle));
-        OnPropertyChanged(nameof(NonRecurringCountText));
-        OnPropertyChanged(nameof(RecurringCountText));
-        OnPropertyChanged(nameof(NoRows));
-        OnPropertyChanged(nameof(HasMoreRows));
-        RowsReset?.Invoke();
+        while (target.Count > desired.Count)
+        {
+            target.RemoveAt(target.Count - 1);
+        }
     }
 
     internal static bool MatchesSearch(ReminderRow row, string query)
@@ -1632,11 +1793,56 @@ public partial class RemindersViewModel(
         string reminderId,
         DateTimeOffset? occurrenceAt = null)
     {
-        ReminderSnoozeInfo? info = null;
-        var isSnoozed = snoozeService is not null && (occurrenceAt.HasValue
-            ? snoozeService.IsOccurrenceSnoozed(reminderId, occurrenceAt.Value, out info)
-            : snoozeService.IsSnoozed(reminderId, out info));
-        return (isSnoozed, info, false);
+        if (snoozeService is null)
+        {
+            return (false, null, false);
+        }
+
+        if (occurrenceAt.HasValue)
+        {
+            if (TryGetOccurrence(reminderId, occurrenceAt.Value, out var cachedOcc) &&
+                cachedOcc is not null &&
+                (string.Equals(cachedOcc.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(cachedOcc.Status, "skipped", StringComparison.OrdinalIgnoreCase)))
+            {
+                snoozeService.CancelOccurrenceSnooze(reminderId, occurrenceAt.Value);
+                return (false, null, false);
+            }
+
+            var occSnoozed = snoozeService.IsOccurrenceSnoozed(reminderId, occurrenceAt.Value, out var occInfo);
+            return (occSnoozed, occInfo, false);
+        }
+
+        var idx = FindItemIndex(reminderId);
+        if (idx >= 0)
+        {
+            var item = Items[idx];
+            if (string.IsNullOrEmpty(item.Rrule) && item.IsCompleted)
+            {
+                snoozeService.CancelSnooze(reminderId);
+                return (false, null, false);
+            }
+        }
+
+        ReminderSnoozeInfo? earliest = null;
+        foreach (var s in snoozeService.GetSnoozesForReminder(reminderId))
+        {
+            if (TryGetOccurrence(reminderId, s.DueAt, out var occ) &&
+                occ is not null &&
+                (string.Equals(occ.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(occ.Status, "skipped", StringComparison.OrdinalIgnoreCase)))
+            {
+                snoozeService.CancelOccurrenceSnooze(reminderId, s.DueAt);
+                continue;
+            }
+
+            if (earliest is null || s.SnoozedUntil < earliest.SnoozedUntil)
+            {
+                earliest = s;
+            }
+        }
+
+        return (earliest is not null, earliest, false);
     }
 
     private ReminderRow CreateReminderRow(
@@ -1668,15 +1874,29 @@ public partial class RemindersViewModel(
             ? $"Snoozed for {snoozeInfo.FormattedDuration} (until {TimeFormatting.FormatTime(snoozeInfo.SnoozedUntil, Use24HourClock)})"
             : null;
 
+        var timeText = TimeFormatting.FormatTime(local, Use24HourClock);
+        var bodyText = bodyOverride ?? reminder.Body;
+
         var selectionKey = isRecurring && occurrenceAt is { } occAt
             ? $"occ:{reminder.Id}:{occAt.ToUniversalTime().ToUnixTimeSeconds() / 60}"
             : $"rem:{reminder.Id}";
+        var isChecked = _checkedRowKeys.Contains(selectionKey);
+
+        if (_reusableRowsByKey is not null &&
+            _reusableRowsByKey.TryGetValue(selectionKey, out var existing) &&
+            RowDisplayEquals(existing, reminder.Id, timeText, dayLabel, bodyText, detail, isCompleted, isPast,
+                isSnoozed, snoozeLabel, snoozeToolTip, isDismissed, isRecurring, occurrenceAt))
+        {
+            existing.SetCheckedSilently(isChecked);
+            existing.SelectionChanged = OnRowSelectionChanged;
+            return existing;
+        }
 
         var row = new ReminderRow(
             Id: reminder.Id,
-            Time: TimeFormatting.FormatTime(local, Use24HourClock),
+            Time: timeText,
             DayLabel: dayLabel,
-            Body: bodyOverride ?? reminder.Body,
+            Body: bodyText,
             Detail: detail,
             IsCompleted: isCompleted,
             IsPast: isPast,
@@ -1686,10 +1906,39 @@ public partial class RemindersViewModel(
             IsDismissed: isDismissed,
             IsRecurring: isRecurring,
             OccurrenceAt: occurrenceAt,
-            IsChecked: _checkedRowKeys.Contains(selectionKey));
+            IsChecked: isChecked);
         row.SelectionChanged = OnRowSelectionChanged;
         return row;
     }
+
+    private static bool RowDisplayEquals(
+        ReminderRow existing,
+        string id,
+        string time,
+        string dayLabel,
+        string body,
+        string detail,
+        bool isCompleted,
+        bool isPast,
+        bool isSnoozed,
+        string? snoozeLabel,
+        string? snoozeToolTip,
+        bool isDismissed,
+        bool isRecurring,
+        DateTimeOffset? occurrenceAt) =>
+        string.Equals(existing.Id, id, StringComparison.Ordinal) &&
+        string.Equals(existing.Time, time, StringComparison.Ordinal) &&
+        string.Equals(existing.DayLabel, dayLabel, StringComparison.Ordinal) &&
+        string.Equals(existing.Body, body, StringComparison.Ordinal) &&
+        string.Equals(existing.Detail, detail, StringComparison.Ordinal) &&
+        existing.IsCompleted == isCompleted &&
+        existing.IsPast == isPast &&
+        existing.IsSnoozed == isSnoozed &&
+        string.Equals(existing.SnoozeLabel, snoozeLabel, StringComparison.Ordinal) &&
+        string.Equals(existing.SnoozeToolTip, snoozeToolTip, StringComparison.Ordinal) &&
+        existing.IsDismissed == isDismissed &&
+        existing.IsRecurring == isRecurring &&
+        existing.OccurrenceAt == occurrenceAt;
 
     private void OnRowSelectionChanged(ReminderRow row, bool isChecked)
     {
@@ -3361,18 +3610,27 @@ public partial class RemindersViewModel(
             }
         }
 
-        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(id) && item is not null)
-        {
-            var optimistic = item with
+        var optimistic = item is not null
+            ? item with
             {
                 IsCompleted = !wasCompleted,
                 CompletedAt = !wasCompleted ? DateTimeOffset.UtcNow : null,
                 UpdatedAt = DateTimeOffset.UtcNow,
-            };
+            }
+            : null;
+
+        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(id) && optimistic is not null)
+        {
             offlineStore.EnqueueComplete(id, !wasCompleted, null, optimistic);
             UpsertItem(optimistic);
             ShowStatus(wasCompleted ? "Reminder reopened offline · will sync when connected." : "Reminder completed offline · will sync when connected.", false);
             return;
+        }
+
+        if (optimistic is not null)
+        {
+            UpsertItem(optimistic);
+            ShowStatus(wasCompleted ? "Reminder reopened." : "Reminder completed.", false);
         }
 
         try
@@ -3382,23 +3640,23 @@ public partial class RemindersViewModel(
             {
                 offlineStore?.UpsertCachedReminder(updated);
                 UpsertItem(updated);
-                ShowStatus(wasCompleted ? "Reminder reopened." : "Reminder completed.", false);
+                if (optimistic is null)
+                {
+                    ShowStatus(wasCompleted ? "Reminder reopened." : "Reminder completed.", false);
+                }
             }
         }
-        catch (Exception ex) when (offlineStore is not null && item is not null && ReminderOfflineStore.IsTransientOffline(ex))
+        catch (Exception ex) when (offlineStore is not null && optimistic is not null && ReminderOfflineStore.IsTransientOffline(ex))
         {
-            var optimistic = item with
-            {
-                IsCompleted = !wasCompleted,
-                CompletedAt = !wasCompleted ? DateTimeOffset.UtcNow : null,
-                UpdatedAt = DateTimeOffset.UtcNow,
-            };
             offlineStore.EnqueueComplete(id, !wasCompleted, null, optimistic);
-            UpsertItem(optimistic);
             ShowStatus(wasCompleted ? "Reminder reopened offline · will sync when connected." : "Reminder completed offline · will sync when connected.", false);
         }
         catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
         {
+            if (item is not null)
+            {
+                UpsertItem(item);
+            }
             ShowStatus("Could not update that reminder.", true);
             logger.LogWarning(ex, "Reminder completion failed");
         }
@@ -3454,8 +3712,11 @@ public partial class RemindersViewModel(
     /// </summary>
     public async Task CompleteFromAlertAsync(string reminderId, DateTimeOffset dueAt)
     {
-        var isRecurring = ApplyOptimisticAlertCompletion(reminderId, dueAt);
-        await SyncAlertCompletionAsync(reminderId, dueAt, isRecurring);
+        var work = ApplyOptimisticAlertCompletionsBatch([(reminderId, dueAt)]);
+        if (work.Count > 0)
+        {
+            await SyncAlertCompletionAsync(work[0].ReminderId, work[0].DueAt, work[0].IsRecurring);
+        }
     }
 
     /// <summary>
@@ -3470,52 +3731,109 @@ public partial class RemindersViewModel(
             return;
         }
 
-        var work = new List<(string ReminderId, DateTimeOffset DueAt, bool IsRecurring)>(items.Count);
-        foreach (var (reminderId, dueAt) in items)
-        {
-            var isRecurring = ApplyOptimisticAlertCompletion(reminderId, dueAt);
-            work.Add((reminderId, dueAt, isRecurring));
-        }
+        var work = ApplyOptimisticAlertCompletionsBatch(items);
 
         ShowStatus(
             items.Count == 1 ? "Reminder completed." : $"{items.Count} reminders marked as complete.",
             false);
 
-        await Task.WhenAll(work.Select(w => SyncAlertCompletionAsync(w.ReminderId, w.DueAt, w.IsRecurring)));
+        using var throttler = new SemaphoreSlim(4, 4);
+        await Task.WhenAll(work.Select(async w =>
+        {
+            await throttler.WaitAsync();
+            try
+            {
+                await SyncAlertCompletionAsync(w.ReminderId, w.DueAt, w.IsRecurring);
+            }
+            finally
+            {
+                throttler.Release();
+            }
+        }));
     }
 
-    private bool ApplyOptimisticAlertCompletion(string reminderId, DateTimeOffset dueAt)
+    private List<(string ReminderId, DateTimeOffset DueAt, bool IsRecurring)> ApplyOptimisticAlertCompletionsBatch(
+        IReadOnlyList<(string ReminderId, DateTimeOffset DueAt)> items)
     {
-        var item = Items.FirstOrDefault(r => string.Equals(r.Id, reminderId, StringComparison.Ordinal));
-        var isRecurring = item is not null && !string.IsNullOrEmpty(item.Rrule);
-        var inflightKey = (reminderId, UtcMinuteKey(dueAt));
-        _inFlightAlertCompletions.Add(inflightKey);
+        var nowUtc = DateTimeOffset.UtcNow;
+        var work = new List<(string ReminderId, DateTimeOffset DueAt, bool IsRecurring)>(items.Count);
+        var occurrenceUpdates = new List<ReminderOccurrenceResponse>();
+        var itemUpdates = new List<ReminderResponse>();
+        var itemsMutated = false;
+        var occurrencesMutated = false;
 
-        if (isRecurring)
+        foreach (var (reminderId, dueAt) in items)
         {
-            TryGetOccurrence(reminderId, dueAt, out var existingOcc);
-            UpsertOccurrence(new ReminderOccurrenceResponse(
-                Id: existingOcc?.Id ?? 0,
-                ReminderId: reminderId,
-                OccursAt: existingOcc?.OccursAt ?? dueAt,
-                Status: "completed",
-                CompletedAt: DateTimeOffset.UtcNow,
-                CustomBody: existingOcc?.CustomBody,
-                EffectiveBody: existingOcc?.EffectiveBody ?? item!.Body));
-        }
-        else if (item is not null)
-        {
-            var optimistic = item with
+            var existingIndex = FindItemIndex(reminderId);
+            var item = existingIndex >= 0 ? Items[existingIndex] : null;
+            var isRecurring = item is not null && !string.IsNullOrEmpty(item.Rrule);
+            var inflightKey = (reminderId, UtcMinuteKey(dueAt));
+            _inFlightAlertCompletions.Add(inflightKey);
+
+            if (isRecurring)
             {
-                IsCompleted = true,
-                CompletedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow,
-            };
-            offlineStore?.UpsertCachedReminder(optimistic);
-            UpsertItem(optimistic);
+                TryGetOccurrence(reminderId, dueAt, out var existingOcc);
+                var completedOcc = new ReminderOccurrenceResponse(
+                    Id: existingOcc?.Id ?? 0,
+                    ReminderId: reminderId,
+                    OccursAt: existingOcc?.OccursAt ?? dueAt,
+                    Status: "completed",
+                    CompletedAt: nowUtc,
+                    CustomBody: existingOcc?.CustomBody,
+                    EffectiveBody: existingOcc?.EffectiveBody ?? item!.Body);
+
+                if (existingOcc is null || !OccurrenceEquals(existingOcc, completedOcc))
+                {
+                    _occurrences[inflightKey] = completedOcc;
+                    occurrenceUpdates.Add(completedOcc);
+                    occurrencesMutated = true;
+                }
+            }
+            else if (item is not null)
+            {
+                var optimistic = item with
+                {
+                    IsCompleted = true,
+                    CompletedAt = nowUtc,
+                    UpdatedAt = nowUtc,
+                };
+                itemUpdates.Add(optimistic);
+                if (!ReminderEquals(item, optimistic))
+                {
+                    Items[existingIndex] = optimistic;
+                    itemsMutated = true;
+                }
+            }
+
+            work.Add((reminderId, dueAt, isRecurring));
         }
 
-        return isRecurring;
+        if (occurrenceUpdates.Count > 0)
+        {
+            offlineStore?.UpsertOccurrencesBatch(occurrenceUpdates);
+        }
+
+        if (itemUpdates.Count > 0)
+        {
+            offlineStore?.UpsertCachedRemindersBatch(itemUpdates);
+        }
+
+        if (itemsMutated || occurrencesMutated)
+        {
+            RebuildCalendar();
+            RebuildRows();
+            if (itemsMutated)
+            {
+                OnPropertyChanged(nameof(IsEditingActiveRecurring));
+                ItemsChanged?.Invoke();
+            }
+            if (occurrencesMutated)
+            {
+                OccurrencesChanged?.Invoke();
+            }
+        }
+
+        return work;
     }
 
     private async Task SyncAlertCompletionAsync(string reminderId, DateTimeOffset dueAt, bool isRecurring)

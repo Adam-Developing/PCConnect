@@ -3,10 +3,14 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Dapper;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using PCConnect.Core;
 using PCConnect.Core.Contracts;
+using PCConnect.Infrastructure.Contexts.Integrations;
 using PCConnect.Infrastructure.Contexts.Reminders;
+using PCConnect.Infrastructure.Data;
 using Shouldly;
 
 namespace PCConnect.IntegrationTests;
@@ -383,7 +387,7 @@ public class AccountLifecycleTests(ApiFixture fixture)
 
         // GDPR erasure has to be complete, and 03 §8 says it is asserted by a
         // test rather than assumed from the cascade declarations.
-        foreach (var table in new[] { "devices", "reminders", "refresh_tokens", "user_credentials", "idempotency_keys" })
+        foreach (var table in new[] { "devices", "reminders", "refresh_tokens", "user_credentials", "idempotency_keys", "google_calendar_connections" })
         {
             var remaining = await connection.ExecuteScalarAsync<long>(
                 $"SELECT count(*) FROM {table} WHERE user_id = @Id", new { Id = userId });
@@ -424,7 +428,7 @@ public class ContractTests(ApiFixture fixture)
         {
             "/v2/auth/login", "/v2/auth/refresh", "/v2/auth/step-up/verify",
             "/v2/devices", "/v2/devices/provision", "/v2/devices/provision/complete", "/v2/devices/token",
-            "/v2/commands", "/v2/commands/pending", "/v2/reminders", "/v2/account/profile",
+            "/v2/commands", "/v2/commands/pending", "/v2/reminders", "/v2/integrations/google-calendar", "/v2/account/profile",
             "/v2/meta/discovery",
         })
         {
@@ -546,5 +550,177 @@ public class ContractTests(ApiFixture fixture)
 
         // The counters the alerts in 08 are written against.
         body.ShouldContain("pcconnect_commands_issued_total");
+    }
+}
+
+[Collection(ApiCollection.Name)]
+public class GoogleCalendarIntegrationTests(ApiFixture fixture)
+{
+    [Fact]
+    public async Task Full_oauth_import_update_cancel_and_disconnect_flow_works_end_to_end()
+    {
+        var user = await fixture.RegisterUserAsync();
+        var fakeGateway = new FakeGoogleCalendarGateway();
+        var eventStart = DateTimeOffset.UtcNow.AddDays(2).Date.AddHours(14);
+        var startUtc = new DateTimeOffset(eventStart, TimeSpan.Zero);
+
+        fakeGateway.Events =
+        [
+            new GoogleCalendarEventDto(
+                Id: "gcal-evt-1",
+                ETag: "v1",
+                Status: "confirmed",
+                Summary: "Architecture Review",
+                StartDateTime: startUtc.ToString("O"),
+                StartDate: null,
+                StartTimeZone: "Europe/London",
+                UseDefaultReminders: false,
+                ReminderOverrides: [new("popup", 15)],
+                SelfResponseStatus: "accepted"),
+            new GoogleCalendarEventDto(
+                Id: "gcal-evt-2",
+                ETag: "v1",
+                Status: "confirmed",
+                Summary: "No Alert Event",
+                StartDateTime: startUtc.AddHours(2).ToString("O"),
+                StartDate: null,
+                StartTimeZone: "Europe/London",
+                UseDefaultReminders: false,
+                ReminderOverrides: [],
+                SelfResponseStatus: null),
+        ];
+
+        using var scope = fixture.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<Db>();
+        var envelope = sp.GetRequiredService<IEnvelopeEncryptor>();
+        var cache = sp.GetRequiredService<ICacheStore>();
+        var clock = sp.GetRequiredService<IClock>();
+        var realtime = sp.GetRequiredService<IRealtimeNotifier>();
+        var reminderSvc = sp.GetRequiredService<ReminderService>();
+
+        var opts = Options.Create(new GoogleCalendarOptions
+        {
+            ClientId = "test-google-client-id",
+            ClientSecret = "test-only-placeholder",
+            RedirectUri = "https://pcconnect.test/v2/integrations/google-calendar/callback",
+            WebAccountUrl = "https://pcconnect.test/account",
+            SyncHorizonDays = 30,
+        });
+
+        var gcal = new GoogleCalendarService(
+            db, envelope, cache, clock, realtime, reminderSvc, fakeGateway, opts,
+            NullLogger<GoogleCalendarService>.Instance);
+
+        await using var conn = await db.OpenAsync();
+        var userId = await conn.ExecuteScalarAsync<long>(
+            "SELECT id FROM users WHERE email_normalised = @Email",
+            new { Email = user.Email.ToLowerInvariant() });
+        var userPublicId = await conn.ExecuteScalarAsync<Guid>(
+            "SELECT public_id FROM users WHERE id = @Id", new { Id = userId });
+
+        var caller = new CallerIdentity
+        {
+            UserId = userId,
+            UserPublicId = userPublicId,
+            ClientKind = PCConnect.Core.Domain.ClientKinds.Web,
+            Scopes = PCConnect.Core.Domain.Scopes.UserSession,
+            TokenId = Guid.CreateVersion7().ToString("N"),
+        };
+
+        // 1. Begin OAuth & complete callback
+        var connect = await gcal.BeginConnectAsync(
+            caller,
+            new GoogleCalendarConnectRequest("web"),
+            opts.Value.RedirectUri,
+            opts.Value.WebAccountUrl);
+
+        var state = System.Web.HttpUtility.ParseQueryString(new Uri(connect.AuthorizationUrl).Query)["state"];
+        state.ShouldNotBeNullOrWhiteSpace();
+
+        var callback = await gcal.CompleteCallbackAsync("fake-code", state, null);
+        callback.IsRedirect.ShouldBeTrue();
+        callback.RedirectUrl.ShouldBe("https://pcconnect.test/account?gcal=connected");
+
+        // 2. Verify refresh token is encrypted at rest
+        var storedRefresh = await conn.ExecuteScalarAsync<byte[]>(
+            "SELECT refresh_token_ciphertext FROM google_calendar_connections WHERE user_id = @Id",
+            new { Id = userId });
+        System.Text.Encoding.UTF8.GetString(storedRefresh!).ShouldNotContain("fake-refresh-token");
+
+        // 3. Verify imported reminders match "Remind me X before" and start-time fallback
+        var reminders = (await user.Client.GetFromJsonAsync<Page<ReminderResponse>>("/v2/reminders"))!.Items;
+        reminders.ShouldContain(r =>
+            r.Body == "Architecture Review (in 15 min)" &&
+            r.DueAt == startUtc.AddMinutes(-15));
+        reminders.ShouldContain(r =>
+            r.Body == "No Alert Event" &&
+            r.DueAt == startUtc.AddHours(2));
+
+        // 4. Reschedule first event and cancel second, then sync again
+        fakeGateway.Events =
+        [
+            new GoogleCalendarEventDto(
+                Id: "gcal-evt-1",
+                ETag: "v2",
+                Status: "confirmed",
+                Summary: "Architecture Review Updated",
+                StartDateTime: startUtc.AddHours(1).ToString("O"),
+                StartDate: null,
+                StartTimeZone: "Europe/London",
+                UseDefaultReminders: false,
+                ReminderOverrides: [new("popup", 15)],
+                SelfResponseStatus: "accepted"),
+        ];
+
+        var sync = await gcal.SyncNowAsync(caller);
+        sync.Updated.ShouldBe(1);
+        sync.Removed.ShouldBe(1);
+
+        var afterSync = (await user.Client.GetFromJsonAsync<Page<ReminderResponse>>("/v2/reminders"))!.Items;
+        afterSync.Count.ShouldBe(1);
+        afterSync[0].Body.ShouldBe("Architecture Review Updated (in 15 min)");
+        afterSync[0].DueAt.ShouldBe(startUtc.AddMinutes(45));
+
+        // 5. Disconnect removes imported uncompleted reminders & revokes token
+        await gcal.DisconnectAsync(caller, keepImportedReminders: false);
+        fakeGateway.RevokedToken.ShouldBe("fake-refresh-token");
+
+        var statusAfter = await gcal.GetStatusAsync(caller);
+        statusAfter.IsConnected.ShouldBeFalse();
+        var afterDisconnect = (await user.Client.GetFromJsonAsync<Page<ReminderResponse>>("/v2/reminders"))!.Items;
+        afterDisconnect.ShouldBeEmpty();
+    }
+
+    private sealed class FakeGoogleCalendarGateway : IGoogleCalendarGateway
+    {
+        public IReadOnlyList<GoogleCalendarEventDto> Events { get; set; } = [];
+        public string? RevokedToken { get; private set; }
+
+        public Task<GoogleOAuthTokenResult> ExchangeCodeAsync(
+            string code, string codeVerifier, string redirectUri, CancellationToken ct = default) =>
+            Task.FromResult(new GoogleOAuthTokenResult("fake-access-token", "fake-refresh-token", 3600));
+
+        public Task<GoogleOAuthTokenResult> RefreshAccessTokenAsync(
+            string refreshToken, CancellationToken ct = default) =>
+            Task.FromResult(new GoogleOAuthTokenResult("fake-access-token-2", null, 3600));
+
+        public Task RevokeTokenAsync(string token, CancellationToken ct = default)
+        {
+            RevokedToken = token;
+            return Task.CompletedTask;
+        }
+
+        public Task<string> GetUserEmailAsync(string accessToken, CancellationToken ct = default) =>
+            Task.FromResult("gcal-user@example.com");
+
+        public Task<IReadOnlyList<GoogleCalendarListItemDto>> ListCalendarsAsync(
+            string accessToken, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<GoogleCalendarListItemDto>>(
+                [new("primary", "Personal", "Europe/London", true)]);
+
+        public Task<GoogleCalendarEventsPageDto> ListEventsAsync(
+            string accessToken, string calendarId, DateTimeOffset timeMinUtc, DateTimeOffset timeMaxUtc, CancellationToken ct = default) =>
+            Task.FromResult(new GoogleCalendarEventsPageDto([new("popup", 10)], Events));
     }
 }

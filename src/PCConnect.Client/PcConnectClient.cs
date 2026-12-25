@@ -487,6 +487,37 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
     public Task<ProfileResponse?> GetProfileAsync(CancellationToken ct = default) =>
         SendAsync<ProfileResponse>(HttpMethod.Get, "/v2/account/profile", null, true, ct);
 
+    // ── integrations (Google Calendar) ───────────────────────────────────────
+
+    public Task<GoogleCalendarStatusResponse?> GetGoogleCalendarStatusAsync(CancellationToken ct = default) =>
+        SendAsync<GoogleCalendarStatusResponse>(HttpMethod.Get, "/v2/integrations/google-calendar", null, true, ct);
+
+    public Task<GoogleCalendarConnectResponse?> ConnectGoogleCalendarAsync(
+        string clientKind = "desktop", CancellationToken ct = default) =>
+        SendAsync<GoogleCalendarConnectResponse>(
+            HttpMethod.Post,
+            "/v2/integrations/google-calendar/connect",
+            new GoogleCalendarConnectRequest(clientKind),
+            true,
+            ct);
+
+    public Task<GoogleCalendarStatusResponse?> UpdateGoogleCalendarAsync(
+        UpdateGoogleCalendarRequest request, CancellationToken ct = default) =>
+        SendAsync<GoogleCalendarStatusResponse>(
+            HttpMethod.Patch, "/v2/integrations/google-calendar", request, true, ct);
+
+    public Task<GoogleCalendarSyncResponse?> SyncGoogleCalendarAsync(CancellationToken ct = default) =>
+        SendAsync<GoogleCalendarSyncResponse>(
+            HttpMethod.Post, "/v2/integrations/google-calendar/sync", null, true, ct);
+
+    public Task DisconnectGoogleCalendarAsync(bool keepImportedReminders = false, CancellationToken ct = default)
+    {
+        var path = keepImportedReminders
+            ? "/v2/integrations/google-calendar?keepImportedReminders=true"
+            : "/v2/integrations/google-calendar";
+        return SendAsync<object>(HttpMethod.Delete, path, null, true, ct);
+    }
+
     // ── transport ────────────────────────────────────────────────────────────
 
     private async Task<T?> SendAsync<T>(

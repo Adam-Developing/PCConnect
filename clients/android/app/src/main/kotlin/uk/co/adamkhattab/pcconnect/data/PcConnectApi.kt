@@ -250,6 +250,29 @@ class PcConnectApi(
         delete("/v2/reminders/$reminderId/occurrences?occursAt=$encoded")
     }
 
+    // ── integrations (Google Calendar) ───────────────────────────────────────
+
+    suspend fun googleCalendarStatus(): GoogleCalendarStatus =
+        get("/v2/integrations/google-calendar")
+
+    suspend fun connectGoogleCalendar(clientKind: String = "mobile"): GoogleCalendarConnectResponse =
+        post("/v2/integrations/google-calendar/connect", GoogleCalendarConnectRequest(clientKind))
+
+    suspend fun updateGoogleCalendar(request: UpdateGoogleCalendarRequest): GoogleCalendarStatus =
+        patch("/v2/integrations/google-calendar", request)
+
+    suspend fun syncGoogleCalendar(): GoogleCalendarSyncResponse =
+        post("/v2/integrations/google-calendar/sync", Unit)
+
+    suspend fun disconnectGoogleCalendar(keepImportedReminders: Boolean = false) {
+        val path = if (keepImportedReminders) {
+            "/v2/integrations/google-calendar?keepImportedReminders=true"
+        } else {
+            "/v2/integrations/google-calendar"
+        }
+        delete(path)
+    }
+
     suspend fun deleteReminder(reminderId: String, entireSeries: Boolean = false) {
         val path = if (entireSeries) {
             "/v2/reminders/$reminderId?entireSeries=true"

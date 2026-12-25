@@ -38,8 +38,12 @@ public sealed class ReminderSnoozeService
     private readonly Func<TimeSpan, Action, IDisposable> _timerFactory;
     private readonly Dictionary<string, (ReminderSnoozeInfo Info, IDisposable Timer)> _snoozes = new(StringComparer.OrdinalIgnoreCase);
 
+    public bool IsBatchUpdating { get; private set; }
+
     public event Action<ReminderSnoozeInfo>? ReminderSnoozed;
+    public event Action<IReadOnlyList<ReminderSnoozeInfo>>? ReminderBatchSnoozed;
     public event Action<string>? ReminderUnsnoozed;
+    public event Action? ReminderBatchUnsnoozed;
     public event Action<ReminderSnoozeInfo>? ReminderSnoozeExpired;
     public event Action<IReadOnlyList<ReminderSnoozeInfo>>? ReminderBatchSnoozeExpired;
 
@@ -57,20 +61,61 @@ public sealed class ReminderSnoozeService
     public static string OccurrenceKey(string reminderId, DateTimeOffset dueAt) =>
         $"{reminderId}@{dueAt.ToUniversalTime().ToUnixTimeSeconds() / 60}";
 
-    public void ClearDismissed(string reminderId)
+    public void ClearDismissed(string reminderId) => ClearDismissedBatch([reminderId]);
+
+    public void ClearDismissedBatch(IEnumerable<string> reminderIds)
     {
         if (_settings is null || _settings.DismissedReminders.Count == 0)
         {
             return;
         }
 
+        var idSet = reminderIds as ISet<string> ?? reminderIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (idSet.Count == 0)
+        {
+            return;
+        }
+
         var remaining = _settings.DismissedReminders
-            .Where(id => !string.Equals(id, reminderId, StringComparison.OrdinalIgnoreCase))
+            .Where(id => !idSet.Contains(id))
             .ToList();
 
         if (remaining.Count != _settings.DismissedReminders.Count)
         {
             _settings.SaveDismissedReminders(remaining);
+        }
+    }
+
+    public void ClearAlertBatch(IReadOnlyList<(string ReminderId, DateTimeOffset DueAt)> items)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var removedAny = false;
+        IsBatchUpdating = true;
+        try
+        {
+            ClearDismissedBatch(items.Select(static i => i.ReminderId));
+            foreach (var (reminderId, dueAt) in items)
+            {
+                var key = OccurrenceKey(reminderId, dueAt);
+                if (_snoozes.Remove(key, out var entry))
+                {
+                    entry.Timer.Dispose();
+                    removedAny = true;
+                }
+            }
+        }
+        finally
+        {
+            IsBatchUpdating = false;
+        }
+
+        if (removedAny)
+        {
+            ReminderBatchUnsnoozed?.Invoke();
         }
     }
 
@@ -113,56 +158,67 @@ public sealed class ReminderSnoozeService
         var batchKeys = new List<string>(items.Count);
         var batchInfos = new List<ReminderSnoozeInfo>(items.Count);
 
-        foreach (var (reminderId, body, dueAt) in items)
+        IsBatchUpdating = true;
+        try
         {
-            ClearDismissed(reminderId);
-            CancelOccurrenceSnooze(reminderId, dueAt);
+            ClearDismissedBatch(items.Select(static i => i.ReminderId));
 
-            var key = OccurrenceKey(reminderId, dueAt);
-            var info = new ReminderSnoozeInfo(reminderId, body, dueAt, duration, now);
-            batchKeys.Add(key);
-            batchInfos.Add(info);
-        }
-
-        var sharedTimer = _timerFactory(duration, () =>
-        {
-            var expired = new List<ReminderSnoozeInfo>(batchKeys.Count);
-            var unsnoozedReminderIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var key in batchKeys)
+            foreach (var (reminderId, body, dueAt) in items)
             {
-                if (_snoozes.Remove(key, out var entry))
+                CancelOccurrenceSnooze(reminderId, dueAt);
+
+                var key = OccurrenceKey(reminderId, dueAt);
+                var info = new ReminderSnoozeInfo(reminderId, body, dueAt, duration, now);
+                batchKeys.Add(key);
+                batchInfos.Add(info);
+            }
+
+            var sharedTimer = _timerFactory(duration, () =>
+            {
+                var expired = new List<ReminderSnoozeInfo>(batchKeys.Count);
+                var unsnoozedReminderIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var key in batchKeys)
                 {
-                    expired.Add(entry.Info);
-                    unsnoozedReminderIds.Add(entry.Info.ReminderId);
+                    if (_snoozes.Remove(key, out var entry))
+                    {
+                        expired.Add(entry.Info);
+                        unsnoozedReminderIds.Add(entry.Info.ReminderId);
+                    }
                 }
+
+                foreach (var remId in unsnoozedReminderIds)
+                {
+                    ReminderUnsnoozed?.Invoke(remId);
+                }
+
+                if (expired.Count == 1)
+                {
+                    ReminderSnoozeExpired?.Invoke(expired[0]);
+                }
+                else if (expired.Count > 1)
+                {
+                    ReminderBatchSnoozeExpired?.Invoke(expired);
+                }
+            });
+
+            for (var i = 0; i < batchKeys.Count; i++)
+            {
+                var handle = new SharedBatchMemberTimer(batchKeys[i], batchKeys, _snoozes, sharedTimer);
+                _snoozes[batchKeys[i]] = (batchInfos[i], handle);
             }
 
-            foreach (var remId in unsnoozedReminderIds)
+            foreach (var info in batchInfos)
             {
-                ReminderUnsnoozed?.Invoke(remId);
+                ReminderSnoozed?.Invoke(info);
             }
-
-            if (expired.Count == 1)
-            {
-                ReminderSnoozeExpired?.Invoke(expired[0]);
-            }
-            else if (expired.Count > 1)
-            {
-                ReminderBatchSnoozeExpired?.Invoke(expired);
-            }
-        });
-
-        for (var i = 0; i < batchKeys.Count; i++)
+        }
+        finally
         {
-            var handle = new SharedBatchMemberTimer(batchKeys[i], batchKeys, _snoozes, sharedTimer);
-            _snoozes[batchKeys[i]] = (batchInfos[i], handle);
+            IsBatchUpdating = false;
         }
 
-        foreach (var info in batchInfos)
-        {
-            ReminderSnoozed?.Invoke(info);
-        }
+        ReminderBatchSnoozed?.Invoke(batchInfos);
     }
 
     public bool IsOccurrenceSnoozed(string reminderId, DateTimeOffset dueAt, [NotNullWhen(true)] out ReminderSnoozeInfo? info)
@@ -204,6 +260,27 @@ public sealed class ReminderSnoozeService
 
     public ReminderSnoozeInfo? GetSnooze(string reminderId) =>
         IsSnoozed(reminderId, out var info) ? info : null;
+
+    public IReadOnlyList<ReminderSnoozeInfo> GetSnoozesForReminder(string reminderId)
+    {
+        List<ReminderSnoozeInfo>? matches = null;
+        foreach (var entry in _snoozes.Values)
+        {
+            if (string.Equals(entry.Info.ReminderId, reminderId, StringComparison.OrdinalIgnoreCase))
+            {
+                matches ??= [];
+                matches.Add(entry.Info);
+            }
+        }
+
+        if (matches is null)
+        {
+            return [];
+        }
+
+        matches.Sort(static (a, b) => a.DueAt.CompareTo(b.DueAt));
+        return matches;
+    }
 
     public void CancelOccurrenceSnooze(string reminderId, DateTimeOffset dueAt)
     {

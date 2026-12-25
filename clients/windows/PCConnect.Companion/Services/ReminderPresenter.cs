@@ -52,6 +52,7 @@ public sealed class ReminderPresenter(
     private DispatcherTimer? _coalesceTimer;
     private ReminderWindow? _activeWindow;
     private bool _isStarted;
+    private bool _localEvalPending;
 
     /// <summary>
     /// Fired once the active reminder overlay has completely closed (and no
@@ -141,13 +142,13 @@ public sealed class ReminderPresenter(
         {
             PruneExternallyResolvedItems();
             RecordKnownReminderIds();
-            EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: false);
+            ScheduleEvaluateLocalDueReminders();
         });
 
         reminders.OccurrencesChanged += () => RunOnUi(() =>
         {
             PruneExternallyResolvedItems();
-            EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: false);
+            ScheduleEvaluateLocalDueReminders();
         });
 
         if (Application.Current?.Dispatcher is { } uiDispatcher)
@@ -306,6 +307,28 @@ public sealed class ReminderPresenter(
 
     public void EvaluateLocalDueReminders(DateTimeOffset nowUtc) =>
         EvaluateLocalDueReminders(nowUtc, immediate: false);
+
+    private void ScheduleEvaluateLocalDueReminders()
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null)
+        {
+            EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: false);
+            return;
+        }
+
+        if (_localEvalPending)
+        {
+            return;
+        }
+
+        _localEvalPending = true;
+        _ = dispatcher.InvokeAsync(() =>
+        {
+            _localEvalPending = false;
+            EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: false);
+        }, DispatcherPriority.Background);
+    }
 
     private void EvaluateLocalDueReminders(DateTimeOffset nowUtc, bool immediate)
     {
@@ -563,11 +586,7 @@ public sealed class ReminderPresenter(
             },
             onCompleteAll: async batch =>
             {
-                foreach (var item in batch)
-                {
-                    snoozeService.CancelOccurrenceSnooze(item.ReminderId, item.DueAt);
-                    snoozeService.ClearDismissed(item.ReminderId);
-                }
+                snoozeService.ClearAlertBatch(batch.Select(static i => (i.ReminderId, i.DueAt)).ToList());
 
                 await reminders.CompleteManyFromAlertAsync(
                     batch.Select(i => (i.ReminderId, i.DueAt)).ToList());

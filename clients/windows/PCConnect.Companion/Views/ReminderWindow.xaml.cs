@@ -9,7 +9,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using PCConnect.Companion.Services;
 
@@ -107,12 +107,11 @@ public sealed class AlertReminderRowItem : INotifyPropertyChanged
     public Visibility SnoozedVisibility => _snoozedFor.HasValue ? Visibility.Visible : Visibility.Collapsed;
 
     public string SnoozedLabel => _snoozedFor is { } d
-        ? $"Snoozed {ReminderSnoozeInfo.FormatDuration(d)}"
+        ? $"Snoozed for {ReminderSnoozeInfo.FormatDuration(d)}"
         : string.Empty;
 
-    public string SelectedSnoozeShortLabel => _selectedSnooze.TotalMinutes < 60
-        ? $"Snooze {(int)Math.Round(_selectedSnooze.TotalMinutes)}m"
-        : $"Snooze {(int)Math.Round(_selectedSnooze.TotalHours)}h";
+    public string SelectedSnoozeShortLabel =>
+        $"Snooze {ReminderSnoozeInfo.FormatDuration(_selectedSnooze)}";
 
     public DueAlertItem ToDueAlertItem() =>
         new(Key, ReminderId, Body, DueAt, IsRecurring, SnoozedFor);
@@ -133,10 +132,10 @@ public partial class ReminderWindow : Window
     private readonly string _pcName;
     private readonly bool _use24HourClock;
 
-    private Brush _foregroundBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F8FAFC"));
-    private Brush _rowSurfaceBrush = new SolidColorBrush(Color.FromArgb(0x16, 0xF8, 0xFA, 0xFC));
-    private Brush _rowBorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, 0xF8, 0xFA, 0xFC));
-    private Brush _rowControlBorderBrush = new SolidColorBrush(Color.FromArgb(0x52, 0xF8, 0xFA, 0xFC));
+    private Brush _foregroundBrush = CreateFrozenBrush((Color)ColorConverter.ConvertFromString("#F8FAFC"));
+    private Brush _rowSurfaceBrush = CreateFrozenBrush(Color.FromArgb(0x16, 0xF8, 0xFA, 0xFC));
+    private Brush _rowBorderBrush = CreateFrozenBrush(Color.FromArgb(0x2E, 0xF8, 0xFA, 0xFC));
+    private Brush _rowControlBorderBrush = CreateFrozenBrush(Color.FromArgb(0x52, 0xF8, 0xFA, 0xFC));
 
     private TimeSpan _selectedSnooze = TimeSpan.FromMinutes(10);
     private TimeSpan _selectedBatchSnooze = TimeSpan.FromMinutes(10);
@@ -144,6 +143,18 @@ public partial class ReminderWindow : Window
     private bool _isClosing;
     private bool _isClosed;
     private bool _inBoundsSync;
+    private Win32Rect? _appliedMonitorRect;
+    private ScrollViewer? _batchScrollViewer;
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(string hex) =>
+        CreateFrozenBrush((Color)ColorConverter.ConvertFromString(hex));
 
     public bool IsClosing => _isClosing;
     public bool IsClosed => _isClosed;
@@ -216,36 +227,7 @@ public partial class ReminderWindow : Window
 
         AddOrUpdateItems(initialItems);
 
-        Loaded += (_, _) =>
-        {
-            ApplyFullScreenBounds(activate: true);
-
-            var fadeAnimation = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            RootGrid.BeginAnimation(UIElement.OpacityProperty, fadeAnimation);
-
-            var scaleAnimation = new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(200))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            scaleAnimation.Completed += (_, _) =>
-            {
-                if (!_isClosing)
-                {
-                    // Detach active animation clocks so text and controls render crisp
-                    RootGrid.BeginAnimation(UIElement.OpacityProperty, null);
-                    CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                    CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                    RootGrid.Opacity = 1.0;
-                    CardScale.ScaleX = 1.0;
-                    CardScale.ScaleY = 1.0;
-                }
-            };
-            CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnimation);
-            CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnimation);
-        };
+        Loaded += (_, _) => ApplyFullScreenBounds(activate: true);
 
         // Escape marks a single reminder as completed; disabled in Multi-Reminder
         // List Mode so an accidental Esc never marks multiple missed tasks done.
@@ -346,10 +328,24 @@ public partial class ReminderWindow : Window
             var pixelHeight = Math.Max(1, rc.Bottom - rc.Top);
             var hwnd = new WindowInteropHelper(this).Handle;
 
-            if (hwnd != IntPtr.Zero)
+            var boundsChanged = _appliedMonitorRect is not { } applied ||
+                applied.Left != rc.Left ||
+                applied.Top != rc.Top ||
+                applied.Right != rc.Right ||
+                applied.Bottom != rc.Bottom;
+
+            if (!boundsChanged)
             {
-                var flags = activate ? SwpShowWindow : (SwpNoActivate | SwpNoOwnerZOrder);
-                SetWindowPos(hwnd, HwndTopmost, rc.Left, rc.Top, pixelWidth, pixelHeight, flags);
+                if (hwnd != IntPtr.Zero)
+                {
+                    var flags = SwpNoMove | SwpNoSize | (activate ? SwpShowWindow : (SwpNoActivate | SwpNoOwnerZOrder));
+                    SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, flags);
+                    if (activate)
+                    {
+                        Activate();
+                    }
+                }
+                return;
             }
 
             var transform = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
@@ -360,10 +356,12 @@ public partial class ReminderWindow : Window
             Top = topLeftDip.Y;
             Width = Math.Max(1, bottomRightDip.X - topLeftDip.X);
             Height = Math.Max(1, bottomRightDip.Y - topLeftDip.Y);
+            _appliedMonitorRect = rc;
 
             if (hwnd != IntPtr.Zero)
             {
-                SetWindowPos(hwnd, HwndTopmost, rc.Left, rc.Top, pixelWidth, pixelHeight, SwpNoActivate | SwpNoOwnerZOrder);
+                var flags = activate ? SwpShowWindow : (SwpNoActivate | SwpNoOwnerZOrder);
+                SetWindowPos(hwnd, HwndTopmost, rc.Left, rc.Top, pixelWidth, pixelHeight, flags);
                 if (activate)
                 {
                     Activate();
@@ -486,7 +484,7 @@ public partial class ReminderWindow : Window
         _items.Remove(match);
         if (_items.Count == 0)
         {
-            AnimateAndClose();
+            DismissAndClose();
             return;
         }
 
@@ -541,33 +539,24 @@ public partial class ReminderWindow : Window
             BatchTitleText.Text = count == 1
                 ? "1 reminder remaining"
                 : $"You have {count} due reminders";
-
-            if (promotedToBatch)
-            {
-                var fadeIn = new DoubleAnimation(0.45, 1.0, TimeSpan.FromMilliseconds(160))
-                {
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                };
-                fadeIn.Completed += (_, _) =>
-                {
-                    BatchModePanel.BeginAnimation(UIElement.OpacityProperty, null);
-                    BatchModePanel.Opacity = 1.0;
-                };
-                BatchModePanel.BeginAnimation(UIElement.OpacityProperty, fadeIn);
-            }
         }
     }
 
     private void ApplyThemeColours(string background, string foreground)
     {
-        TryApplyColor(background, color => Card.Background = new SolidColorBrush(color));
+        TryApplyColor(background, color =>
+        {
+            var bg = CreateFrozenBrush(color);
+            Card.Background = bg;
+            CardShadow.Background = bg;
+        });
         TryApplyColor(foreground, color =>
         {
-            var fg = new SolidColorBrush(color);
+            var fg = CreateFrozenBrush(color);
             _foregroundBrush = fg;
-            _rowSurfaceBrush = new SolidColorBrush(Color.FromArgb(0x14, color.R, color.G, color.B));
-            _rowBorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, color.R, color.G, color.B));
-            _rowControlBorderBrush = new SolidColorBrush(Color.FromArgb(0x52, color.R, color.G, color.B));
+            _rowSurfaceBrush = CreateFrozenBrush(Color.FromArgb(0x14, color.R, color.G, color.B));
+            _rowBorderBrush = CreateFrozenBrush(Color.FromArgb(0x2E, color.R, color.G, color.B));
+            _rowControlBorderBrush = CreateFrozenBrush(Color.FromArgb(0x52, color.R, color.G, color.B));
 
             BodyText.Foreground = fg;
             TimeText.Foreground = fg;
@@ -617,6 +606,37 @@ public partial class ReminderWindow : Window
         }
     }
 
+    private ScrollViewer? GetBatchScrollViewer()
+    {
+        if (_batchScrollViewer is not null)
+        {
+            return _batchScrollViewer;
+        }
+
+        _batchScrollViewer = FindVisualDescendant<ScrollViewer>(BatchItemsControl);
+        return _batchScrollViewer;
+    }
+
+    private static T? FindVisualDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            if (FindVisualDescendant<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+
+        return null;
+    }
+
     private void OnWindowPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (e.Handled || e.Delta == 0)
@@ -624,8 +644,8 @@ public partial class ReminderWindow : Window
             return;
         }
 
-        var activeScroller = _isBatchMode ? BatchListScrollViewer : BodyScrollViewer;
-        if (activeScroller.Visibility != Visibility.Visible || activeScroller.ScrollableHeight <= 0.5)
+        var activeScroller = _isBatchMode ? GetBatchScrollViewer() : BodyScrollViewer;
+        if (activeScroller is null || activeScroller.Visibility != Visibility.Visible || activeScroller.ScrollableHeight <= 0.5)
         {
             return;
         }
@@ -636,27 +656,42 @@ public partial class ReminderWindow : Window
         e.Handled = true;
     }
 
-    private void AnimateAndClose()
+    private void DismissAndClose(Action? postCloseAction = null)
     {
         if (_isClosing) return;
         _isClosing = true;
 
-        var fadeAnimation = new DoubleAnimation(RootGrid.Opacity, 0, TimeSpan.FromMilliseconds(140))
+        Hide();
+        _ = Dispatcher.InvokeAsync(() =>
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
-        var scaleAnimation = new DoubleAnimation(CardScale.ScaleX, 0.96, TimeSpan.FromMilliseconds(140))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
-        fadeAnimation.Completed += (_, _) => Close();
+            if (!_isClosed)
+            {
+                Close();
+            }
 
-        RootGrid.BeginAnimation(UIElement.OpacityProperty, fadeAnimation);
-        CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnimation);
-        CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnimation);
+            postCloseAction?.Invoke();
+        }, DispatcherPriority.Background);
     }
 
-    // ── Single-Reminder Actions (execute state updates immediately on click) ──
+    private static void FireAndForget(Func<Task>? action)
+    {
+        if (action is null)
+        {
+            return;
+        }
+
+        var task = action();
+        if (!task.IsCompletedSuccessfully)
+        {
+            _ = task.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+    }
+
+    // ── Single-Reminder Actions (hide overlay immediately before running work) ──
 
     private void OnCompleted(object sender, RoutedEventArgs e)
     {
@@ -667,12 +702,7 @@ public partial class ReminderWindow : Window
 
         var single = _items[0].ToDueAlertItem();
         _items.Clear();
-        if (_onCompleteOne is not null)
-        {
-            _ = _onCompleteOne(single);
-        }
-
-        AnimateAndClose();
+        DismissAndClose(() => FireAndForget(() => _onCompleteOne?.Invoke(single) ?? Task.CompletedTask));
     }
 
     private void OnSnoozeDefault(object sender, RoutedEventArgs e)
@@ -683,9 +713,9 @@ public partial class ReminderWindow : Window
         SnoozeDropdownButton.IsEnabled = false;
 
         var single = _items[0].ToDueAlertItem();
+        var duration = _selectedSnooze;
         _items.Clear();
-        _onSnoozeOne?.Invoke(single, _selectedSnooze);
-        AnimateAndClose();
+        DismissAndClose(() => _onSnoozeOne?.Invoke(single, duration));
     }
 
     private void OnSnoozeDropdownClick(object sender, RoutedEventArgs e)
@@ -714,8 +744,7 @@ public partial class ReminderWindow : Window
 
         var single = _items[0].ToDueAlertItem();
         _items.Clear();
-        _onSnoozeOne?.Invoke(single, duration);
-        AnimateAndClose();
+        DismissAndClose(() => _onSnoozeOne?.Invoke(single, duration));
     }
 
     // ── Multi-Reminder Bulk Actions ──────────────────────────────────────────
@@ -729,12 +758,7 @@ public partial class ReminderWindow : Window
 
         var snapshot = _items.Select(i => i.ToDueAlertItem()).ToList();
         _items.Clear();
-        if (_onCompleteAll is not null)
-        {
-            _ = _onCompleteAll(snapshot);
-        }
-
-        AnimateAndClose();
+        DismissAndClose(() => FireAndForget(() => _onCompleteAll?.Invoke(snapshot) ?? Task.CompletedTask));
     }
 
     private void OnSnoozeAllDefault(object sender, RoutedEventArgs e) =>
@@ -781,8 +805,7 @@ public partial class ReminderWindow : Window
 
         var snapshot = _items.Select(i => i.ToDueAlertItem()).ToList();
         _items.Clear();
-        _onSnoozeAll?.Invoke(snapshot, duration);
-        AnimateAndClose();
+        DismissAndClose(() => _onSnoozeAll?.Invoke(snapshot, duration));
     }
 
     // ── Multi-Reminder Per-Row Actions ───────────────────────────────────────
@@ -797,18 +820,16 @@ public partial class ReminderWindow : Window
         var alert = row.ToDueAlertItem();
         _items.Remove(row);
 
-        if (_onCompleteOne is not null)
-        {
-            _ = _onCompleteOne(alert);
-        }
-
         if (_items.Count == 0)
         {
-            AnimateAndClose();
+            DismissAndClose(() => FireAndForget(() => _onCompleteOne?.Invoke(alert) ?? Task.CompletedTask));
             return;
         }
 
         RefreshModeLayout(promotedToBatch: false);
+        _ = Dispatcher.InvokeAsync(
+            () => FireAndForget(() => _onCompleteOne?.Invoke(alert) ?? Task.CompletedTask),
+            DispatcherPriority.Background);
     }
 
     private void OnSnoozeRowDefaultClick(object sender, RoutedEventArgs e)
@@ -832,9 +853,9 @@ public partial class ReminderWindow : Window
         {
             PlacementTarget = btn,
             Placement = PlacementMode.Bottom,
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1E293B")),
-            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F8FAFC")),
-            BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#334155")),
+            Background = CreateFrozenBrush("#1E293B"),
+            Foreground = CreateFrozenBrush("#F8FAFC"),
+            BorderBrush = CreateFrozenBrush("#334155"),
             BorderThickness = new Thickness(1)
         };
 
@@ -862,21 +883,25 @@ public partial class ReminderWindow : Window
     {
         var alert = row.ToDueAlertItem();
         _items.Remove(row);
-        _onSnoozeOne?.Invoke(alert, duration);
 
         if (_items.Count == 0)
         {
-            AnimateAndClose();
+            DismissAndClose(() => _onSnoozeOne?.Invoke(alert, duration));
             return;
         }
 
         RefreshModeLayout(promotedToBatch: false);
+        _ = Dispatcher.InvokeAsync(
+            () => _onSnoozeOne?.Invoke(alert, duration),
+            DispatcherPriority.Background);
     }
 
     // ── Win32 Monitor & Topmost Full-Screen Bounds ───────────────────────────
 
     private const uint MonitorDefaultToPrimary = 0x00000001;
     private const uint MonitorDefaultToNearest = 0x00000002;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpShowWindow = 0x0040;
     private const uint SwpNoOwnerZOrder = 0x0200;

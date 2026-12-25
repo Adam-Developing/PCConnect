@@ -122,7 +122,7 @@ public sealed class CompanionSettings
         {
             if (_state.HideRecurring != value)
             {
-                Update(_state with { HideRecurring = value });
+                _state = _state with { HideRecurring = value };
                 RecurringFilterChanged?.Invoke();
             }
         }
@@ -167,9 +167,14 @@ public sealed class CompanionSettings
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToArray(),
                     Use24HourClock = loaded.Use24HourClock,
-                    HideRecurring = loaded.HideRecurring,
+                    HideRecurring = false,
                     HasCompletedFirstOpen = loaded.HasCompletedFirstOpen || !string.IsNullOrWhiteSpace(loaded.ThisDeviceId),
                 };
+
+                if (loaded.HideRecurring)
+                {
+                    Persist(_state);
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -186,8 +191,17 @@ public sealed class CompanionSettings
 
     private void Update(State next)
     {
-        _state = next;
+        if (StateEquals(_state, next))
+        {
+            return;
+        }
 
+        _state = next;
+        Persist(_state);
+    }
+
+    private void Persist(State state)
+    {
         try
         {
             var dir = System.IO.Path.GetDirectoryName(_filePath);
@@ -195,12 +209,51 @@ public sealed class CompanionSettings
             {
                 Directory.CreateDirectory(dir);
             }
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(_state, Json));
+
+            var persisted = state with { HideRecurring = false };
+            File.WriteAllText(_filePath, JsonSerializer.Serialize(persisted, Json));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             logger.LogWarning(ex, "Could not write {Path}", _filePath);
         }
+    }
+
+    private static bool StateEquals(State a, State b) =>
+        string.Equals(a.ReminderBackground, b.ReminderBackground, StringComparison.Ordinal) &&
+        string.Equals(a.ReminderForeground, b.ReminderForeground, StringComparison.Ordinal) &&
+        string.Equals(a.PcName, b.PcName, StringComparison.Ordinal) &&
+        a.PcNameNeedsSync == b.PcNameNeedsSync &&
+        a.AllowedCommandsNeedSync == b.AllowedCommandsNeedSync &&
+        a.PasswordRequiredCommandsNeedSync == b.PasswordRequiredCommandsNeedSync &&
+        string.Equals(a.ThisDeviceId, b.ThisDeviceId, StringComparison.Ordinal) &&
+        a.Use24HourClock == b.Use24HourClock &&
+        a.HasCompletedFirstOpen == b.HasCompletedFirstOpen &&
+        ArraysEqual(a.AllowedCommands, b.AllowedCommands, StringComparer.Ordinal) &&
+        ArraysEqual(a.PasswordRequiredCommands, b.PasswordRequiredCommands, StringComparer.Ordinal) &&
+        ArraysEqual(a.DismissedReminders, b.DismissedReminders, StringComparer.OrdinalIgnoreCase);
+
+    private static bool ArraysEqual(string[]? a, string[]? b, StringComparer comparer)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a is null || b is null || a.Length != b.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Length; i++)
+        {
+            if (!comparer.Equals(a[i], b[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private sealed record State

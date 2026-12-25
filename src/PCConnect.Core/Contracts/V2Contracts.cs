@@ -242,6 +242,43 @@ public sealed record UpdateReminderOccurrenceRequest(
     string? CustomBody = null,
     bool? ClearCustomBody = false);
 
+// ── integrations (Google Calendar) ───────────────────────────────────────────
+
+public sealed record GoogleCalendarItemResponse(
+    string Id,
+    string Summary,
+    string? TimeZone,
+    bool IsPrimary,
+    bool IsSelected);
+
+public sealed record GoogleCalendarStatusResponse(
+    bool IsConfigured,
+    bool IsConnected,
+    string? GoogleEmail,
+    bool SyncEnabled,
+    DateTimeOffset? ConnectedAt,
+    DateTimeOffset? LastSyncedAt,
+    string? LastSyncError,
+    int ImportedReminderCount,
+    IReadOnlyList<GoogleCalendarItemResponse> Calendars);
+
+public sealed record GoogleCalendarConnectRequest(string ClientKind = "web");
+
+public sealed record GoogleCalendarConnectResponse(
+    string AuthorizationUrl,
+    int ExpiresInSeconds);
+
+public sealed record UpdateGoogleCalendarRequest(
+    bool? SyncEnabled = null,
+    IReadOnlyList<string>? SelectedCalendarIds = null);
+
+public sealed record GoogleCalendarSyncResponse(
+    int Created,
+    int Updated,
+    int Removed,
+    DateTimeOffset SyncedAt,
+    GoogleCalendarStatusResponse Status);
+
 // ── account ──────────────────────────────────────────────────────────────────
 
 public sealed record ProfileResponse(
