@@ -22,51 +22,92 @@ public sealed class DpapiTokenStore(ILogger<DpapiTokenStore> logger, string? pat
     private readonly string _path = path ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PCConnect", "session.bin");
+    private readonly SemaphoreSlim _cacheLock = new(1, 1);
+    private StoredTokens? _cached;
+    private bool _hasCached;
 
     public async Task<StoredTokens?> ReadAsync(CancellationToken ct = default)
     {
-        if (!File.Exists(_path))
-        {
-            return null;
-        }
-
+        await _cacheLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var protectedBytes = await File.ReadAllBytesAsync(_path, ct);
-            var plain = ProtectedData.Unprotect(protectedBytes, Entropy, DataProtectionScope.CurrentUser);
-            return JsonSerializer.Deserialize<StoredTokens>(plain);
+            if (_hasCached)
+            {
+                return _cached;
+            }
+
+            if (!File.Exists(_path))
+            {
+                _cached = null;
+                _hasCached = true;
+                return null;
+            }
+
+            try
+            {
+                var protectedBytes = await File.ReadAllBytesAsync(_path, ct).ConfigureAwait(false);
+                var plain = ProtectedData.Unprotect(protectedBytes, Entropy, DataProtectionScope.CurrentUser);
+                _cached = JsonSerializer.Deserialize<StoredTokens>(plain);
+                _hasCached = true;
+                return _cached;
+            }
+            catch (Exception ex) when (ex is CryptographicException or JsonException or IOException)
+            {
+                // An unreadable session is a signed-out session, not a crash.
+                logger.LogWarning(ex, "The stored session could not be read; signing out");
+                _cached = null;
+                _hasCached = true;
+                return null;
+            }
         }
-        catch (Exception ex) when (ex is CryptographicException or JsonException or IOException)
+        finally
         {
-            // An unreadable session is a signed-out session, not a crash.
-            logger.LogWarning(ex, "The stored session could not be read; signing out");
-            return null;
+            _cacheLock.Release();
         }
     }
 
     public async Task WriteAsync(StoredTokens tokens, CancellationToken ct = default)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-
-        var plain = JsonSerializer.SerializeToUtf8Bytes(tokens);
+        await _cacheLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var protectedBytes = ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser);
-            await File.WriteAllBytesAsync(_path, protectedBytes, ct);
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+
+            var plain = JsonSerializer.SerializeToUtf8Bytes(tokens);
+            try
+            {
+                var protectedBytes = ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser);
+                await File.WriteAllBytesAsync(_path, protectedBytes, ct).ConfigureAwait(false);
+                _cached = tokens;
+                _hasCached = true;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(plain);
+            _cacheLock.Release();
         }
     }
 
-    public Task ClearAsync(CancellationToken ct = default)
+    public async Task ClearAsync(CancellationToken ct = default)
     {
-        if (File.Exists(_path))
+        await _cacheLock.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            File.Delete(_path);
-        }
+            _cached = null;
+            _hasCached = true;
 
-        return Task.CompletedTask;
+            if (File.Exists(_path))
+            {
+                File.Delete(_path);
+            }
+        }
+        finally
+        {
+            _cacheLock.Release();
+        }
     }
 }

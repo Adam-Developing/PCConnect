@@ -47,8 +47,13 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
-    /** A command whose target PC requires the person to confirm it. */
-data class PendingCommand(val deviceId: String, val deviceName: String, val type: String)
+/** A command whose target PC requires the person to confirm it. */
+data class PendingCommand(
+    val deviceId: String,
+    val deviceName: String,
+    val type: String,
+    val requestId: Long = 0L,
+)
 
 data class AppState(
     val isSignedIn: Boolean = false,
@@ -105,6 +110,7 @@ class AppViewModel(
     private val inFlightFullDeletes: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     private var pendingUndo: PendingReminderUndo? = null
     private var nextMessageId: Long = 1L
+    private var nextPendingCommandId: Long = 1L
     private var nextLockSessionId: Long = 1L
 
     val realtime = RealtimeClient(api, viewModelScope)
@@ -488,6 +494,17 @@ class AppViewModel(
         }
     }
 
+    fun refreshDevicesQuietly() {
+        if (!_state.value.isSignedIn || _state.value.isAppLocked) return
+        viewModelScope.launch {
+            val fresh = runCatching { api.devices() }.getOrNull() ?: return@launch
+            offlineStore?.saveDevices(fresh)
+            _state.update { current ->
+                if (current.devices == fresh) current else current.copy(devices = fresh)
+            }
+        }
+    }
+
     fun renameDevice(deviceId: String, displayName: String) = launchWithMessage {
         val trimmed = displayName.trim()
         if (trimmed.isEmpty()) return@launchWithMessage
@@ -522,7 +539,12 @@ class AppViewModel(
         if (CommandPolicy.isCommandProtected(device, type, _state.value.mobileProtectedCommands)) {
             _state.update {
                 it.copy(
-                    pendingCommand = PendingCommand(deviceId, device.displayName, type),
+                    pendingCommand = PendingCommand(
+                        deviceId = deviceId,
+                        deviceName = device.displayName,
+                        type = type,
+                        requestId = nextPendingCommandId++,
+                    ),
                     stepUpError = null,
                 )
             }
@@ -547,11 +569,30 @@ class AppViewModel(
                 val challenge = api.beginStepUp()
                 val token = api.verifyStepUpWithBiometric(challenge.challengeId)
 
-                _state.update { it.copy(pendingCommand = null) }
                 sendCommandNow(pending.deviceId, pending.type, token.stepUpToken)
             } catch (failure: ApiException) {
                 AppLog.w(TAG, "${failure.code} (${failure.statusCode}): ${failure.message}")
-                _state.update { it.copy(stepUpError = failure.message) }
+                if (failure.code == ErrorCodes.STEP_UP_INVALID || failure.isStepUpRequired) {
+                    _state.update {
+                        it.copy(
+                            pendingCommand = pending,
+                            stepUpError = if (failure.isStepUpRequired) {
+                                "Please confirm to continue."
+                            } else {
+                                failure.message
+                            },
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            pendingCommand = null,
+                            stepUpError = null,
+                            message = failure.message,
+                            messageId = nextMessageId++,
+                        )
+                    }
+                }
             } finally {
                 _state.update { it.copy(isLoading = false) }
             }
@@ -578,16 +619,31 @@ class AppViewModel(
                 val token = api.verifyStepUp(challenge.challengeId, password)
                 runCatching { tokens.saveOfflinePasswordVerifier(password) }
 
-                _state.update { it.copy(pendingCommand = null) }
                 sendCommandNow(pending.deviceId, pending.type, token.stepUpToken)
             } catch (failure: ApiException) {
                 AppLog.w(TAG, "${failure.code} (${failure.statusCode}): ${failure.message}")
 
-                if (failure.code == ErrorCodes.STEP_UP_INVALID) {
+                if (failure.code == ErrorCodes.STEP_UP_INVALID || failure.isStepUpRequired) {
                     // Still pending: the person can correct the typo in place.
-                    _state.update { it.copy(stepUpError = failure.message) }
+                    _state.update {
+                        it.copy(
+                            pendingCommand = pending,
+                            stepUpError = if (failure.isStepUpRequired) {
+                                "Please confirm to continue."
+                            } else {
+                                failure.message
+                            },
+                        )
+                    }
                 } else {
-                    _state.update { it.copy(pendingCommand = null, message = failure.message) }
+                    _state.update {
+                        it.copy(
+                            pendingCommand = null,
+                            stepUpError = null,
+                            message = failure.message,
+                            messageId = nextMessageId++,
+                        )
+                    }
                 }
             } finally {
                 _state.update { it.copy(isLoading = false) }
@@ -597,12 +653,41 @@ class AppViewModel(
 
     private suspend fun sendCommandNow(deviceId: String, type: String, stepUpToken: String?) {
         val targetName = device(deviceId)?.displayName ?: "that PC"
-        val command = api.issueCommand(deviceId, type, stepUpToken)
+        val command = try {
+            api.issueCommand(deviceId, type, stepUpToken)
+        } catch (failure: ApiException) {
+            if (shouldEscalateCommandToStepUp(failure, stepUpToken)) {
+                AppLog.i(TAG, "Server requires step-up for $type on $targetName; opening challenge")
+                _state.update {
+                    it.copy(
+                        pendingCommand = PendingCommand(
+                            deviceId = deviceId,
+                            deviceName = targetName,
+                            type = type,
+                            requestId = nextPendingCommandId++,
+                        ),
+                        stepUpError = null,
+                        message = null,
+                        canUndo = false,
+                    )
+                }
+                refreshDevicesQuietly()
+                return
+            }
+            if (failure.code == ErrorCodes.COMMAND_TYPE_NOT_ALLOWED) {
+                refreshDevicesQuietly()
+            }
+            throw failure
+        }
 
         emitMessage(
             text = "${CommandTypes.label(type)} sent to $targetName.",
         ) { state ->
-            state.copy(commands = listOf(command) + state.commands)
+            state.copy(
+                pendingCommand = null,
+                stepUpError = null,
+                commands = listOf(command) + state.commands,
+            )
         }
         syncAfterAction()
     }
@@ -1978,17 +2063,18 @@ class AppViewModel(
             return sortOccurrencesOldestToNewest(list)
         }
 
-        /** "Yesterday 23:10" or "Yesterday 11:10 pm" for a log line; time only when today. */
+        /** "Today 15:32", "Yesterday 23:10", or "Wed 23 Dec 01:16" for a log line. */
         fun formatLogTime(
             value: String,
             is24Hour: Boolean = true,
             zone: ZoneId = ZoneId.systemDefault(),
             locale: Locale = Locale.getDefault(),
+            today: LocalDate = LocalDate.now(zone),
         ): String {
             val moment = zoned(value, zone) ?: return value
-            val day = describeDay(moment.toLocalDate())
+            val day = describeDay(moment.toLocalDate(), today)
             val time = formatLocalTime(moment.toLocalTime(), is24Hour, locale)
-            return if (day == "Today") time else "$day $time"
+            return "$day $time"
         }
 
         fun isToday(value: String, zone: ZoneId = ZoneId.systemDefault()): Boolean =
@@ -1996,6 +2082,9 @@ class AppViewModel(
 
         fun isPast(value: String): Boolean =
             parseInstantOrNull(value)?.isBefore(Instant.now()) ?: false
+
+        internal fun shouldEscalateCommandToStepUp(failure: ApiException, attemptedToken: String?): Boolean =
+            attemptedToken == null && failure.isStepUpRequired
 
         fun defaultReminderTime(now: LocalDateTime = LocalDateTime.now()): LocalTime =
             now.plusHours(1).toLocalTime().withSecond(0).withNano(0).withMinute(0)

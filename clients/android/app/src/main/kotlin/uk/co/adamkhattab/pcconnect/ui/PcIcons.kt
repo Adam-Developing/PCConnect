@@ -39,6 +39,7 @@ object PcIcons {
     @DrawableRes val ExpandLess = R.drawable.ic_expand_less_24
     @DrawableRes val ExpandMore = R.drawable.ic_expand_more_24
     @DrawableRes val Fingerprint = R.drawable.ic_fingerprint_24
+    @DrawableRes val GoogleCalendar = R.drawable.ic_google_calendar_24
     @DrawableRes val History = R.drawable.ic_history_24
     @DrawableRes val Info = R.drawable.ic_info_24
     @DrawableRes val IosShare = R.drawable.ic_ios_share_24

@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -274,14 +275,14 @@ private fun GoogleCalendarCard(
                     Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(if (isConnected) PcColors.OnlineBg else PcColors.PrimaryTint),
+                        .background(PcColors.Track),
                     contentAlignment = Alignment.Center,
                 ) {
                     PcIcon(
-                        PcIcons.CalendarToday,
+                        PcIcons.GoogleCalendar,
                         contentDescription = null,
-                        size = 20.dp,
-                        tint = if (isConnected) PcColors.OnlineInk else PcColors.Primary,
+                        size = 22.dp,
+                        tint = Color.Unspecified,
                     )
                 }
 

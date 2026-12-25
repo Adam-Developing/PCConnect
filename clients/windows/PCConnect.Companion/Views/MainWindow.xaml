@@ -2441,9 +2441,9 @@
                 <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,14">
                   <StackPanel>
                     <DockPanel LastChildFill="True">
-                      <Path Data="{StaticResource Icon.CalendarToday}" Fill="{StaticResource Primary}"
-                            Width="20" Height="20" Stretch="Uniform" DockPanel.Dock="Left"
-                            VerticalAlignment="Center" Margin="0,0,10,0" />
+                      <Image Source="{StaticResource Icon.GoogleCalendar}"
+                             Width="20" Height="20" DockPanel.Dock="Left"
+                             VerticalAlignment="Center" Margin="0,0,10,0" />
                       <Border DockPanel.Dock="Right" VerticalAlignment="Center">
                         <Border.Style>
                           <Style TargetType="Border" BasedOn="{StaticResource Pill}">

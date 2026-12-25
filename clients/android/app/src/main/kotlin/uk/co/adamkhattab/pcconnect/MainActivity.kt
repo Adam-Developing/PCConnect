@@ -87,6 +87,13 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!isBiometricPromptActive) {
+            viewModel.refreshDevicesQuietly()
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations && !isBiometricPromptActive) {

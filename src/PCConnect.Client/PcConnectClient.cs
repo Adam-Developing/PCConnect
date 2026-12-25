@@ -62,6 +62,26 @@ public sealed class PcConnectClientOptions
 }
 
 /// <summary>
+/// Shared HTTP/2 connection configuration so idle desktop clients keep a warm
+/// TLS session open to the backend instead of paying a cold handshake after
+/// every brief pause.
+/// </summary>
+public static class PcConnectHttpHandler
+{
+    public static SocketsHttpHandler Create() => new()
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(10),
+        KeepAlivePingPolicy = HttpKeepAlivePingPolicy.Always,
+        KeepAlivePingDelay = TimeSpan.FromSeconds(25),
+        KeepAlivePingTimeout = TimeSpan.FromSeconds(10),
+        EnableMultipleHttp2Connections = true,
+        AutomaticDecompression = DecompressionMethods.All,
+        ConnectTimeout = TimeSpan.FromSeconds(5),
+    };
+}
+
+/// <summary>
 /// The .NET client for the v2 API, shared by the Windows agent, the WPF
 /// companion and the integration tests.
 ///
@@ -352,7 +372,8 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
     public Task<StepUpTokenResponse?> VerifyStepUpWithPasswordAsync(
         string challengeId, string password, CancellationToken ct = default) =>
         SendAsync<StepUpTokenResponse>(HttpMethod.Post, "/v2/auth/step-up/verify",
-            new StepUpVerifyRequest(challengeId, "password", password), true, ct);
+            new StepUpVerifyRequest(challengeId, "password", password), true, ct,
+            retryOnUnauthorized: false);
 
     public Task<CommandResponse?> IssueCommandAsync(IssueCommandRequest request, CancellationToken ct = default) =>
         SendAsync<CommandResponse>(HttpMethod.Post, "/v2/commands", request, true, ct);
@@ -521,7 +542,8 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
     // ── transport ────────────────────────────────────────────────────────────
 
     private async Task<T?> SendAsync<T>(
-        HttpMethod method, string path, object? body, bool authenticated, CancellationToken ct)
+        HttpMethod method, string path, object? body, bool authenticated, CancellationToken ct,
+        bool retryOnUnauthorized = true)
     {
         // Capture the token that will actually be sent so the 401 branch can
         // tell whether a concurrent caller has already refreshed it.
@@ -536,7 +558,7 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
         // one refreshes and writes a new _accessToken; the second's CAS is a
         // no-op, and GetAccessTokenAsync's inner double-check returns the token
         // the first caller already obtained — no second refresh, no reuse.
-        if (response.StatusCode == HttpStatusCode.Unauthorized && authenticated)
+        if (response.StatusCode == HttpStatusCode.Unauthorized && authenticated && retryOnUnauthorized)
         {
             response.Dispose();
 

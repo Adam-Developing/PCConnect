@@ -74,6 +74,20 @@ public sealed class PcConnectRealtimeClient(
             ServerClockOffset = discovery.ServerTime - DateTimeOffset.UtcNow;
         }
 
+        if (_connection is not null)
+        {
+            var old = _connection;
+            _connection = null;
+            try
+            {
+                await old.DisposeAsync();
+            }
+            catch
+            {
+                // Best-effort cleanup before replacing the connection
+            }
+        }
+
         _connection = new HubConnectionBuilder()
             .WithUrl(url, transport => transport.AccessTokenProvider = async () => await api.GetAccessTokenAsync(ct))
             // Randomised delays, for the same reason the poll interval has
@@ -178,7 +192,19 @@ public sealed class PcConnectRealtimeClient(
 
             // A poll that worked means the network is back even if the socket is
             // not; try to reconnect promptly rather than continuing to back off.
-            if (_connection is { State: HubConnectionState.Disconnected })
+            if (_connection is null)
+            {
+                try
+                {
+                    await StartAsync(ct);
+                    return _policy.Reset();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogDebug(ex, "Realtime initial connect attempt failed");
+                }
+            }
+            else if (_connection is { State: HubConnectionState.Disconnected })
             {
                 try
                 {
@@ -311,7 +337,9 @@ public sealed class PcConnectRealtimeClient(
     {
         if (_connection is not null)
         {
-            await _connection.DisposeAsync();
+            var conn = _connection;
+            _connection = null;
+            await conn.DisposeAsync();
         }
     }
 

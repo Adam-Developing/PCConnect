@@ -1229,3 +1229,52 @@ class GoogleCalendarContractTest {
         assertFalse(updateJson.contains("syncEnabled"))
     }
 }
+
+class StepUpEscalationTest {
+
+    @Test
+    fun `escalates unconfirmed command to step-up prompt when server requires confirmation`() {
+        val stepUpRequired = ApiException(
+            statusCode = 403,
+            code = uk.co.adamkhattab.pcconnect.data.ErrorCodes.STEP_UP_REQUIRED,
+            message = "This action needs to be confirmed. Start a step-up challenge and try again.",
+        )
+        val stepUpInvalid = ApiException(
+            statusCode = 403,
+            code = uk.co.adamkhattab.pcconnect.data.ErrorCodes.STEP_UP_INVALID,
+            message = "That confirmation is not valid.",
+        )
+        val forbidden = ApiException(
+            statusCode = 403,
+            code = uk.co.adamkhattab.pcconnect.data.ErrorCodes.COMMAND_TYPE_NOT_ALLOWED,
+            message = "Disabled.",
+        )
+
+        assertTrue(stepUpRequired.isStepUpRequired)
+        assertTrue(AppViewModel.shouldEscalateCommandToStepUp(stepUpRequired, attemptedToken = null))
+        assertFalse(AppViewModel.shouldEscalateCommandToStepUp(stepUpRequired, attemptedToken = "tok-1"))
+        assertFalse(AppViewModel.shouldEscalateCommandToStepUp(stepUpInvalid, attemptedToken = null))
+        assertFalse(AppViewModel.shouldEscalateCommandToStepUp(forbidden, attemptedToken = null))
+    }
+
+    @Test
+    fun `formatLogTime prefixes today yesterday and older dates`() {
+        val zone = java.time.ZoneOffset.UTC
+        val today = LocalDate.of(2026, 12, 25)
+
+        assertEquals(
+            "Today 15:32",
+            AppViewModel.formatLogTime("2026-12-25T15:32:00Z", is24Hour = true, zone = zone, locale = java.util.Locale.UK, today = today),
+        )
+        assertEquals(
+            "Today 3:32 PM",
+            AppViewModel.formatLogTime("2026-12-25T15:32:00Z", is24Hour = false, zone = zone, locale = java.util.Locale.US, today = today),
+        )
+        assertEquals(
+            "Yesterday 23:10",
+            AppViewModel.formatLogTime("2026-12-24T23:10:00Z", is24Hour = true, zone = zone, locale = java.util.Locale.UK, today = today),
+        )
+        val older = AppViewModel.formatLogTime("2026-12-23T01:16:00Z", is24Hour = true, zone = zone, locale = java.util.Locale.UK, today = today)
+        assertTrue("Expected older day format, got: $older", older.endsWith("01:16") && !older.startsWith("Today") && !older.startsWith("Yesterday"))
+    }
+}

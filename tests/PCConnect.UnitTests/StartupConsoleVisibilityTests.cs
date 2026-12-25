@@ -217,6 +217,78 @@ public sealed class StartupConsoleVisibilityTests : IDisposable
         upgraded.HasCompletedFirstOpen.ShouldBeTrue();
     }
 
+    [Fact]
+    public void ResolvePostAlertFocusTarget_restores_external_window_when_console_is_visible_in_background()
+    {
+        var console = new IntPtr(0x100);
+        var externalApp = new IntPtr(0x200);
+        var overlay = new IntPtr(0x900);
+
+        var target = ReminderPresenter.ResolvePostAlertFocusTarget(
+            preAlertForegroundHwnd: externalApp,
+            overlayHwnd: overlay,
+            mainConsoleHwnd: console,
+            isMainConsoleVisibleAndUnminimized: true,
+            isEligibleWindow: hwnd => hwnd == externalApp || hwnd == console,
+            findNextExternalVisibleWindow: () => new IntPtr(0x300));
+
+        target.ShouldBe(externalApp);
+    }
+
+    [Fact]
+    public void ResolvePostAlertFocusTarget_skips_console_when_previous_external_window_closed()
+    {
+        var console = new IntPtr(0x100);
+        var closedExternalApp = new IntPtr(0x200);
+        var fallbackExternal = new IntPtr(0x300);
+        var overlay = new IntPtr(0x900);
+
+        var target = ReminderPresenter.ResolvePostAlertFocusTarget(
+            preAlertForegroundHwnd: closedExternalApp,
+            overlayHwnd: overlay,
+            mainConsoleHwnd: console,
+            isMainConsoleVisibleAndUnminimized: true,
+            isEligibleWindow: hwnd => hwnd == console,
+            findNextExternalVisibleWindow: () => fallbackExternal);
+
+        target.ShouldBe(fallbackExternal);
+    }
+
+    [Fact]
+    public void ResolvePostAlertFocusTarget_never_activates_hidden_or_minimized_console()
+    {
+        var console = new IntPtr(0x100);
+        var fallbackExternal = new IntPtr(0x300);
+        var overlay = new IntPtr(0x900);
+
+        var target = ReminderPresenter.ResolvePostAlertFocusTarget(
+            preAlertForegroundHwnd: console,
+            overlayHwnd: overlay,
+            mainConsoleHwnd: console,
+            isMainConsoleVisibleAndUnminimized: false,
+            isEligibleWindow: hwnd => hwnd == console,
+            findNextExternalVisibleWindow: () => fallbackExternal);
+
+        target.ShouldBe(fallbackExternal);
+    }
+
+    [Fact]
+    public void ResolvePostAlertFocusTarget_returns_console_only_when_it_was_previously_foreground_and_visible()
+    {
+        var console = new IntPtr(0x100);
+        var overlay = new IntPtr(0x900);
+
+        var target = ReminderPresenter.ResolvePostAlertFocusTarget(
+            preAlertForegroundHwnd: console,
+            overlayHwnd: overlay,
+            mainConsoleHwnd: console,
+            isMainConsoleVisibleAndUnminimized: true,
+            isEligibleWindow: hwnd => hwnd == console,
+            findNextExternalVisibleWindow: () => new IntPtr(0x300));
+
+        target.ShouldBe(console);
+    }
+
     private string CreateTempSettingsPath()
     {
         var path = Path.Combine(Path.GetTempPath(), $"pcconnect_startup_test_{Guid.NewGuid():N}.json");

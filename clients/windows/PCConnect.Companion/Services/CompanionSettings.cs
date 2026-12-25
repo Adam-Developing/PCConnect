@@ -26,6 +26,10 @@ public sealed class CompanionSettings
 
     private readonly string _filePath;
     private readonly ILogger<CompanionSettings> logger;
+    private readonly object _persistGate = new();
+    private readonly SemaphoreSlim _writerLock = new(1, 1);
+    private string? _pendingJson;
+    private Task _activeWriteTask = Task.CompletedTask;
     private State _state = new();
 
     public event Action? Loaded;
@@ -202,6 +206,65 @@ public sealed class CompanionSettings
 
     private void Persist(State state)
     {
+        string json;
+        try
+        {
+            var persisted = state with { HideRecurring = false };
+            json = JsonSerializer.Serialize(persisted, Json);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not serialize {Path}", _filePath);
+            return;
+        }
+
+        // Keep persistence synchronous in headless unit tests so immediate reloads see writes.
+        if (System.Windows.Application.Current is null)
+        {
+            WriteJsonSnapshot(json);
+            return;
+        }
+
+        lock (_persistGate)
+        {
+            _pendingJson = json;
+            if (_activeWriteTask.IsCompleted)
+            {
+                _activeWriteTask = Task.Run(DrainPendingWritesAsync);
+            }
+        }
+    }
+
+    private async Task DrainPendingWritesAsync()
+    {
+        await _writerLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            while (true)
+            {
+                string? snapshot;
+                lock (_persistGate)
+                {
+                    if (_pendingJson is null)
+                    {
+                        return;
+                    }
+
+                    snapshot = _pendingJson;
+                    _pendingJson = null;
+                }
+
+                WriteJsonSnapshot(snapshot);
+            }
+        }
+        finally
+        {
+            _writerLock.Release();
+        }
+    }
+
+    private void WriteJsonSnapshot(string json)
+    {
         try
         {
             var dir = System.IO.Path.GetDirectoryName(_filePath);
@@ -210,8 +273,7 @@ public sealed class CompanionSettings
                 Directory.CreateDirectory(dir);
             }
 
-            var persisted = state with { HideRecurring = false };
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(persisted, Json));
+            File.WriteAllText(_filePath, json);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

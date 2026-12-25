@@ -129,6 +129,7 @@ public partial class ReminderWindow : Window
     private readonly Func<IReadOnlyList<DueAlertItem>, Task>? _onCompleteAll;
     private readonly Action<DueAlertItem, TimeSpan>? _onSnoozeOne;
     private readonly Action<IReadOnlyList<DueAlertItem>, TimeSpan>? _onSnoozeAll;
+    private readonly Action? _onBeforeHide;
     private readonly string _pcName;
     private readonly bool _use24HourClock;
 
@@ -195,7 +196,8 @@ public partial class ReminderWindow : Window
         Func<IReadOnlyList<DueAlertItem>, Task>? onCompleteAll = null,
         Action<DueAlertItem, TimeSpan>? onSnoozeOne = null,
         Action<IReadOnlyList<DueAlertItem>, TimeSpan>? onSnoozeAll = null,
-        bool use24HourClock = true)
+        bool use24HourClock = true,
+        Action? onBeforeHide = null)
     {
         InitializeComponent();
 
@@ -205,6 +207,7 @@ public partial class ReminderWindow : Window
         _onCompleteAll = onCompleteAll;
         _onSnoozeOne = onSnoozeOne;
         _onSnoozeAll = onSnoozeAll;
+        _onBeforeHide = onBeforeHide;
 
         // Pre-handle initial bounds before SourceInitialized sizes the HWND to
         // the exact physical monitor rectangle (rcMonitor).
@@ -661,6 +664,7 @@ public partial class ReminderWindow : Window
         if (_isClosing) return;
         _isClosing = true;
 
+        _onBeforeHide?.Invoke();
         Hide();
         _ = Dispatcher.InvokeAsync(() =>
         {

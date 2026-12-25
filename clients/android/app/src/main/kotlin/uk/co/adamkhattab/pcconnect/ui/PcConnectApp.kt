@@ -412,7 +412,7 @@ fun PcConnectApp(
     val pending = if (state.isAppLocked) null else state.pendingCommand
     LaunchedEffect(pending) {
         if (pending != null) {
-            val key = "${pending.deviceId}:${pending.type}"
+            val key = "${pending.deviceId}:${pending.type}:${pending.requestId}"
             if (isBiometricReady) {
                 if (promptedForCommandKey != key) {
                     promptedForCommandKey = key
@@ -436,7 +436,7 @@ fun PcConnectApp(
         }
     }
 
-    if (pending != null && showPasswordDialog) {
+    if (pending != null && (!isBiometricReady || showPasswordDialog)) {
         ConfirmCommandDialog(
             pending = pending,
             biometricAvailable = isBiometricReady,

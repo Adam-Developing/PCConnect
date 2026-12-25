@@ -626,11 +626,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private Task<string?> RequestStepUpPasswordAsync(string commandType, string deviceName)
+    private Task<string?> RequestStepUpPasswordAsync(string commandType, string deviceName, string? errorMessage = null)
     {
         var status = (DataContext as ShellViewModel)?.Devices.SelectedDevice?.Summary ?? string.Empty;
 
-        var dialog = new StepUpWindow(commandType, deviceName, status) { Owner = this };
+        var dialog = new StepUpWindow(commandType, deviceName, status, errorMessage) { Owner = this };
         var confirmed = dialog.ShowDialog() == true;
 
         return Task.FromResult(confirmed ? dialog.EnteredPassword : null);

@@ -53,6 +53,8 @@ builder.Services.AddSingleton(sp =>
 });
 
 builder.Services.AddHttpClient<PcConnectClient>()
+    .ConfigurePrimaryHttpMessageHandler(PcConnectHttpHandler.Create)
+    .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
     .AddStandardResilienceHandler();
 
 builder.Services.TryAddSingleton<PcConnectRealtimeClient>();

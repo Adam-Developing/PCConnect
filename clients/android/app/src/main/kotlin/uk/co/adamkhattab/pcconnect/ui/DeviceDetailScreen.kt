@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,10 @@ fun DeviceDetailScreen(
     var editing by remember { mutableStateOf(false) }
     var inspectingId by remember { mutableStateOf<String?>(null) }
     val inspecting = inspectingId?.let { id -> state.reminders.firstOrNull { it.id == id } }
+
+    LaunchedEffect(device.id) {
+        viewModel?.refreshDevicesQuietly()
+    }
 
     val reminders = remember(state.reminders, device.id) {
         state.reminders
@@ -398,7 +403,7 @@ private fun RecentSection(commands: List<Command>) {
 
         PcCard(Modifier.fillMaxWidth()) {
             commands.forEachIndexed { index, command ->
-                if (index > 0) RowDivider(startIndent = 68.dp)
+                if (index > 0) RowDivider()
 
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
@@ -406,10 +411,10 @@ private fun RecentSection(commands: List<Command>) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        AppViewModel.formatTime(command.issuedAt, is24Hour),
-                        Modifier.widthIn(min = 42.dp),
+                        AppViewModel.formatLogTime(command.issuedAt, is24Hour),
+                        Modifier.widthIn(min = 52.dp),
                         color = PcColors.InkSoft,
-                        style = PcType.MonoTime.copy(fontSize = 13.sp),
+                        style = PcType.MonoSmall,
                         maxLines = 1,
                     )
                     Column(Modifier.weight(1f)) {

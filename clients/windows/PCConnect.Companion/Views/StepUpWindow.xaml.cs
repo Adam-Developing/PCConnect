@@ -14,7 +14,7 @@ namespace PCConnect.Companion.Views;
 /// </summary>
 public partial class StepUpWindow : Window
 {
-    public StepUpWindow(string commandType, string deviceName, string deviceStatus)
+    public StepUpWindow(string commandType, string deviceName, string deviceStatus, string? initialError = null)
     {
         InitializeComponent();
 
@@ -27,6 +27,12 @@ public partial class StepUpWindow : Window
         if (Application.Current.TryFindResource(ShellViewModel.IconFor(commandType)) is Geometry glyph)
         {
             CommandIcon.Data = glyph;
+        }
+
+        if (!string.IsNullOrWhiteSpace(initialError))
+        {
+            ErrorText.Text = initialError;
+            ErrorText.Visibility = Visibility.Visible;
         }
 
         Loaded += (_, _) => PasswordBox.Focus();

@@ -73,7 +73,9 @@ public partial class App : Application
             };
         });
 
-        builder.Services.AddHttpClient<PcConnectClient>();
+        builder.Services.AddHttpClient<PcConnectClient>()
+            .ConfigurePrimaryHttpMessageHandler(PcConnectHttpHandler.Create)
+            .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
         builder.Services.AddSingleton<PcConnectRealtimeClient>();
 
         builder.Services.AddSingleton<ProvisioningPipeClient>();
@@ -131,6 +133,10 @@ public partial class App : Application
         var api = _host.Services.GetRequiredService<PcConnectClient>();
         _ = Task.Run(() => api.RunProactiveRefreshLoopAsync(_sessionServerCts!.Token));
         _ = Task.Run(() => shell.RunOfflineSyncLoopAsync(_sessionServerCts!.Token));
+        _ = Task.Run(() => shell.RunRealtimeFallbackLoopAsync(_sessionServerCts!.Token));
+
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSystemSessionSwitch;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
 
         _host.Services.GetRequiredService<TrayIcon>().Show(
             () => Dispatcher.Invoke(ShowMainWindow),
@@ -142,18 +148,7 @@ public partial class App : Application
         }
 
         var presenter = _host.Services.GetRequiredService<ReminderPresenter>();
-        presenter.AlertOverlayClosed += OnAlertOverlayClosed;
         presenter.Start();
-    }
-
-    private void OnAlertOverlayClosed()
-    {
-        // Never pop open a hidden console after completing or snoozing a reminder.
-        // Only return keyboard focus if the console was already visibly open on screen.
-        if (_mainWindow is { IsVisible: true } visible && visible.WindowState != WindowState.Minimized)
-        {
-            visible.Activate();
-        }
     }
 
     private void ShowMainWindow()
@@ -190,6 +185,7 @@ public partial class App : Application
         }
         else
         {
+            presenter.NotifyConsoleShownBehindOverlay(_mainWindow);
             presenter.BringOverlayToFront();
         }
     }
@@ -215,11 +211,33 @@ public partial class App : Application
         _sessionServerCts = new CancellationTokenSource();
         var logger = _host!.Services.GetRequiredService<ILoggerFactory>().CreateLogger<SessionCommandServer>();
 
-        var server = new SessionCommandServer(logger, verb => verb switch
+        var server = new SessionCommandServer(logger, verb =>
         {
-            NamedPipeSessionBridge.LockVerb => SessionActions.LockWorkstation(),
-            NamedPipeSessionBridge.SignOutVerb => SessionActions.SignOut(),
-            _ => false,
+            if (verb == NamedPipeSessionBridge.LockVerb)
+            {
+                var ok = SessionActions.LockWorkstation();
+                var token = _sessionServerCts.Token;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(800, token);
+                        await Dispatcher.InvokeAsync(() => _host?.Services.GetService<ShellViewModel>()?.OnSessionResumed());
+                    }
+                    catch
+                    {
+                        // Best-effort refresh after local lock command
+                    }
+                });
+                return ok;
+            }
+
+            if (verb == NamedPipeSessionBridge.SignOutVerb)
+            {
+                return SessionActions.SignOut();
+            }
+
+            return false;
         });
 
         _ = Task.Run(() => server.RunAsync(_sessionServerCts.Token));
@@ -396,8 +414,26 @@ public partial class App : Application
         }
     }
 
+    private void OnSystemSessionSwitch(object sender, Microsoft.Win32.SessionSwitchEventArgs e)
+    {
+        if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionUnlock)
+        {
+            _ = Dispatcher.InvokeAsync(() => _host?.Services.GetService<ShellViewModel>()?.OnSessionResumed());
+        }
+    }
+
+    private void OnSystemPowerModeChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+        {
+            _ = Dispatcher.InvokeAsync(() => _host?.Services.GetService<ShellViewModel>()?.OnSessionResumed());
+        }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        Microsoft.Win32.SystemEvents.SessionSwitch -= OnSystemSessionSwitch;
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
         _sessionServerCts?.Cancel();
 
         // Terminate the local user-session agent synchronously BEFORE stopping the host,

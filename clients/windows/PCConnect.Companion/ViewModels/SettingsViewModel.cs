@@ -15,24 +15,47 @@ namespace PCConnect.Companion.ViewModels;
 /// How reminders look on this screen, what this PC will accept, and what has
 /// happened to it.
 /// </summary>
-public sealed partial class SettingsViewModel(
-    PcConnectClient api,
-    CompanionSettings settings,
-    StartupRegistration startup,
-    DevicesViewModel devices,
-    ILogger<SettingsViewModel> logger) : ObservableObject
+public sealed partial class SettingsViewModel : ObservableObject
 {
+    private readonly PcConnectClient api;
+    private readonly CompanionSettings settings;
+    private readonly StartupRegistration startup;
+    private readonly DevicesViewModel devices;
+    private readonly ILogger<SettingsViewModel> logger;
+
+    public SettingsViewModel(
+        PcConnectClient api,
+        CompanionSettings settings,
+        StartupRegistration startup,
+        DevicesViewModel devices,
+        ILogger<SettingsViewModel> logger)
+    {
+        this.api = api;
+        this.settings = settings;
+        this.startup = startup;
+        this.devices = devices;
+        this.logger = logger;
+        this.devices.Refreshed += () => UiDispatcher.Run(RebuildActivity);
+    }
+
     /// <summary>The presets, taken from the design's reminder-colour swatches.</summary>
     private static readonly string[] TextPresets = ["#F8FAFC", "#94A3B8", "#0F172A", "#2563EB"];
 
     private static readonly string[] BackgroundPresets = ["#0B1120", "#151E2E", "#EFF6FF", "#FFFFFF"];
 
     private DeviceItem? _thisPc;
+    private GoogleCalendarStatusResponse? _lastGoogleCalendarStatus;
 
     /// <summary>The last locally saved name, which the box is compared against.</summary>
     private string _savedPcName = string.Empty;
     private bool _isLoading;
     private CancellationTokenSource? _googleAuthPollCts;
+    private readonly object _deviceSyncGate = new();
+    private readonly SemaphoreSlim _deviceSyncLock = new(1, 1);
+    private bool _pendingSyncName;
+    private bool _pendingSyncCommands;
+    private bool _pendingSyncPasswords;
+    private readonly SemaphoreSlim _gcalUpdateLock = new(1, 1);
 
     public event Func<Task>? RemindersRefreshRequested;
 
@@ -231,7 +254,7 @@ public sealed partial class SettingsViewModel(
 
             Activity.Add(new ActivityRow(
                 Event: ShellViewModel.Describe(command.Type),
-                Time: ShellViewModel.DescribeMoment(command.IssuedAt),
+                Time: ShellViewModel.DescribeMoment(command.IssuedAt, settings.Use24HourClock),
                 Source: device?.DisplayName ?? "That PC",
                 Outcome: DevicesViewModel.OutcomeOf(command.Status, command.ResultMessage),
                 Tone: DevicesViewModel.ToneOf(command.Status)));
@@ -308,9 +331,16 @@ public sealed partial class SettingsViewModel(
     }
 
     [RelayCommand]
-    private void ToggleActivity() => IsActivityOpen = !IsActivityOpen;
+    private void ToggleActivity()
+    {
+        IsActivityOpen = !IsActivityOpen;
+        if (IsActivityOpen)
+        {
+            _ = devices.RefreshCommandsQuietlyAsync();
+        }
+    }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task RenameThisPcAsync()
     {
         if (!IsPcNameChanged)
@@ -340,7 +370,7 @@ public sealed partial class SettingsViewModel(
     /// own, independent of it — a compromised server still cannot make an agent
     /// run something the agent does not allow (ADR-0012).
     /// </summary>
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task ToggleAcceptedAsync(CommandRow? row)
     {
         if (row is null)
@@ -372,7 +402,7 @@ public sealed partial class SettingsViewModel(
         await SyncDeviceSettingsAsync(syncName: false, syncCommands: true, syncPasswords: true);
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task TogglePasswordRequiredAsync(CommandRow? row)
     {
         if (row is null || !row.Accepted)
@@ -402,30 +432,108 @@ public sealed partial class SettingsViewModel(
             return;
         }
 
+        lock (_deviceSyncGate)
+        {
+            if (syncName) _pendingSyncName = true;
+            if (syncCommands) _pendingSyncCommands = true;
+            if (syncPasswords) _pendingSyncPasswords = true;
+        }
+
+        // Optimistically update the in-memory device immediately so switching
+        // pages or viewing activity reflects changes in 0ms without a reload.
+        var optimistic = new DeviceResponse(
+            Id: _thisPc.Id,
+            DisplayName: settings.PcName,
+            Platform: _thisPc.Platform,
+            OsVersion: _thisPc.OsVersion,
+            AgentVersion: string.Empty,
+            Status: "active",
+            IsOnline: _thisPc.IsOnline,
+            LastSeenAt: _thisPc.LastSeenAt,
+            PairedAt: DateTimeOffset.UtcNow,
+            AllowedCommands: settings.AllowedCommands,
+            PasswordRequiredCommands: settings.PasswordRequiredCommands);
+        _thisPc = new DeviceItem(optimistic, settings.Use24HourClock);
+        devices.ApplyUpdatedDevice(optimistic);
+
+        if (!await _deviceSyncLock.WaitAsync(0))
+        {
+            // An in-flight PATCH will drain the newly queued flags right after it finishes.
+            return;
+        }
+
         try
         {
-            await api.UpdateDeviceAsync(_thisPc.Id, new UpdateDeviceRequest(
-                DisplayName: syncName ? settings.PcName : null,
-                AllowedCommands: syncCommands ? settings.AllowedCommands : null,
-                PasswordRequiredCommands: syncPasswords ? settings.PasswordRequiredCommands : null));
-
-            if (syncName)
+            while (true)
             {
-                settings.SavePcName(settings.PcName, needsSync: false);
-            }
+                bool sendName;
+                bool sendCommands;
+                bool sendPasswords;
+                string? sentName;
+                IReadOnlyList<string>? sentAllowed;
+                IReadOnlyList<string>? sentPasswords;
 
-            if (syncCommands)
-            {
-                settings.SaveAllowedCommands(settings.AllowedCommands, needsSync: false);
-            }
+                lock (_deviceSyncGate)
+                {
+                    sendName = _pendingSyncName;
+                    sendCommands = _pendingSyncCommands;
+                    sendPasswords = _pendingSyncPasswords;
+                    _pendingSyncName = false;
+                    _pendingSyncCommands = false;
+                    _pendingSyncPasswords = false;
+                }
 
-            if (syncPasswords)
-            {
-                settings.SavePasswordRequiredCommands(settings.PasswordRequiredCommands, needsSync: false);
-            }
+                if (!sendName && !sendCommands && !sendPasswords)
+                {
+                    break;
+                }
 
-            await devices.LoadAsync();
-            StatusMessage = string.Empty;
+                if (_thisPc is null)
+                {
+                    break;
+                }
+
+                sentName = sendName ? settings.PcName : null;
+                sentAllowed = sendCommands ? settings.AllowedCommands.ToArray() : null;
+                sentPasswords = sendPasswords ? settings.PasswordRequiredCommands.ToArray() : null;
+
+                var updated = await api.UpdateDeviceAsync(_thisPc.Id, new UpdateDeviceRequest(
+                    DisplayName: sentName,
+                    AllowedCommands: sentAllowed,
+                    PasswordRequiredCommands: sentPasswords));
+
+                if (sendName && string.Equals(settings.PcName, sentName, StringComparison.Ordinal))
+                {
+                    settings.SavePcName(sentName!, needsSync: false);
+                }
+
+                if (sendCommands && sentAllowed is not null && settings.AllowedCommands.SequenceEqual(sentAllowed, StringComparer.Ordinal))
+                {
+                    settings.SaveAllowedCommands(sentAllowed, needsSync: false);
+                }
+
+                if (sendPasswords && sentPasswords is not null && settings.PasswordRequiredCommands.SequenceEqual(sentPasswords, StringComparer.Ordinal))
+                {
+                    settings.SavePasswordRequiredCommands(sentPasswords, needsSync: false);
+                }
+
+                if (updated is not null)
+                {
+                    bool hasNewerPending;
+                    lock (_deviceSyncGate)
+                    {
+                        hasNewerPending = _pendingSyncName || _pendingSyncCommands || _pendingSyncPasswords;
+                    }
+
+                    if (!hasNewerPending)
+                    {
+                        _thisPc = new DeviceItem(updated, settings.Use24HourClock);
+                        devices.ApplyUpdatedDevice(updated);
+                    }
+                }
+
+                StatusMessage = string.Empty;
+            }
         }
         catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
         {
@@ -433,6 +541,10 @@ public sealed partial class SettingsViewModel(
             // time this PC is resolved instead of snapping the control back.
             StatusMessage = "Saved on this PC. Account sync will retry when the connection returns.";
             logger.LogWarning(ex, "Device settings sync failed");
+        }
+        finally
+        {
+            _deviceSyncLock.Release();
         }
 
         OnPropertyChanged(nameof(DeviceSettingsStatus));
@@ -459,6 +571,7 @@ public sealed partial class SettingsViewModel(
     public void ResetGoogleCalendar()
     {
         CancelGoogleCalendarPoll();
+        _lastGoogleCalendarStatus = null;
         IsGoogleCalendarConfigured = false;
         IsGoogleCalendarConnected = false;
         IsGoogleCalendarBusy = false;
@@ -469,8 +582,18 @@ public sealed partial class SettingsViewModel(
         GoogleCalendars.Clear();
     }
 
+    public void RefreshFormattedTimes()
+    {
+        RebuildActivity();
+        if (_lastGoogleCalendarStatus is { IsConnected: true } gcal)
+        {
+            ApplyGoogleCalendarStatus(gcal);
+        }
+    }
+
     private void ApplyGoogleCalendarStatus(GoogleCalendarStatusResponse status)
     {
+        _lastGoogleCalendarStatus = status;
         IsGoogleCalendarConfigured = status.IsConfigured;
         IsGoogleCalendarConnected = status.IsConnected;
         GoogleCalendarEmail = status.GoogleEmail ?? string.Empty;
@@ -487,7 +610,7 @@ public sealed partial class SettingsViewModel(
         var parts = new List<string>();
         if (status.LastSyncedAt is { } synced)
         {
-            parts.Add($"Last synced {ShellViewModel.DescribeMoment(synced)}");
+            parts.Add($"Last synced {ShellViewModel.DescribeMoment(synced, settings.Use24HourClock)}");
         }
         else
         {
@@ -629,18 +752,20 @@ public sealed partial class SettingsViewModel(
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task ToggleGoogleCalendarSyncAsync()
     {
-        if (IsGoogleCalendarBusy || !IsGoogleCalendarConnected)
+        if (!IsGoogleCalendarConnected)
         {
             return;
         }
 
-        var next = !GoogleCalendarSyncEnabled;
-        IsGoogleCalendarBusy = true;
+        var previous = GoogleCalendarSyncEnabled;
+        var next = !previous;
+        GoogleCalendarSyncEnabled = next;
         GoogleCalendarError = string.Empty;
 
+        await _gcalUpdateLock.WaitAsync();
         try
         {
             var updated = await api.UpdateGoogleCalendarAsync(new UpdateGoogleCalendarRequest(SyncEnabled: next));
@@ -655,19 +780,20 @@ public sealed partial class SettingsViewModel(
         }
         catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
         {
+            GoogleCalendarSyncEnabled = previous;
             GoogleCalendarError = ex.Message;
             logger.LogWarning(ex, "Google Calendar sync toggle failed");
         }
         finally
         {
-            IsGoogleCalendarBusy = false;
+            _gcalUpdateLock.Release();
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task ToggleGoogleCalendarItemAsync(GoogleCalendarRow? row)
     {
-        if (row is null || IsGoogleCalendarBusy || !IsGoogleCalendarConnected)
+        if (row is null || !IsGoogleCalendarConnected)
         {
             return;
         }
@@ -684,13 +810,22 @@ public sealed partial class SettingsViewModel(
             return;
         }
 
-        IsGoogleCalendarBusy = true;
+        row.IsSelected = !previous;
         GoogleCalendarError = string.Empty;
 
+        await _gcalUpdateLock.WaitAsync();
         try
         {
+            var latestIds = GoogleCalendars.Where(c => c.IsSelected).Select(c => c.Id).ToList();
+            if (latestIds.Count == 0 && GoogleCalendarSyncEnabled)
+            {
+                row.IsSelected = previous;
+                GoogleCalendarError = "Select at least one calendar to sync, or turn automatic sync off.";
+                return;
+            }
+
             var updated = await api.UpdateGoogleCalendarAsync(
-                new UpdateGoogleCalendarRequest(SelectedCalendarIds: nextIds));
+                new UpdateGoogleCalendarRequest(SelectedCalendarIds: latestIds));
             if (updated is not null)
             {
                 ApplyGoogleCalendarStatus(updated);
@@ -702,12 +837,13 @@ public sealed partial class SettingsViewModel(
         }
         catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
         {
+            row.IsSelected = previous;
             GoogleCalendarError = ex.Message;
             logger.LogWarning(ex, "Google Calendar selection update failed");
         }
         finally
         {
-            IsGoogleCalendarBusy = false;
+            _gcalUpdateLock.Release();
         }
     }
 

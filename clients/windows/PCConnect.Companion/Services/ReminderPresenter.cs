@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using PCConnect.Client;
@@ -51,18 +53,54 @@ public sealed class ReminderPresenter(
     private DispatcherTimer? _localDueTimer;
     private DispatcherTimer? _coalesceTimer;
     private ReminderWindow? _activeWindow;
+    private IntPtr _previousForegroundHwnd;
     private bool _isStarted;
     private bool _localEvalPending;
 
     /// <summary>
     /// Fired once the active reminder overlay has completely closed (and no
-    /// buffered alerts are immediately replacing it), allowing the app shell to
-    /// return focus to the console window when appropriate.
+    /// buffered alerts are immediately replacing it).
     /// </summary>
     public event Action? AlertOverlayClosed;
 
     public bool HasActiveOverlay =>
         _activeWindow is { IsClosed: false } || _pendingAlerts.Count > 0;
+
+    public void NotifyConsoleShownBehindOverlay(Window consoleWindow)
+    {
+        var hwnd = new WindowInteropHelper(consoleWindow).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            _previousForegroundHwnd = hwnd;
+        }
+    }
+
+    public static IntPtr ResolvePostAlertFocusTarget(
+        IntPtr preAlertForegroundHwnd,
+        IntPtr overlayHwnd,
+        IntPtr mainConsoleHwnd,
+        bool isMainConsoleVisibleAndUnminimized,
+        Func<IntPtr, bool> isEligibleWindow,
+        Func<IntPtr> findNextExternalVisibleWindow)
+    {
+        if (preAlertForegroundHwnd != IntPtr.Zero &&
+            preAlertForegroundHwnd != overlayHwnd)
+        {
+            if (preAlertForegroundHwnd == mainConsoleHwnd)
+            {
+                return isMainConsoleVisibleAndUnminimized && isEligibleWindow(mainConsoleHwnd)
+                    ? mainConsoleHwnd
+                    : findNextExternalVisibleWindow();
+            }
+
+            if (isEligibleWindow(preAlertForegroundHwnd))
+            {
+                return preAlertForegroundHwnd;
+            }
+        }
+
+        return findNextExternalVisibleWindow();
+    }
 
     public void BringOverlayToFront()
     {
@@ -573,7 +611,17 @@ public sealed class ReminderPresenter(
     {
         logger.LogInformation("Opening full-screen reminder overlay with {Count} due reminder(s)", items.Count);
 
-        var window = new ReminderWindow(
+        if (_previousForegroundHwnd == IntPtr.Zero)
+        {
+            var fg = NativeFocusMethods.GetForegroundWindow();
+            if (fg != IntPtr.Zero && !IsOverlayHwnd(fg))
+            {
+                _previousForegroundHwnd = fg;
+            }
+        }
+
+        ReminderWindow? window = null;
+        window = new ReminderWindow(
             items,
             settings.ReminderBackground,
             settings.ReminderForeground,
@@ -605,7 +653,14 @@ public sealed class ReminderPresenter(
                     batch.Select(i => (i.ReminderId, i.Body, i.DueAt)).ToList(),
                     duration);
             },
-            use24HourClock: settings.Use24HourClock);
+            use24HourClock: settings.Use24HourClock,
+            onBeforeHide: () =>
+            {
+                if (window is not null)
+                {
+                    RestorePreviousForegroundBeforeHide(window);
+                }
+            });
 
         window.Closed += (_, _) =>
         {
@@ -620,6 +675,7 @@ public sealed class ReminderPresenter(
             }
             else
             {
+                _previousForegroundHwnd = IntPtr.Zero;
                 AlertOverlayClosed?.Invoke();
             }
         };
@@ -627,5 +683,135 @@ public sealed class ReminderPresenter(
         _activeWindow = window;
         window.Show();
         window.ApplyFullScreenBounds(activate: true);
+    }
+
+    private static bool IsOverlayHwnd(IntPtr hwnd) =>
+        Application.Current?.Windows.OfType<ReminderWindow>()
+            .Any(w => new WindowInteropHelper(w).Handle == hwnd) == true;
+
+    private void RestorePreviousForegroundBeforeHide(ReminderWindow closingWindow)
+    {
+        if (_pendingAlerts.Count > 0)
+        {
+            return;
+        }
+
+        var preAlert = _previousForegroundHwnd;
+        _previousForegroundHwnd = IntPtr.Zero;
+
+        var overlayHwnd = new WindowInteropHelper(closingWindow).Handle;
+        var mainWin = Application.Current?.Windows.OfType<MainWindow>().FirstOrDefault();
+        var mainHwnd = mainWin is not null ? new WindowInteropHelper(mainWin).Handle : IntPtr.Zero;
+        var isMainVisibleAndUnminimized = mainWin is { IsVisible: true } && mainWin.WindowState != WindowState.Minimized;
+
+        var target = ResolvePostAlertFocusTarget(
+            preAlert,
+            overlayHwnd,
+            mainHwnd,
+            isMainVisibleAndUnminimized,
+            NativeFocusMethods.IsEligibleTargetWindow,
+            () => NativeFocusMethods.FindNextExternalVisibleWindow(Environment.ProcessId));
+
+        if (target != IntPtr.Zero)
+        {
+            NativeFocusMethods.SetForegroundWindow(target);
+        }
+    }
+
+    private static class NativeFocusMethods
+    {
+        private const uint GwHwndNext = 2;
+        private const int GwlExStyle = -20;
+        private const long WsExNoActivate = 0x08000000L;
+        private const int DwmwaCloaked = 14;
+        private const int MaxWalkSteps = 256;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Win32Rect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetTopWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetWindowRect(IntPtr hWnd, out Win32Rect lpRect);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+        private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetShellWindow();
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+        private static long GetExStyle(IntPtr hWnd) =>
+            IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, GwlExStyle).ToInt64() : GetWindowLong32(hWnd, GwlExStyle);
+
+        private static bool IsCloaked(IntPtr hWnd) =>
+            DwmGetWindowAttribute(hWnd, DwmwaCloaked, out var cloaked, sizeof(int)) == 0 && cloaked != 0;
+
+        public static bool IsEligibleTargetWindow(IntPtr hWnd) =>
+            hWnd != IntPtr.Zero &&
+            IsWindow(hWnd) &&
+            IsWindowVisible(hWnd) &&
+            !IsIconic(hWnd) &&
+            !IsCloaked(hWnd);
+
+        public static IntPtr FindNextExternalVisibleWindow(int currentProcessId)
+        {
+            var hwnd = GetTopWindow(IntPtr.Zero);
+            for (var step = 0; step < MaxWalkSteps && hwnd != IntPtr.Zero; step++)
+            {
+                _ = GetWindowThreadProcessId(hwnd, out var pid);
+                if (pid != (uint)currentProcessId &&
+                    IsEligibleTargetWindow(hwnd) &&
+                    (GetExStyle(hwnd) & WsExNoActivate) == 0 &&
+                    GetWindowRect(hwnd, out var rect) &&
+                    rect.Right > rect.Left &&
+                    rect.Bottom > rect.Top)
+                {
+                    return hwnd;
+                }
+
+                hwnd = GetWindow(hwnd, GwHwndNext);
+            }
+
+            return GetShellWindow();
+        }
     }
 }

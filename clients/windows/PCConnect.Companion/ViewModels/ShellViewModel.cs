@@ -119,6 +119,8 @@ public partial class ShellViewModel(
     private bool _isRealtimeSubscribed;
     private bool _isInitialisingSignIn;
     private bool _weekRebuildPending;
+    private volatile bool _hasAttemptedInitialRealtimeConnect;
+    private DateTimeOffset _lastQuietCommandRefreshUtc = DateTimeOffset.MinValue;
     private readonly Dictionary<string, (string? Rrule, DateTimeOffset DueAt, string? Timezone, DateTimeOffset? RecurrenceUntil)> _syncedRecurringSchedules =
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _inFlightDetailMutations = new(StringComparer.Ordinal);
@@ -126,9 +128,36 @@ public partial class ShellViewModel(
 
     public void WarmSession()
     {
-        if (IsSignedIn)
+        if (!IsSignedIn)
         {
-            _ = api.WarmAccessTokenAsync();
+            return;
+        }
+
+        _ = api.WarmAccessTokenAsync();
+        if (DateTimeOffset.UtcNow - _lastQuietCommandRefreshUtc >= TimeSpan.FromSeconds(5))
+        {
+            _lastQuietCommandRefreshUtc = DateTimeOffset.UtcNow;
+            _ = devices.RefreshCommandsQuietlyAsync();
+        }
+        if (!realtime.IsConnected && _hasAttemptedInitialRealtimeConnect)
+        {
+            _ = realtime.PollIfUnhealthyAsync();
+        }
+    }
+
+    public void OnSessionResumed()
+    {
+        if (!IsSignedIn)
+        {
+            return;
+        }
+
+        _lastQuietCommandRefreshUtc = DateTimeOffset.UtcNow;
+        _ = api.WarmAccessTokenAsync();
+        _ = devices.RefreshCommandsQuietlyAsync(queueIfBusy: true);
+        if (!realtime.IsConnected && _hasAttemptedInitialRealtimeConnect)
+        {
+            _ = realtime.PollIfUnhealthyAsync();
         }
     }
 
@@ -149,6 +178,19 @@ public partial class ShellViewModel(
             }
         };
         reminders.OccurrencesChanged += RequestRebuildWeek;
+        reminders.LocalIdMapped += (localId, created) => UiDispatcher.Run(() =>
+        {
+            if (ActiveEventDetail is not null && string.Equals(ActiveEventDetail.Id, localId, StringComparison.Ordinal))
+            {
+                ActiveEventDetail.Id = created.Id;
+            }
+
+            RequestRebuildWeek();
+            if (!string.IsNullOrEmpty(created.Rrule))
+            {
+                _ = RefreshChangedRecurringOccurrencesAsync();
+            }
+        });
         if (snoozeService is not null && !_isSnoozeHooked)
         {
             _isSnoozeHooked = true;
@@ -230,6 +272,9 @@ public partial class ShellViewModel(
         {
             _lastDate = currentDate;
             RebuildWeek();
+            RefreshLastCommand();
+            devices.RefreshFormattedTimes();
+            appSettings.RefreshFormattedTimes();
         }
     }
 
@@ -253,6 +298,8 @@ public partial class ShellViewModel(
                 OnPropertyChanged(nameof(Today));
                 RefreshLastCommand();
                 RebuildWeek();
+                devices.RefreshFormattedTimes();
+                appSettings.RefreshFormattedTimes();
             });
 
             api.SignedOut += () => _ = UiDispatcher.RunAsync(async () =>
@@ -260,6 +307,8 @@ public partial class ShellViewModel(
                 IsStartupHydrated = false;
                 IsSignedIn = false;
                 IsAccountMenuOpen = false;
+                _hasAttemptedInitialRealtimeConnect = false;
+                IsRealtimeConnected = false;
                 appSettings.ResetGoogleCalendar();
                 StatusMessage = "Your session has ended. Sign in again.";
 
@@ -330,9 +379,19 @@ public partial class ShellViewModel(
     {
         Page = page;
         IsAccountMenuOpen = false;
-        if (page == CompanionPage.Settings && IsSignedIn)
+        if (!IsSignedIn)
+        {
+            return;
+        }
+
+        if (page == CompanionPage.Settings)
         {
             _ = appSettings.LoadGoogleCalendarAsync();
+            _ = devices.RefreshCommandsQuietlyAsync();
+        }
+        else if (page == CompanionPage.OtherPcs)
+        {
+            _ = devices.RefreshCommandsQuietlyAsync();
         }
     }
 
@@ -439,7 +498,13 @@ public partial class ShellViewModel(
         IsStartupHydrated = false;
         IsSignedIn = false;
         IsAccountMenuOpen = false;
+        _hasAttemptedInitialRealtimeConnect = false;
+        IsRealtimeConnected = false;
+        appSettings.ResetGoogleCalendar();
         StatusMessage = "Signed out.";
+
+        try { await realtime.DisposeAsync(); }
+        catch { /* best-effort */ }
     }
 
     public async Task RunOfflineSyncLoopAsync(CancellationToken ct)
@@ -551,9 +616,17 @@ public partial class ShellViewModel(
             realtime.CommandStatusChanged += status =>
                 UiDispatcher.RunAsync(async () =>
                 {
-                    devices.ApplyCommandStatus(status);
-                    await devices.LoadAsync();
+                    var matched = devices.ApplyCommandStatus(status);
+                    if (!matched)
+                    {
+                        await devices.RefreshCommandsQuietlyAsync(queueIfBusy: true);
+                        if (devices.Items.All(d => !string.Equals(d.Id, status.DeviceId, StringComparison.Ordinal)))
+                        {
+                            await devices.LoadAsync();
+                        }
+                    }
                     RefreshLastCommand();
+                    appSettings.RebuildActivity();
                 });
 
             realtime.ReminderChanged += change =>
@@ -627,6 +700,44 @@ public partial class ShellViewModel(
                 RebuildWeek();
                 reminders.RefreshTargets();
             });
+            _hasAttemptedInitialRealtimeConnect = true;
+        }
+    }
+
+    public async Task RunRealtimeFallbackLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                TimeSpan wait;
+                if (IsSignedIn && _hasAttemptedInitialRealtimeConnect)
+                {
+                    wait = await realtime.PollIfUnhealthyAsync(ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    wait = TimeSpan.FromSeconds(5);
+                }
+
+                await Task.Delay(wait, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Realtime fallback loop iteration did not complete");
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
         }
     }
 
@@ -1041,7 +1152,7 @@ public partial class ShellViewModel(
 
         LastCommandSummary = last is null
             ? "Nothing yet"
-            : $"{Describe(last.Type)} · {TimeFormatting.FormatTime(last.IssuedAt, settings.Use24HourClock)}";
+            : $"{Describe(last.Type)} · {DescribeMoment(last.IssuedAt, settings.Use24HourClock)}";
     }
 
     [RelayCommand]
@@ -1760,7 +1871,7 @@ public partial class ShellViewModel(
         return 1;
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task ToggleOccurrenceCompleteAsync(OccurrenceItemViewModel? item)
     {
         if (item is null) return;
@@ -1816,7 +1927,7 @@ public partial class ShellViewModel(
         item.IsEditing = true;
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task SaveEditOccurrenceAsync(OccurrenceItemViewModel? item)
     {
         if (item is null) return;
@@ -1890,7 +2001,7 @@ public partial class ShellViewModel(
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task ResetOccurrenceTextAsync(OccurrenceItemViewModel? item)
     {
         if (item is null || !item.HasCustomText) return;
@@ -1966,7 +2077,7 @@ public partial class ShellViewModel(
         item.IsEditing = false;
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task StopOccurrenceAsync(OccurrenceItemViewModel? item)
     {
         if (item is null) return;
@@ -2025,7 +2136,7 @@ public partial class ShellViewModel(
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task RestoreOccurrenceAsync(OccurrenceItemViewModel? item)
     {
         if (item is null) return;
@@ -2080,9 +2191,10 @@ public partial class ShellViewModel(
     public async Task ToggleActiveEventCompleteAsync()
     {
         if (ActiveEventDetail is null || string.IsNullOrEmpty(ActiveEventDetail.Id)) return;
+        var id = ActiveEventDetail.Id;
         EnsureRemindersHooked();
-        await reminders.CompleteCommand.ExecuteAsync(ActiveEventDetail.Id);
         CloseEventDetail();
+        await reminders.CompleteCommand.ExecuteAsync(id);
     }
 
     [RelayCommand]
@@ -2101,18 +2213,20 @@ public partial class ShellViewModel(
     public async Task CancelFutureActiveEventAsync()
     {
         if (ActiveEventDetail is null || string.IsNullOrEmpty(ActiveEventDetail.Id)) return;
+        var id = ActiveEventDetail.Id;
         EnsureRemindersHooked();
-        await reminders.CancelFutureOccurrencesCommand.ExecuteAsync(ActiveEventDetail.Id);
         CloseEventDetail();
+        await reminders.CancelFutureOccurrencesCommand.ExecuteAsync(id);
     }
 
     [RelayCommand]
     public async Task DeleteActiveEventAsync()
     {
         if (ActiveEventDetail is null || string.IsNullOrEmpty(ActiveEventDetail.Id)) return;
+        var id = ActiveEventDetail.Id;
         EnsureRemindersHooked();
-        await reminders.DeleteCommand.ExecuteAsync(ActiveEventDetail.Id);
         CloseEventDetail();
+        await reminders.DeleteCommand.ExecuteAsync(id);
     }
 
     internal static string Describe(string commandType) => commandType switch
@@ -2137,29 +2251,86 @@ public partial class ShellViewModel(
         _ => "Icon.Computer",
     };
 
-    /// <summary>"Today 09:14", or the day when it was not today.</summary>
-    internal static string DescribeMoment(DateTimeOffset moment)
+    /// <summary>"Today 09:14", "Yesterday 23:10", or "Wed 23 Dec 01:16".</summary>
+    public static string DescribeMoment(DateTimeOffset moment, bool use24Hour = true, DateOnly? todayOverride = null)
     {
         var local = moment.ToLocalTime();
         var day = DateOnly.FromDateTime(local.Date);
-        var today = DateOnly.FromDateTime(DateTime.Today);
+        var today = todayOverride ?? DateOnly.FromDateTime(DateTime.Today);
 
-        var prefix = day == today ? string.Empty
+        var prefix = day == today ? "Today "
             : day == today.AddDays(-1) ? "Yesterday "
             : local.ToString("ddd d MMM ", CultureInfo.CurrentCulture);
 
-        return prefix + local.ToString("HH:mm", CultureInfo.CurrentCulture);
+        return prefix + TimeFormatting.FormatTime(local, use24Hour);
     }
 }
 
 public partial class DevicesViewModel(
     PcConnectClient api,
     ILogger<DevicesViewModel> logger,
-    ReminderOfflineStore? offlineStore = null) : ObservableObject
+    ReminderOfflineStore? offlineStore = null,
+    CompanionSettings? settings = null) : ObservableObject
 {
     private string? _thisPcId;
+    private Task? _loadTask;
+    private Task? _commandsRefreshTask;
+    private bool _commandsRefreshQueued;
+    private readonly Dictionary<string, (string Status, string? ResultMessage)> _statusOverrides = new(StringComparer.Ordinal);
+    private readonly Queue<string> _statusOverrideOrder = new();
+
+    private bool Use24HourClock => settings?.Use24HourClock ?? true;
 
     public string? ThisPcId => _thisPcId;
+
+    private static int StatusRank(string? status) => status switch
+    {
+        "succeeded" or "failed" or "expired" or "cancelled" or "rejected" => 3,
+        "delivered" => 2,
+        "issued" or "pending" => 1,
+        _ => 0,
+    };
+
+    private void RecordStatusOverride(string id, string status, string? resultMessage)
+    {
+        if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(status))
+        {
+            return;
+        }
+
+        if (_statusOverrides.TryGetValue(id, out var existing))
+        {
+            if (StatusRank(status) >= StatusRank(existing.Status))
+            {
+                var mergedMessage = !string.IsNullOrEmpty(resultMessage) ? resultMessage : existing.ResultMessage;
+                _statusOverrides[id] = (status, mergedMessage);
+            }
+            return;
+        }
+
+        _statusOverrides[id] = (status, resultMessage);
+        _statusOverrideOrder.Enqueue(id);
+        while (_statusOverrideOrder.Count > 200)
+        {
+            var evicted = _statusOverrideOrder.Dequeue();
+            _statusOverrides.Remove(evicted);
+        }
+    }
+
+    private CommandItem CreateCommandItem(CommandResponse command)
+    {
+        if (_statusOverrides.TryGetValue(command.Id, out var ov) &&
+            StatusRank(ov.Status) >= StatusRank(command.Status))
+        {
+            command = command with
+            {
+                Status = ov.Status,
+                ResultMessage = !string.IsNullOrEmpty(ov.ResultMessage) ? ov.ResultMessage : command.ResultMessage,
+            };
+        }
+
+        return new CommandItem(command);
+    }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
@@ -2199,7 +2370,7 @@ public partial class DevicesViewModel(
     /// Asks the user to confirm a destructive command. Set by the view, because
     /// the prompt is a window and the view model must not create one.
     /// </summary>
-    public Func<string, string, Task<string?>>? RequestStepUpPassword { get; set; }
+    public Func<string, string, string?, Task<string?>>? RequestStepUpPassword { get; set; }
 
     public event Action? Refreshed;
 
@@ -2209,13 +2380,82 @@ public partial class DevicesViewModel(
         RebuildOthers();
     }
 
-    public async Task LoadAsync()
+    public Task LoadAsync()
+    {
+        if (_loadTask is { IsCompleted: false } inflight)
+        {
+            return inflight;
+        }
+
+        _loadTask = LoadCoreAsync();
+        return _loadTask;
+    }
+
+    public Task RefreshCommandsQuietlyAsync(bool queueIfBusy = false)
+    {
+        if (_commandsRefreshTask is { IsCompleted: false } inflight)
+        {
+            if (queueIfBusy)
+            {
+                _commandsRefreshQueued = true;
+            }
+            return inflight;
+        }
+
+        _commandsRefreshTask = RefreshCommandsCoreAsync();
+        return _commandsRefreshTask;
+    }
+
+    private async Task RefreshCommandsCoreAsync()
+    {
+        do
+        {
+            _commandsRefreshQueued = false;
+            try
+            {
+                var commands = await api.ListCommandsAsync(50);
+                UiDispatcher.Run(() => ApplyFetchedCommands(commands));
+            }
+            catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
+            {
+                logger.LogDebug(ex, "Quiet command refresh failed");
+                break;
+            }
+        }
+        while (_commandsRefreshQueued);
+    }
+
+    private void ApplyFetchedCommands(IReadOnlyList<CommandResponse> commands)
+    {
+        RecentCommands.Clear();
+        foreach (var command in commands)
+        {
+            RecentCommands.Add(CreateCommandItem(command));
+        }
+
+        RebuildSelectedDetail();
+        Refreshed?.Invoke();
+    }
+
+    public void RefreshFormattedTimes()
+    {
+        var use24Hour = Use24HourClock;
+        foreach (var item in Items)
+        {
+            item.RefreshTimeFormat(use24Hour);
+        }
+
+        OnPropertyChanged(nameof(SelectedDeviceStatus));
+        RebuildSelectedDetail();
+    }
+
+    private async Task LoadCoreAsync()
     {
         if (Items.Count == 0 && offlineStore?.GetDevices() is { Count: > 0 } cachedDevices)
         {
             foreach (var device in cachedDevices)
             {
-                Items.Add(new DeviceItem(device));
+                Items.Add(new DeviceItem(device, Use24HourClock));
             }
             RebuildOthers();
             RebuildSelectedDetail();
@@ -2223,7 +2463,12 @@ public partial class DevicesViewModel(
 
         try
         {
-            var list = await api.ListDevicesAsync();
+            var devicesTask = api.ListDevicesAsync();
+            var commandsTask = api.ListCommandsAsync(50);
+            await Task.WhenAll(devicesTask, commandsTask);
+
+            var list = devicesTask.Result;
+            var commands = commandsTask.Result;
             offlineStore?.SaveDevices(list);
 
             // Remember which PC was chosen, not which object represented it.
@@ -2237,7 +2482,7 @@ public partial class DevicesViewModel(
 
             foreach (var device in list)
             {
-                Items.Add(new DeviceItem(device));
+                Items.Add(new DeviceItem(device, Use24HourClock));
             }
 
             RebuildOthers();
@@ -2245,9 +2490,9 @@ public partial class DevicesViewModel(
             SelectedDevice = Others.FirstOrDefault(item => item.Id == previous) ?? Others.FirstOrDefault();
 
             RecentCommands.Clear();
-            foreach (var command in await api.ListCommandsAsync(50))
+            foreach (var command in commands)
             {
-                RecentCommands.Add(new CommandItem(command));
+                RecentCommands.Add(CreateCommandItem(command));
             }
 
             RebuildSelectedDetail();
@@ -2261,6 +2506,58 @@ public partial class DevicesViewModel(
             }
             logger.LogWarning(ex, "Device list failed");
         }
+    }
+
+    public void ApplyUpdatedDevice(DeviceResponse updated)
+    {
+        var previousSelectedId = SelectedDevice?.Id;
+        var replacement = new DeviceItem(updated, Use24HourClock);
+        var existingIndex = -1;
+        for (var i = 0; i < Items.Count; i++)
+        {
+            if (string.Equals(Items[i].Id, updated.Id, StringComparison.Ordinal))
+            {
+                existingIndex = i;
+                break;
+            }
+        }
+
+        if (existingIndex >= 0)
+        {
+            Items[existingIndex] = replacement;
+        }
+        else
+        {
+            Items.Add(replacement);
+        }
+
+        if (offlineStore is not null)
+        {
+            var snapshot = Items
+                .Select(d => new DeviceResponse(
+                    d.Id,
+                    d.DisplayName,
+                    d.Platform,
+                    d.OsVersion,
+                    string.Empty,
+                    "active",
+                    d.IsOnline,
+                    d.LastSeenAt,
+                    DateTimeOffset.UtcNow,
+                    d.AllowedCommands,
+                    d.PasswordRequiredCommands))
+                .ToList();
+            offlineStore.SaveDevices(snapshot);
+        }
+
+        RebuildOthers();
+        if (string.Equals(previousSelectedId, updated.Id, StringComparison.Ordinal))
+        {
+            SelectedDevice = Others.FirstOrDefault(item => item.Id == updated.Id) ?? Others.FirstOrDefault();
+        }
+
+        RebuildSelectedDetail();
+        Refreshed?.Invoke();
     }
 
     private void RebuildOthers()
@@ -2322,7 +2619,7 @@ public partial class DevicesViewModel(
         {
             SelectedActivity.Add(new ActivityRow(
                 Event: ShellViewModel.Describe(command.Type),
-                Time: ShellViewModel.DescribeMoment(command.IssuedAt),
+                Time: ShellViewModel.DescribeMoment(command.IssuedAt, Use24HourClock),
                 Source: "from this PC",
                 Outcome: OutcomeOf(command.Status, command.ResultMessage),
                 Tone: ToneOf(command.Status)));
@@ -2374,6 +2671,10 @@ public partial class DevicesViewModel(
             return;
         }
 
+        var targetDeviceId = SelectedDevice.Id;
+        var targetDisplayName = SelectedDevice.DisplayName;
+        var requiresStepUpLocally = IsCommandProtected(SelectedDevice, normalised);
+
         IsBusy = true;
         StatusMessage = string.Empty;
 
@@ -2384,41 +2685,70 @@ public partial class DevicesViewModel(
             // The target PC decides which commands need fresh confirmation.
             // Prompt before sending so the user sees one dialog rather than a
             // rejected request followed by a dialog.
-            if (IsCommandProtected(SelectedDevice, normalised) && RequestStepUpPassword is not null)
+            if (requiresStepUpLocally && RequestStepUpPassword is not null)
             {
-                var password = await RequestStepUpPassword(normalised, SelectedDevice.DisplayName);
-                if (password is null)
+                stepUpToken = await AcquireStepUpTokenAsync(normalised, targetDisplayName);
+                if (stepUpToken is null)
                 {
                     StatusMessage = "Cancelled.";
                     return;
                 }
-
-                var challenge = await api.StartStepUpAsync();
-                var verified = await api.VerifyStepUpWithPasswordAsync(challenge!.ChallengeId, password);
-                stepUpToken = verified?.StepUpToken;
             }
 
-            var targetDisplayName = SelectedDevice.DisplayName;
-            var command = await api.IssueCommandAsync(new IssueCommandRequest(
-                Guid.CreateVersion7().ToString(),
-                SelectedDevice.Id,
-                normalised,
-                null,
-                null,
-                stepUpToken));
+            CommandResponse? command;
+            try
+            {
+                command = await api.IssueCommandAsync(new IssueCommandRequest(
+                    Guid.CreateVersion7().ToString(),
+                    targetDeviceId,
+                    normalised,
+                    null,
+                    null,
+                    stepUpToken));
+            }
+            catch (PcConnectApiException ex) when (ex.IsStepUpRequired && stepUpToken is null && RequestStepUpPassword is not null)
+            {
+                // Desktop command policy changed after this client last loaded devices.
+                // Launch the step-up prompt immediately instead of surfacing a raw error.
+                logger.LogInformation("Server required step-up for {Command} on {Device}; prompting user", normalised, targetDisplayName);
+                stepUpToken = await AcquireStepUpTokenAsync(normalised, targetDisplayName);
+                if (stepUpToken is null)
+                {
+                    StatusMessage = "Cancelled.";
+                    _ = LoadAsync();
+                    return;
+                }
+
+                command = await api.IssueCommandAsync(new IssueCommandRequest(
+                    Guid.CreateVersion7().ToString(),
+                    targetDeviceId,
+                    normalised,
+                    null,
+                    null,
+                    stepUpToken));
+            }
 
             if (command is not null)
             {
-                RecentCommands.Insert(0, new CommandItem(command));
+                RecentCommands.Insert(0, CreateCommandItem(command));
+                while (RecentCommands.Count > 50)
+                {
+                    RecentCommands.RemoveAt(RecentCommands.Count - 1);
+                }
+
                 RebuildSelectedDetail();
-                await LoadAsync();
                 StatusMessage = $"{ShellViewModel.Describe(normalised)} sent to {targetDisplayName}.";
+                Refreshed?.Invoke();
             }
         }
         catch (PcConnectApiException ex)
         {
             StatusMessage = ex.Message;
             logger.LogInformation("Command failed: {Code}", ex.Code);
+            if (ex.Code == PCConnect.Core.ErrorCodes.CommandTypeNotAllowed)
+            {
+                _ = LoadAsync();
+            }
         }
         catch (HttpRequestException)
         {
@@ -2427,6 +2757,35 @@ public partial class DevicesViewModel(
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    private async Task<string?> AcquireStepUpTokenAsync(string commandType, string deviceName)
+    {
+        string? errorMessage = null;
+
+        while (true)
+        {
+            // Pre-start the step-up challenge while the user types their password
+            // so verification only waits on a single HTTP round-trip.
+            var challengeTask = api.StartStepUpAsync();
+            var password = await RequestStepUpPassword!(commandType, deviceName, errorMessage);
+            if (password is null)
+            {
+                _ = challengeTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                return null;
+            }
+
+            try
+            {
+                var challenge = await challengeTask;
+                var verified = await api.VerifyStepUpWithPasswordAsync(challenge!.ChallengeId, password);
+                return verified?.StepUpToken;
+            }
+            catch (PcConnectApiException ex) when (ex.Code == PCConnect.Core.ErrorCodes.AuthStepUpInvalid)
+            {
+                errorMessage = ex.Message;
+            }
         }
     }
 
@@ -2440,9 +2799,13 @@ public partial class DevicesViewModel(
 
         try
         {
-            await api.UpdateDeviceAsync(SelectedDevice.Id, new UpdateDeviceRequest(DisplayName: RenameTo.Trim()));
-            await LoadAsync();
-            StatusMessage = $"Renamed to {RenameTo.Trim()}.";
+            var trimmed = RenameTo.Trim();
+            var updated = await api.UpdateDeviceAsync(SelectedDevice.Id, new UpdateDeviceRequest(DisplayName: trimmed));
+            if (updated is not null)
+            {
+                ApplyUpdatedDevice(updated);
+            }
+            StatusMessage = $"Renamed to {trimmed}.";
         }
         catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
         {
@@ -2452,7 +2815,11 @@ public partial class DevicesViewModel(
     }
 
     [RelayCommand]
-    private void ShowLog() => IsLogOpen = true;
+    private void ShowLog()
+    {
+        IsLogOpen = true;
+        _ = RefreshCommandsQuietlyAsync();
+    }
 
     [RelayCommand]
     private void CloseLog() => IsLogOpen = false;
@@ -2467,11 +2834,22 @@ public partial class DevicesViewModel(
         OnPropertyChanged(nameof(SelectedDeviceStatus));
     }
 
-    public void ApplyCommandStatus(CommandStatusEvent status)
+    public bool ApplyCommandStatus(CommandStatusEvent status)
     {
+        RecordStatusOverride(status.Id, status.Status, status.ResultMessage);
+
+        var matched = false;
         foreach (var item in RecentCommands.Where(c => c.Id == status.Id))
         {
-            item.Status = status.Status;
+            if (StatusRank(status.Status) >= StatusRank(item.Status))
+            {
+                item.Status = status.Status;
+            }
+            if (!string.IsNullOrEmpty(status.ResultMessage))
+            {
+                item.ResultMessage = status.ResultMessage;
+            }
+            matched = true;
         }
 
         StatusMessage = status.Status switch
@@ -2483,13 +2861,21 @@ public partial class DevicesViewModel(
         };
 
         RebuildSelectedDetail();
+        if (matched)
+        {
+            Refreshed?.Invoke();
+        }
+        return matched;
     }
 }
 
-public partial class DeviceItem(DeviceResponse device) : ObservableObject
+public partial class DeviceItem(DeviceResponse device, bool use24Hour = true) : ObservableObject
 {
+    private bool _use24Hour = use24Hour;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LastSeenDescription))]
+    [NotifyPropertyChangedFor(nameof(Summary))]
     private bool _isOnline = device.IsOnline;
 
     public string Id { get; } = device.Id;
@@ -2509,13 +2895,20 @@ public partial class DeviceItem(DeviceResponse device) : ObservableObject
     public string LastSeenDescription => IsOnline
         ? "Online"
         : LastSeenAt is { } seen
-            ? $"Last seen {ShellViewModel.DescribeMoment(seen)}"
+            ? $"Last seen {ShellViewModel.DescribeMoment(seen, _use24Hour)}"
             : "Never seen";
 
     /// <summary>"Online · Windows 11" — the line under a PC's name.</summary>
     public string Summary => string.IsNullOrWhiteSpace(OsVersion)
         ? LastSeenDescription
         : $"{LastSeenDescription} · {OsVersion}";
+
+    internal void RefreshTimeFormat(bool use24Hour)
+    {
+        _use24Hour = use24Hour;
+        OnPropertyChanged(nameof(LastSeenDescription));
+        OnPropertyChanged(nameof(Summary));
+    }
 }
 
 public partial class CommandItem(CommandResponse command) : ObservableObject
@@ -2529,7 +2922,7 @@ public partial class CommandItem(CommandResponse command) : ObservableObject
 
     public string Type { get; } = command.Type;
 
-    public string? ResultMessage { get; } = command.ResultMessage;
+    public string? ResultMessage { get; set; } = command.ResultMessage;
 
     public DateTimeOffset IssuedAt { get; } = command.IssuedAt;
 
