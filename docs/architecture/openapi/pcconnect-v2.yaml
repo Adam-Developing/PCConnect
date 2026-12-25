@@ -571,7 +571,8 @@ paths:
     delete:
       tags:
       - Reminders
-      summary: Soft delete; recoverable until the retention job runs.
+      summary: Cancels future occurrences for recurring reminders, or soft-deletes the entire series when
+        `entireSeries=true`.
       operationId: deleteReminder
       parameters:
       - name: reminderId
@@ -580,6 +581,10 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: entireSeries
+        in: query
+        schema:
+          type: boolean
       responses:
         '200':
           description: OK
