@@ -28,10 +28,27 @@ public partial class App : Application
     private CancellationTokenSource? _sessionServerCts;
     private Process? _localAgentProcess;
     private IntPtr _agentJobHandle;
+    private InstanceCoordinator? _instanceCoordinator;
+    private MainWindow? _mainWindow;
+    private bool _openConsoleWhenAlertCloses;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        // Keep the companion alive across full-screen reminder popup closes and
+        // minimize-to-tray hides; shutdown only happens explicitly (Tray -> Exit
+        // or closing the signed-out login window).
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
         base.OnStartup(e);
+
+        _instanceCoordinator = new InstanceCoordinator();
+        if (!await _instanceCoordinator.EnsureSingleInstanceAsync())
+        {
+            _instanceCoordinator.Dispose();
+            _instanceCoordinator = null;
+            Shutdown();
+            return;
+        }
 
         var builder = Host.CreateApplicationBuilder();
 
@@ -81,7 +98,14 @@ public partial class App : Application
         _host.Services.GetRequiredService<RemindersViewModel>().Initialise();
 
         var shell = _host.Services.GetRequiredService<ShellViewModel>();
-        _host.Services.GetRequiredService<ReminderPresenter>().Start();
+        _mainWindow = new MainWindow { DataContext = shell };
+        MainWindow = _mainWindow;
+
+        var appLogger = _host.Services.GetRequiredService<ILoggerFactory>().CreateLogger<App>();
+        _instanceCoordinator.StartListening(
+            () => Dispatcher.InvokeAsync(ShowMainWindow),
+            appLogger);
+
         await shell.InitialiseAsync();
 
         var api = _host.Services.GetRequiredService<PcConnectClient>();
@@ -90,22 +114,68 @@ public partial class App : Application
 
         _host.Services.GetRequiredService<TrayIcon>().Show(ShowMainWindow, Shutdown);
 
+        // Open the console first, then start ReminderPresenter so any startup
+        // catch-up overlay opens cleanly on top of the console and returns focus
+        // to the console once acknowledged.
         ShowMainWindow();
+
+        var presenter = _host.Services.GetRequiredService<ReminderPresenter>();
+        presenter.AlertOverlayClosed += OnAlertOverlayClosed;
+        presenter.Start();
+        _openConsoleWhenAlertCloses = presenter.HasActiveOverlay;
+    }
+
+    private void OnAlertOverlayClosed()
+    {
+        if (_openConsoleWhenAlertCloses)
+        {
+            _openConsoleWhenAlertCloses = false;
+            ShowMainWindow();
+            return;
+        }
+
+        if (_mainWindow is { IsVisible: true } visible && visible.WindowState != WindowState.Minimized)
+        {
+            visible.Activate();
+        }
     }
 
     private void ShowMainWindow()
     {
-        if (MainWindow is { } existing)
+        if (_host is null)
         {
-            existing.Show();
-            existing.WindowState = WindowState.Normal;
-            existing.Activate();
             return;
         }
 
-        var window = new MainWindow { DataContext = _host!.Services.GetRequiredService<ShellViewModel>() };
-        MainWindow = window;
-        window.Show();
+        if (_mainWindow is null || !_mainWindow.IsLoaded && PresentationSource.FromVisual(_mainWindow) is null && _mainWindow.IsVisible)
+        {
+            _mainWindow ??= new MainWindow { DataContext = _host.Services.GetRequiredService<ShellViewModel>() };
+            MainWindow = _mainWindow;
+        }
+
+        // If a full-screen reminder overlay is currently open on screen, ensure
+        // the console opens right behind it and comes into focus as soon as the
+        // user finishes acknowledging the reminders.
+        var presenter = _host.Services.GetService<ReminderPresenter>();
+        if (presenter is { HasActiveOverlay: true })
+        {
+            _openConsoleWhenAlertCloses = true;
+        }
+
+        _mainWindow.Show();
+        if (_mainWindow.WindowState == WindowState.Minimized)
+        {
+            _mainWindow.WindowState = WindowState.Normal;
+        }
+
+        if (presenter is not { HasActiveOverlay: true })
+        {
+            _mainWindow.Activate();
+        }
+        else
+        {
+            presenter.BringOverlayToFront();
+        }
     }
 
     /// <summary>
@@ -325,6 +395,8 @@ public partial class App : Application
         }
 
         base.OnExit(e);
+        _instanceCoordinator?.Dispose();
+        _instanceCoordinator = null;
     }
 }
 

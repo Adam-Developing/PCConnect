@@ -1,8 +1,14 @@
 <Window x:Class="PCConnect.Companion.Views.ReminderWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        WindowState="Maximized" Topmost="True" ShowInTaskbar="False"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        WindowStartupLocation="Manual"
+        SizeToContent="Manual"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
         FontFamily="{StaticResource Sans}"
         Title="PCConnect reminder">
 
@@ -38,9 +44,14 @@
   </Window.Resources>
 
   <!-- The transparent full-screen reminder overlay.
-       Supports both Single-Reminder Mode (1 due reminder) and Multi-Reminder
-       Catch-Up List Mode (2+ missed or simultaneous reminders on 1 screen). -->
-  <Grid x:Name="RootGrid" Background="#8C0F172A" Opacity="0">
+       Sized explicitly to the active monitor's physical bounds (rcMonitor) via
+       Win32 + PerMonitorV2 DIP synchronization so it covers 100% of the screen
+       edge-to-edge at every Windows display scaling factor. -->
+  <Grid x:Name="RootGrid"
+        Background="#8C0F172A"
+        HorizontalAlignment="Stretch"
+        VerticalAlignment="Stretch"
+        Opacity="0">
     <Border x:Name="Card" Width="680" MaxWidth="680" Margin="32" VerticalAlignment="Center" HorizontalAlignment="Center"
             CornerRadius="16" Padding="40,36,40,32" Background="#0B1120"
             RenderTransformOrigin="0.5,0.5">

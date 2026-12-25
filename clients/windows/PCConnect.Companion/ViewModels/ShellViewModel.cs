@@ -117,6 +117,7 @@ public partial class ShellViewModel(
     private bool _isLiveDeviceRefreshHooked;
     private bool _isSettingsHooked;
     private bool _isRealtimeSubscribed;
+    private bool _isInitialisingSignIn;
 
     public void WarmSession()
     {
@@ -137,7 +138,7 @@ public partial class ShellViewModel(
         reminders.ItemsChanged += () => UiDispatcher.Run(() =>
         {
             RebuildWeek();
-            if (IsSignedIn)
+            if (IsSignedIn && !_isInitialisingSignIn)
             {
                 _ = RefreshWeekOccurrencesAsync();
             }
@@ -430,30 +431,27 @@ public partial class ShellViewModel(
     {
         EnsureRemindersHooked();
         IsSignedIn = true;
+        _isInitialisingSignIn = true;
 
-        await account.LoadAsync();
-        await devices.LoadAsync();
-        await reminders.LoadAsync();
-        await RefreshWeekOccurrencesAsync();
-
-        await ResolveThisPcAsync();
-        RebuildWeek();
-        reminders.RefreshTargets();
-        IsStartupHydrated = true;
-        StartupHydrated?.Invoke();
-
-        // This host holds a user credential, not a device one, so recovering
-        // means re-reading what the window shows — never claiming commands,
-        // which is a device's job and would be refused.
-        realtime.RecoverState = _ => UiDispatcher.RunAsync(async () =>
+        try
         {
-            await devices.LoadAsync();
-            await reminders.LoadAsync();
+            await Task.WhenAll(
+                account.LoadAsync(),
+                devices.LoadAsync(),
+                reminders.LoadAsync());
             await RefreshWeekOccurrencesAsync();
+
             await ResolveThisPcAsync();
             RebuildWeek();
             reminders.RefreshTargets();
-        });
+        }
+        finally
+        {
+            _isInitialisingSignIn = false;
+        }
+
+        IsStartupHydrated = true;
+        StartupHydrated?.Invoke();
 
         if (!_isDevicesHooked)
         {
@@ -546,18 +544,40 @@ public partial class ShellViewModel(
                 });
         }
 
+        RefreshLastCommand();
+
+        // Connect SignalR in the background so opening the console window never
+        // blocks on socket negotiation or offline timeouts, and attach
+        // RecoverState after the initial connect so startup state isn't loaded twice.
+        _ = ConnectRealtimeAsync();
+    }
+
+    private async Task ConnectRealtimeAsync()
+    {
         try
         {
             await realtime.StartAsync();
-            IsRealtimeConnected = realtime.IsConnected;
+            await UiDispatcher.RunAsync(() => IsRealtimeConnected = realtime.IsConnected);
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TimeoutException)
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TimeoutException or TaskCanceledException)
         {
             // Not fatal: everything the window shows also works over HTTP.
             logger.LogWarning(ex, "Realtime connection failed; the companion will still work over HTTP");
         }
-
-        RefreshLastCommand();
+        finally
+        {
+            // This host holds a user credential, not a device one, so recovering
+            // on future reconnects means re-reading what the window shows.
+            realtime.RecoverState = _ => UiDispatcher.RunAsync(async () =>
+            {
+                await devices.LoadAsync();
+                await reminders.LoadAsync();
+                await RefreshWeekOccurrencesAsync();
+                await ResolveThisPcAsync();
+                RebuildWeek();
+                reminders.RefreshTargets();
+            });
+        }
     }
 
     /// <summary>
@@ -806,10 +826,9 @@ public partial class ShellViewModel(
         }
 
         var (weekStartUtc, weekEndUtc) = CurrentWeekBoundsUtc();
-        foreach (var id in recurringIds)
-        {
-            await FetchAndCacheOccurrencesAsync(id, weekStartUtc, weekEndUtc);
-        }
+        var lookbackStartUtc = DateTimeOffset.UtcNow.AddHours(-26);
+        var fromUtc = lookbackStartUtc < weekStartUtc ? lookbackStartUtc : weekStartUtc;
+        await Task.WhenAll(recurringIds.Select(id => FetchAndCacheOccurrencesAsync(id, fromUtc, weekEndUtc)));
     }
 
     private async Task RefreshReminderOccurrencesAsync(string reminderId)
@@ -821,14 +840,16 @@ public partial class ShellViewModel(
         }
 
         var (weekStartUtc, weekEndUtc) = CurrentWeekBoundsUtc();
-        await FetchAndCacheOccurrencesAsync(reminderId, weekStartUtc, weekEndUtc);
+        var lookbackStartUtc = DateTimeOffset.UtcNow.AddHours(-26);
+        var fromUtc = lookbackStartUtc < weekStartUtc ? lookbackStartUtc : weekStartUtc;
+        await FetchAndCacheOccurrencesAsync(reminderId, fromUtc, weekEndUtc);
     }
 
     private async Task FetchAndCacheOccurrencesAsync(string reminderId, DateTimeOffset fromUtc, DateTimeOffset toUtc)
     {
         try
         {
-            var items = await api.GetReminderOccurrencesAsync(reminderId, from: fromUtc, to: toUtc, limit: 100);
+            var items = await api.GetReminderOccurrencesAsync(reminderId, from: fromUtc, to: toUtc, limit: 200);
             if (items is { Count: > 0 })
             {
                 UiDispatcher.Run(() => reminders.SetOccurrences(reminderId, items));

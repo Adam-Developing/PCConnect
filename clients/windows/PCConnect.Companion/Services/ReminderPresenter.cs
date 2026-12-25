@@ -24,11 +24,14 @@ public sealed record DueAlertItem(
 /// including missed reminders that fell due while the PC was turned off, asleep,
 /// or offline.
 ///
-/// Always maintains a single active <see cref="ReminderWindow"/>:
+/// Enforces a strict single-window invariant so multiple overlays never stack
+/// or overlap:
 /// - 1 due item opens in Single-Reminder Mode.
-/// - 2+ due/missed items (or a second item arriving while one is already open)
-///   are consolidated into one scrollable Multi-Reminder List screen with
-///   "Mark all as complete", "Snooze all", and per-item Complete/Snooze controls.
+/// - 2+ simultaneous/missed items open directly in Multi-Reminder List Mode.
+/// - If another reminder comes due while an overlay is already open, it is
+///   added straight onto the open overlay's reminder list in-place.
+/// - If an alert arrives during the 140ms close animation, it waits for the
+///   closing overlay to finish closing before opening cleanly.
 /// </summary>
 public sealed class ReminderPresenter(
     PcConnectRealtimeClient realtime,
@@ -39,19 +42,51 @@ public sealed class ReminderPresenter(
     ILogger<ReminderPresenter> logger)
 {
     private static readonly TimeSpan RecurringCatchUpWindow = TimeSpan.FromHours(24);
+    private static readonly TimeSpan BurstCoalesceWindow = TimeSpan.FromMilliseconds(90);
 
     private readonly HashSet<string> _shownOccurrences = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _knownReminderIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DueAlertItem> _pendingAlerts = new(StringComparer.OrdinalIgnoreCase);
+
     private DispatcherTimer? _localDueTimer;
+    private DispatcherTimer? _coalesceTimer;
     private ReminderWindow? _activeWindow;
+    private bool _isStarted;
+
+    /// <summary>
+    /// Fired once the active reminder overlay has completely closed (and no
+    /// buffered alerts are immediately replacing it), allowing the app shell to
+    /// return focus to the console window when appropriate.
+    /// </summary>
+    public event Action? AlertOverlayClosed;
+
+    public bool HasActiveOverlay =>
+        _activeWindow is { IsClosed: false } || _pendingAlerts.Count > 0;
+
+    public void BringOverlayToFront()
+    {
+        if (_activeWindow is { IsClosingOrClosed: false } open)
+        {
+            open.ApplyFullScreenBounds(activate: true);
+        }
+    }
 
     public void Start()
     {
+        if (_isStarted)
+        {
+            return;
+        }
+
+        _isStarted = true;
+        RecordKnownReminderIds();
+
         snoozeService.ReminderSnoozeExpired += info => RunOnUi(() =>
         {
             var isRecurring = IsRecurringReminder(info.ReminderId);
             var key = OccurrenceKey(info.ReminderId, info.DueAt);
             _shownOccurrences.Add(key);
-            PresentItems([new DueAlertItem(key, info.ReminderId, info.Body, info.DueAt, isRecurring, info.Duration)]);
+            EnqueueAlerts([new DueAlertItem(key, info.ReminderId, info.Body, info.DueAt, isRecurring, info.Duration)], immediate: false);
         });
 
         snoozeService.ReminderBatchSnoozeExpired += batch => RunOnUi(() =>
@@ -72,7 +107,7 @@ public sealed class ReminderPresenter(
 
             if (alerts.Count > 0)
             {
-                PresentItems(alerts);
+                EnqueueAlerts(alerts, immediate: true);
             }
         });
 
@@ -89,18 +124,30 @@ public sealed class ReminderPresenter(
             return Task.CompletedTask;
         };
 
-        shell.StartupHydrated += () => RunOnUi(() => EvaluateLocalDueReminders(DateTimeOffset.UtcNow));
+        reminders.LocalIdMapped += (localId, created) => RunOnUi(() =>
+        {
+            _knownReminderIds.Add(created.Id);
+            _shownOccurrences.Add(OccurrenceKey(created.Id, created.DueAt));
+            _activeWindow?.RemapReminderId(localId, created.Id);
+        });
+
+        shell.StartupHydrated += () => RunOnUi(() =>
+        {
+            RecordKnownReminderIds();
+            EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: true);
+        });
 
         reminders.ItemsChanged += () => RunOnUi(() =>
         {
             PruneExternallyResolvedItems();
-            EvaluateLocalDueReminders(DateTimeOffset.UtcNow);
+            RecordKnownReminderIds();
+            EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: false);
         });
 
         reminders.OccurrencesChanged += () => RunOnUi(() =>
         {
             PruneExternallyResolvedItems();
-            EvaluateLocalDueReminders(DateTimeOffset.UtcNow);
+            EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: false);
         });
 
         if (Application.Current?.Dispatcher is { } uiDispatcher)
@@ -108,21 +155,38 @@ public sealed class ReminderPresenter(
             _localDueTimer = new DispatcherTimer(
                 TimeSpan.FromSeconds(2),
                 DispatcherPriority.Background,
-                (_, _) => EvaluateLocalDueReminders(DateTimeOffset.UtcNow),
+                (_, _) => EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: false),
                 uiDispatcher);
             _localDueTimer.Start();
+        }
+
+        // If Start() is called after ShellViewModel.InitialiseAsync() has already
+        // hydrated the session, evaluate startup/missed reminders immediately on
+        // top of the open console.
+        if (shell.IsSignedIn && shell.IsStartupHydrated)
+        {
+            EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: true);
+        }
+    }
+
+    private void RecordKnownReminderIds()
+    {
+        foreach (var r in reminders.Items)
+        {
+            _knownReminderIds.Add(r.Id);
         }
     }
 
     private static void RunOnUi(Action action)
     {
-        if (Application.Current?.Dispatcher is { } dispatcher)
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
         {
-            _ = dispatcher.InvokeAsync(action);
+            action();
         }
         else
         {
-            action();
+            _ = dispatcher.InvokeAsync(action);
         }
     }
 
@@ -202,6 +266,7 @@ public sealed class ReminderPresenter(
                             continue;
                         }
 
+                        var effectiveDueAt = occ;
                         var effectiveBody = r.Body;
                         if (reminders.TryGetOccurrence(r.Id, occ, out var cachedOcc) && cachedOcc is not null)
                         {
@@ -211,13 +276,14 @@ public sealed class ReminderPresenter(
                                 continue;
                             }
 
+                            effectiveDueAt = cachedOcc.OccursAt;
                             if (!string.IsNullOrWhiteSpace(cachedOcc.EffectiveBody))
                             {
                                 effectiveBody = cachedOcc.EffectiveBody;
                             }
                         }
 
-                        var key = OccurrenceKey(r.Id, occ);
+                        var key = OccurrenceKey(r.Id, effectiveDueAt);
                         if (_shownOccurrences.Contains(key) || !seenKeys.Add(key))
                         {
                             continue;
@@ -227,7 +293,7 @@ public sealed class ReminderPresenter(
                             Key: key,
                             ReminderId: r.Id,
                             Body: effectiveBody,
-                            DueAt: occ,
+                            DueAt: effectiveDueAt,
                             IsRecurring: true));
                     }
                 }
@@ -238,7 +304,10 @@ public sealed class ReminderPresenter(
         return dueItems;
     }
 
-    public void EvaluateLocalDueReminders(DateTimeOffset nowUtc)
+    public void EvaluateLocalDueReminders(DateTimeOffset nowUtc) =>
+        EvaluateLocalDueReminders(nowUtc, immediate: false);
+
+    private void EvaluateLocalDueReminders(DateTimeOffset nowUtc, bool immediate)
     {
         var dueItems = CollectDueReminders(nowUtc);
         if (dueItems.Count == 0)
@@ -251,7 +320,7 @@ public sealed class ReminderPresenter(
             _shownOccurrences.Add(item.Key);
         }
 
-        PresentItems(dueItems);
+        EnqueueAlerts(dueItems, immediate: immediate || dueItems.Count >= 2);
     }
 
     private void TryPresentRealtimeDue(
@@ -271,20 +340,31 @@ public sealed class ReminderPresenter(
             return;
         }
 
-        var rem = reminders.Items.FirstOrDefault(r => string.Equals(r.Id, reminderId, StringComparison.Ordinal));
+        var rem = reminders.Items.FirstOrDefault(r => string.Equals(r.Id, reminderId, StringComparison.OrdinalIgnoreCase));
         var isRecurring = rem is not null && !string.IsNullOrEmpty(rem.Rrule);
         if (!isRecurring && rem is { IsCompleted: true })
         {
             return;
         }
 
-        if (isRecurring &&
-            reminders.TryGetOccurrence(reminderId, dueAt, out var cachedOcc) &&
-            cachedOcc is not null &&
-            (string.Equals(cachedOcc.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(cachedOcc.Status, "skipped", StringComparison.OrdinalIgnoreCase)))
+        if (isRecurring)
         {
-            return;
+            // When an edited recurring series dispatches its series-start anchor
+            // older than the 24-hour catch-up window, evaluate concrete due
+            // occurrences instead of popping a stale anchor date.
+            if (dueAt < DateTimeOffset.UtcNow - RecurringCatchUpWindow)
+            {
+                EvaluateLocalDueReminders(DateTimeOffset.UtcNow, immediate: false);
+                return;
+            }
+
+            if (reminders.TryGetOccurrence(reminderId, dueAt, out var cachedOcc) &&
+                cachedOcc is not null &&
+                (string.Equals(cachedOcc.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(cachedOcc.Status, "skipped", StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
         }
 
         var key = OccurrenceKey(reminderId, dueAt);
@@ -293,12 +373,12 @@ public sealed class ReminderPresenter(
             return;
         }
 
-        PresentItems([new DueAlertItem(key, reminderId, body, dueAt, isRecurring)]);
+        EnqueueAlerts([new DueAlertItem(key, reminderId, body, dueAt, isRecurring)], immediate: false);
     }
 
     private void PruneExternallyResolvedItems()
     {
-        if (_activeWindow is null)
+        if (_activeWindow is null || _activeWindow.IsClosingOrClosed)
         {
             return;
         }
@@ -306,10 +386,16 @@ public sealed class ReminderPresenter(
         var keysToRemove = new List<string>();
         foreach (var open in _activeWindow.ActiveItems)
         {
-            var rem = reminders.Items.FirstOrDefault(r => string.Equals(r.Id, open.ReminderId, StringComparison.Ordinal));
+            var rem = reminders.Items.FirstOrDefault(r => string.Equals(r.Id, open.ReminderId, StringComparison.OrdinalIgnoreCase));
             if (rem is null)
             {
-                keysToRemove.Add(open.Key);
+                // Only prune if we previously saw this reminder in Items and it
+                // was subsequently deleted — never prune a fresh realtime alert
+                // whose ReminderChanged event hasn't arrived yet.
+                if (_knownReminderIds.Contains(open.ReminderId))
+                {
+                    keysToRemove.Add(open.Key);
+                }
                 continue;
             }
 
@@ -337,7 +423,7 @@ public sealed class ReminderPresenter(
 
     private bool IsRecurringReminder(string reminderId)
     {
-        var rem = reminders.Items.FirstOrDefault(r => string.Equals(r.Id, reminderId, StringComparison.Ordinal));
+        var rem = reminders.Items.FirstOrDefault(r => string.Equals(r.Id, reminderId, StringComparison.OrdinalIgnoreCase));
         return rem is not null && !string.IsNullOrEmpty(rem.Rrule);
     }
 
@@ -354,22 +440,115 @@ public sealed class ReminderPresenter(
     public static string OccurrenceKey(string reminderId, DateTimeOffset dueAt) =>
         ReminderSnoozeService.OccurrenceKey(reminderId, dueAt);
 
-    private void PresentItems(IReadOnlyList<DueAlertItem> items)
+    private ReminderWindow? ResolveOpenOverlay()
+    {
+        if (_activeWindow is { IsClosed: false } tracked)
+        {
+            return tracked;
+        }
+
+        // Extra defense-in-depth: inspect Application.Current.Windows so two
+        // ReminderWindow instances can never coexist in the same process.
+        if (Application.Current?.Windows.OfType<ReminderWindow>().FirstOrDefault(w => !w.IsClosed) is { } existing)
+        {
+            _activeWindow = existing;
+            return existing;
+        }
+
+        return null;
+    }
+
+    private void EnqueueAlerts(IReadOnlyList<DueAlertItem> items, bool immediate)
     {
         if (items.Count == 0)
         {
             return;
         }
 
-        if (_activeWindow is { IsClosingOrClosed: false } existing)
+        // 1. If an overlay is already open and NOT closing, add the incoming
+        //    reminder(s) directly to its live list right away (promoting Single
+        //    Mode to Multi-Reminder List Mode if a 2nd item arrives).
+        var current = ResolveOpenOverlay();
+        if (current is { IsClosingOrClosed: false })
         {
-            logger.LogInformation("Adding {Count} due reminder(s) to existing active overlay", items.Count);
-            existing.AddOrUpdateItems(items);
-            existing.Activate();
+            logger.LogInformation("Merging {Count} due reminder(s) into active reminder overlay", items.Count);
+            current.AddOrUpdateItems(items);
             return;
         }
 
-        logger.LogInformation("Opening reminder overlay with {Count} due reminder(s)", items.Count);
+        // 2. Buffer incoming alerts.
+        foreach (var item in items)
+        {
+            _pendingAlerts[item.Key] = item;
+        }
+
+        // 3. If an overlay is currently mid-close (140ms fade-out), wait for its
+        //    Closed event to flush _pendingAlerts so two windows never overlap.
+        if (current is { IsClosing: true, IsClosed: false })
+        {
+            return;
+        }
+
+        // 4. Otherwise flush immediately (for startup/batch catch-up) or after a
+        //    90ms burst-coalesce window (so multiple simultaneous SignalR events
+        //    open straight into Multi-Reminder List Mode on frame 1).
+        if (immediate || _pendingAlerts.Count >= 2 || Application.Current?.Dispatcher is not { } dispatcher)
+        {
+            _coalesceTimer?.Stop();
+            FlushPendingAlerts();
+            return;
+        }
+
+        if (_coalesceTimer is null)
+        {
+            _coalesceTimer = new DispatcherTimer(
+                BurstCoalesceWindow,
+                DispatcherPriority.Normal,
+                (_, _) =>
+                {
+                    _coalesceTimer?.Stop();
+                    FlushPendingAlerts();
+                },
+                dispatcher);
+        }
+
+        if (!_coalesceTimer.IsEnabled)
+        {
+            _coalesceTimer.Start();
+        }
+    }
+
+    private void FlushPendingAlerts()
+    {
+        if (_pendingAlerts.Count == 0)
+        {
+            return;
+        }
+
+        var current = ResolveOpenOverlay();
+        if (current is { IsClosing: true, IsClosed: false })
+        {
+            // Still finishing close animation; window.Closed will flush.
+            return;
+        }
+
+        var batch = _pendingAlerts.Values
+            .OrderBy(i => i.DueAt)
+            .ToList();
+        _pendingAlerts.Clear();
+
+        if (current is { IsClosingOrClosed: false })
+        {
+            current.AddOrUpdateItems(batch);
+            return;
+        }
+
+        OpenOverlayWindow(batch);
+    }
+
+    private void OpenOverlayWindow(IReadOnlyList<DueAlertItem> items)
+    {
+        logger.LogInformation("Opening full-screen reminder overlay with {Count} due reminder(s)", items.Count);
 
         var window = new ReminderWindow(
             items,
@@ -415,10 +594,19 @@ public sealed class ReminderPresenter(
             {
                 _activeWindow = null;
             }
+
+            if (_pendingAlerts.Count > 0)
+            {
+                FlushPendingAlerts();
+            }
+            else
+            {
+                AlertOverlayClosed?.Invoke();
+            }
         };
 
         _activeWindow = window;
         window.Show();
-        window.Activate();
+        window.ApplyFullScreenBounds(activate: true);
     }
 }

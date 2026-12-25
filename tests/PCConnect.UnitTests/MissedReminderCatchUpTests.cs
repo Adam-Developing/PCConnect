@@ -1,10 +1,12 @@
 using System.Net;
 using System.Text.Json;
+using System.Windows.Media;
 using Microsoft.Extensions.Logging.Abstractions;
 using PCConnect.Agent.Execution;
 using PCConnect.Client;
 using PCConnect.Companion.Services;
 using PCConnect.Companion.ViewModels;
+using PCConnect.Companion.Views;
 using PCConnect.Core.Contracts;
 using Shouldly;
 
@@ -139,6 +141,90 @@ public sealed class MissedReminderCatchUpTests : IDisposable
         dueAtTwoPm.ShouldNotContain(i => i.ReminderId == "rem-2h" && i.DueAt.ToLocalTime().Hour == 12);
     }
 
+    [Fact]
+    public async Task CompleteManyFromAlertAsync_protects_inflight_occurrences_against_stale_server_refresh()
+    {
+        var localToday = DateTime.Today;
+        var fivePmYesterday = new DateTimeOffset(DateTime.SpecifyKind(localToday.AddDays(-1).AddHours(17), DateTimeKind.Local)).ToUniversalTime();
+        var sixPmYesterday = new DateTimeOffset(DateTime.SpecifyKind(localToday.AddDays(-1).AddHours(18), DateTimeKind.Local)).ToUniversalTime();
+
+        var series = new ReminderResponse(
+            "rem-hourly-gi",
+            "Check build",
+            fivePmYesterday,
+            "17:00",
+            "Etc/UTC",
+            "FREQ=HOURLY",
+            null,
+            false,
+            null,
+            fivePmYesterday,
+            fivePmYesterday);
+
+        _reminders.Items.Add(series);
+
+        var allowPostToFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _handler.PostCompleteAsync = async () =>
+        {
+            await allowPostToFinish.Task;
+            return series;
+        };
+
+        var batchTask = _reminders.CompleteManyFromAlertAsync([
+            ("rem-hourly-gi", fivePmYesterday),
+            ("rem-hourly-gi", sixPmYesterday),
+        ]);
+
+        // Both occurrences must be marked completed optimistically right away, BEFORE the HTTP calls finish
+        _reminders.TryGetOccurrence("rem-hourly-gi", fivePmYesterday, out var occ1).ShouldBeTrue();
+        _reminders.TryGetOccurrence("rem-hourly-gi", sixPmYesterday, out var occ2).ShouldBeTrue();
+        occ1!.Status.ShouldBe("completed");
+        occ2!.Status.ShouldBe("completed");
+
+        // Simulate an intermediate server refresh arriving while POST #2 is still in flight
+        _reminders.SetOccurrences("rem-hourly-gi", [
+            new ReminderOccurrenceResponse(10, "rem-hourly-gi", fivePmYesterday, "completed", fivePmYesterday, null, "Check build"),
+            new ReminderOccurrenceResponse(11, "rem-hourly-gi", sixPmYesterday, "notified", null, null, "Check build"),
+        ]);
+
+        // Stale "notified" snapshot must NOT overwrite the in-flight optimistic completion
+        _reminders.TryGetOccurrence("rem-hourly-gi", sixPmYesterday, out var occ2DuringInflight).ShouldBeTrue();
+        occ2DuringInflight!.Status.ShouldBe("completed");
+
+        allowPostToFinish.SetResult();
+        await batchTask;
+
+        _reminders.TryGetOccurrence("rem-hourly-gi", sixPmYesterday, out var occ2Final).ShouldBeTrue();
+        occ2Final!.Status.ShouldBe("completed");
+    }
+
+    [Fact]
+    public void AlertReminderRowItem_RemapId_updates_local_id_to_server_id_in_place()
+    {
+        var due = new DateTimeOffset(2026, 12, 24, 14, 0, 0, TimeSpan.Zero);
+        var source = new DueAlertItem(
+            ReminderPresenter.OccurrenceKey("local-temp-1", due),
+            "local-temp-1",
+            "Submit timesheet",
+            due,
+            IsRecurring: false);
+
+        var row = new AlertReminderRowItem(
+            source,
+            use24HourClock: true,
+            Brushes.White,
+            Brushes.Transparent,
+            Brushes.Gray,
+            Brushes.Gray);
+
+        var newKey = ReminderPresenter.OccurrenceKey("0194-server-id", due);
+        row.RemapId("0194-server-id", newKey);
+
+        row.ReminderId.ShouldBe("0194-server-id");
+        row.Key.ShouldBe(newKey);
+        row.ToDueAlertItem().ReminderId.ShouldBe("0194-server-id");
+    }
+
     public void Dispose()
     {
         _http.Dispose();
@@ -178,10 +264,19 @@ public sealed class MissedReminderCatchUpTests : IDisposable
 
         public List<ReminderResponse> Reminders { get; set; } = [];
         public Dictionary<string, List<ReminderOccurrenceResponse>> OccurrencesByReminder { get; } = new(StringComparer.Ordinal);
+        public Func<Task<ReminderResponse>>? PostCompleteAsync { get; set; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+
+            if (request.Method == HttpMethod.Post &&
+                path.EndsWith("/complete", StringComparison.OrdinalIgnoreCase) &&
+                PostCompleteAsync is not null)
+            {
+                var completed = await PostCompleteAsync();
+                return await JsonResponse(completed);
+            }
 
             if (path.Contains("/discovery", StringComparison.OrdinalIgnoreCase) ||
                 path.EndsWith("/meta/discovery", StringComparison.OrdinalIgnoreCase) ||
@@ -195,7 +290,7 @@ public sealed class MissedReminderCatchUpTests : IDisposable
                     LegacySunset: new Dictionary<string, DateTimeOffset?>(),
                     Capabilities: ["reminders.targets"],
                     ServerTime: DateTimeOffset.UtcNow);
-                return JsonResponse(discovery);
+                return await JsonResponse(discovery);
             }
 
             if (path.EndsWith("/auth/refresh", StringComparison.OrdinalIgnoreCase))
@@ -206,7 +301,7 @@ public sealed class MissedReminderCatchUpTests : IDisposable
                     RefreshToken: "refresh-token",
                     TokenType: "Bearer",
                     Scopes: ["user"]);
-                return JsonResponse(tokens);
+                return await JsonResponse(tokens);
             }
 
             if (path.EndsWith("/devices", StringComparison.OrdinalIgnoreCase))
@@ -226,12 +321,12 @@ public sealed class MissedReminderCatchUpTests : IDisposable
                         AllowedCommands: [],
                         PasswordRequiredCommands: []),
                 };
-                return JsonResponse(new Page<DeviceResponse>(devices, null));
+                return await JsonResponse(new Page<DeviceResponse>(devices, null));
             }
 
             if (path.Contains("/commands", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse(new Page<CommandResponse>([], null));
+                return await JsonResponse(new Page<CommandResponse>([], null));
             }
 
             if (path.Contains("/occurrences", StringComparison.OrdinalIgnoreCase))
@@ -240,21 +335,21 @@ public sealed class MissedReminderCatchUpTests : IDisposable
                 {
                     if (path.Contains(remId, StringComparison.Ordinal))
                     {
-                        return JsonResponse(occs);
+                        return await JsonResponse(occs);
                     }
                 }
 
-                return JsonResponse(Array.Empty<ReminderOccurrenceResponse>());
+                return await JsonResponse(Array.Empty<ReminderOccurrenceResponse>());
             }
 
             if (path.EndsWith("/reminders", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse(new Page<ReminderResponse>(Reminders, null));
+                return await JsonResponse(new Page<ReminderResponse>(Reminders, null));
             }
 
             if (path.EndsWith("/sessions", StringComparison.OrdinalIgnoreCase))
             {
-                return JsonResponse(new Page<SessionResponse>([], null));
+                return await JsonResponse(new Page<SessionResponse>([], null));
             }
 
             if (path.EndsWith("/profile", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/me", StringComparison.OrdinalIgnoreCase))
@@ -270,13 +365,13 @@ public sealed class MissedReminderCatchUpTests : IDisposable
                     Status: "active",
                     MarketingOptIn: false,
                     CreatedAt: DateTimeOffset.UtcNow);
-                return JsonResponse(profile);
+                return await JsonResponse(profile);
             }
 
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("{}"),
-            });
+            };
         }
 
         private static Task<HttpResponseMessage> JsonResponse<T>(T payload) =>

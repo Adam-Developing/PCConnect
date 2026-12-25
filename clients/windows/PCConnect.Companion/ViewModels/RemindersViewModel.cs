@@ -42,9 +42,11 @@ public partial class RemindersViewModel(
     private bool _isSettingsHooked;
     private Task? _loadTask;
     private readonly Dictionary<(string ReminderId, long UtcMinute), ReminderOccurrenceResponse> _occurrences = new();
+    private readonly HashSet<(string ReminderId, long UtcMinute)> _inFlightAlertCompletions = new();
 
     public event Action? ItemsChanged;
     public event Action? OccurrencesChanged;
+    public event Action<string, ReminderResponse>? LocalIdMapped;
 
     private DateOnly _viewMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
 
@@ -641,6 +643,7 @@ public partial class RemindersViewModel(
                 RemapOccurrencesReminderId(localId, created.Id);
                 RemoveItem(localId, keepRemappedOccurrences: true);
                 UpsertItem(created);
+                LocalIdMapped?.Invoke(localId, created);
             }),
             ct);
     }
@@ -796,10 +799,22 @@ public partial class RemindersViewModel(
     public void SetOccurrences(string reminderId, IEnumerable<ReminderOccurrenceResponse> items)
     {
         var materialized = items as IReadOnlyList<ReminderOccurrenceResponse> ?? items.ToList();
+        var accepted = new List<ReminderOccurrenceResponse>(materialized.Count);
         var changed = false;
         foreach (var item in materialized)
         {
             var key = (reminderId, UtcMinuteKey(item.OccursAt));
+
+            // Do not allow an intermediate server refresh to overwrite an
+            // optimistic "completed" occurrence back to "pending"/"notified"
+            // while its alert completion HTTP request is still in flight.
+            if (_inFlightAlertCompletions.Contains(key) &&
+                !string.Equals(item.Status, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            accepted.Add(item);
             if (!_occurrences.TryGetValue(key, out var existing) || !OccurrenceEquals(existing, item))
             {
                 _occurrences[key] = item;
@@ -809,7 +824,7 @@ public partial class RemindersViewModel(
 
         if (changed)
         {
-            offlineStore?.UpsertOccurrences(reminderId, materialized);
+            offlineStore?.UpsertOccurrences(reminderId, accepted);
             RebuildCalendar();
             RebuildRows();
             OccurrencesChanged?.Invoke();
@@ -2549,19 +2564,54 @@ public partial class RemindersViewModel(
     /// </summary>
     public async Task CompleteFromAlertAsync(string reminderId, DateTimeOffset dueAt)
     {
+        var isRecurring = ApplyOptimisticAlertCompletion(reminderId, dueAt);
+        await SyncAlertCompletionAsync(reminderId, dueAt, isRecurring);
+    }
+
+    /// <summary>
+    /// Marks multiple reminders or recurring occurrences completed together from
+    /// the batch catch-up overlay, applying all local optimistic updates in one
+    /// immediate pass before syncing online or through the offline outbox.
+    /// </summary>
+    public async Task CompleteManyFromAlertAsync(IReadOnlyList<(string ReminderId, DateTimeOffset DueAt)> items)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var work = new List<(string ReminderId, DateTimeOffset DueAt, bool IsRecurring)>(items.Count);
+        foreach (var (reminderId, dueAt) in items)
+        {
+            var isRecurring = ApplyOptimisticAlertCompletion(reminderId, dueAt);
+            work.Add((reminderId, dueAt, isRecurring));
+        }
+
+        ShowStatus(
+            items.Count == 1 ? "Reminder completed." : $"{items.Count} reminders marked as complete.",
+            false);
+
+        await Task.WhenAll(work.Select(w => SyncAlertCompletionAsync(w.ReminderId, w.DueAt, w.IsRecurring)));
+    }
+
+    private bool ApplyOptimisticAlertCompletion(string reminderId, DateTimeOffset dueAt)
+    {
         var item = Items.FirstOrDefault(r => string.Equals(r.Id, reminderId, StringComparison.Ordinal));
         var isRecurring = item is not null && !string.IsNullOrEmpty(item.Rrule);
+        var inflightKey = (reminderId, UtcMinuteKey(dueAt));
+        _inFlightAlertCompletions.Add(inflightKey);
 
         if (isRecurring)
         {
+            TryGetOccurrence(reminderId, dueAt, out var existingOcc);
             UpsertOccurrence(new ReminderOccurrenceResponse(
-                Id: 0,
+                Id: existingOcc?.Id ?? 0,
                 ReminderId: reminderId,
-                OccursAt: dueAt,
+                OccursAt: existingOcc?.OccursAt ?? dueAt,
                 Status: "completed",
                 CompletedAt: DateTimeOffset.UtcNow,
-                CustomBody: null,
-                EffectiveBody: item!.Body));
+                CustomBody: existingOcc?.CustomBody,
+                EffectiveBody: existingOcc?.EffectiveBody ?? item!.Body));
         }
         else if (item is not null)
         {
@@ -2575,52 +2625,43 @@ public partial class RemindersViewModel(
             UpsertItem(optimistic);
         }
 
-        if (offlineStore is not null && ReminderOfflineStore.IsLocalId(reminderId))
-        {
-            offlineStore.EnqueueComplete(reminderId, true, isRecurring ? dueAt : null);
-            return;
-        }
-
-        try
-        {
-            var updated = await api.CompleteReminderAsync(reminderId, completed: true, occurrenceAt: dueAt);
-            if (updated is not null)
-            {
-                offlineStore?.UpsertCachedReminder(updated);
-                UpsertItem(updated);
-            }
-        }
-        catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
-        {
-            offlineStore.EnqueueComplete(reminderId, true, isRecurring ? dueAt : null);
-            logger.LogInformation("Queued offline completion for reminder {ReminderId}", reminderId);
-        }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
-        {
-            logger.LogWarning(ex, "Could not mark reminder {ReminderId} as done", reminderId);
-        }
+        return isRecurring;
     }
 
-    /// <summary>
-    /// Marks multiple reminders or recurring occurrences completed together from
-    /// the batch catch-up overlay, applying all local updates optimistically and
-    /// syncing online or through the offline outbox.
-    /// </summary>
-    public async Task CompleteManyFromAlertAsync(IReadOnlyList<(string ReminderId, DateTimeOffset DueAt)> items)
+    private async Task SyncAlertCompletionAsync(string reminderId, DateTimeOffset dueAt, bool isRecurring)
     {
-        if (items.Count == 0)
+        var inflightKey = (reminderId, UtcMinuteKey(dueAt));
+        try
         {
-            return;
-        }
+            if (offlineStore is not null && ReminderOfflineStore.IsLocalId(reminderId))
+            {
+                offlineStore.EnqueueComplete(reminderId, true, isRecurring ? dueAt : null);
+                return;
+            }
 
-        foreach (var (reminderId, dueAt) in items)
+            try
+            {
+                var updated = await api.CompleteReminderAsync(reminderId, completed: true, occurrenceAt: dueAt);
+                if (updated is not null)
+                {
+                    offlineStore?.UpsertCachedReminder(updated);
+                    UpsertItem(updated);
+                }
+            }
+            catch (Exception ex) when (offlineStore is not null && ReminderOfflineStore.IsTransientOffline(ex))
+            {
+                offlineStore.EnqueueComplete(reminderId, true, isRecurring ? dueAt : null);
+                logger.LogInformation("Queued offline completion for reminder {ReminderId}", reminderId);
+            }
+            catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
+            {
+                logger.LogWarning(ex, "Could not mark reminder {ReminderId} as done", reminderId);
+            }
+        }
+        finally
         {
-            await CompleteFromAlertAsync(reminderId, dueAt);
+            _inFlightAlertCompletions.Remove(inflightKey);
         }
-
-        ShowStatus(
-            items.Count == 1 ? "Reminder completed." : $"{items.Count} reminders marked as complete.",
-            false);
     }
 
     internal static bool HasRecurringSeriesEnded(ReminderResponse? reminder) =>
