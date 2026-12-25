@@ -38,7 +38,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $env:PCCONNECT_CMD_PATH
-$androidRoot = Join-Path $repoRoot "clients\android"
+$androidRoot = Join-Path $repoRoot "clients\mobile"
 
 function Invoke-Checked {
     param(

@@ -67,9 +67,14 @@ yarn-error.log
 *.tsbuildinfo
 frontend/dist/
 
-# ── Android / Gradle ─────────────────────────────────────────────────────────
+# ── Mobile (Kotlin Multiplatform / Compose Multiplatform) ───────────────────
 .gradle/
 .kotlin/
+clients/mobile/.kotlin/
+clients/mobile/build/
+clients/mobile/**/build/
+clients/mobile/.gradle/
+clients/mobile/local.properties
 clients/android/.kotlin/
 clients/android/build/
 clients/android/**/build/
@@ -80,6 +85,16 @@ captures/
 *.apk
 !artifacts/test-builds/PCConnect-Android-Test.apk
 *.aab
+
+# ── iOS / Xcode ──────────────────────────────────────────────────────────────
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive
+*.ipa
+*.dSYM
+*.dSYM.zip
+clients/ios/build/
 
 # ── IDE / OS ─────────────────────────────────────────────────────────────────
 .idea/

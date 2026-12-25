@@ -48,7 +48,8 @@ src/     PCConnect.Api          ASP.NET Core 10 — HTTP API and the SignalR hub
          PCConnect.LegacyMigrator  `pcconnect-import` — the v1 MySQL → v2 PostgreSQL import
 clients/ windows/PCConnect.Agent      the Windows service that receives commands
          windows/PCConnect.Companion  the WPF app that signs in, registers the PC and shows reminders
-         android/                     Kotlin + Jetpack Compose
+         mobile/                      Kotlin Multiplatform + Compose Multiplatform (Android & iOS)
+                                      `app/` (shared UI + logic) and `iosApp/` (thin Xcode host)
 db/      migrations/ verification/ legacy/
 deploy/  docker-compose.yml and everything the VPS needs
 docs/    architecture/ and runbook.md
@@ -101,17 +102,25 @@ Open the PCConnect companion and sign in. That PC is added to the account automa
 appears in the phone app alongside every other PC on the same account. The device secret goes
 into Windows Credential Manager; it crosses the wire exactly once.
 
-### The Android app
+### The mobile app (Android & iOS)
+
+Android and iOS share one **Kotlin Multiplatform + Compose Multiplatform** codebase under
+`clients/mobile/`.
 
 ```bash
-cd clients/android && ./gradlew assembleDebug
+cd clients/mobile && ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug build points at `http://127.0.0.1:5080`. `make mobile` defaults to a connected physical
-Android device (via USB or wireless debugging) when available, falling back to an emulator, and runs
-`adb reverse` so that address reaches the API on the development workstation. The debug application
-has its own `.debug` package and cannot inherit a saved production API URL.
+The debug build points at `http://127.0.0.1:5080` when launched with `-Local`. `make mobile`
+defaults to a connected physical Android device (via USB or wireless debugging) when available,
+falling back to an emulator, and runs `adb reverse` so that address reaches the API on the
+development workstation. The debug application has its own `.debug` package and cannot inherit a
+saved production API URL.
+
+For iOS (macOS + Xcode 15/16+): open `clients/mobile/iosApp/iosApp.xcodeproj`, select an iPhone or
+iPad simulator (iOS 16+), and press Run. See [`clients/mobile/README.md`](clients/mobile/README.md)
+for details.
 
 ---
 
@@ -120,7 +129,7 @@ has its own `.debug` package and cannot inherit a saved production API URL.
 ```bash
 dotnet test tests/PCConnect.UnitTests/PCConnect.UnitTests.csproj
 dotnet test tests/PCConnect.IntegrationTests/PCConnect.IntegrationTests.csproj
-cd clients/android && ./gradlew test
+cd clients/mobile && ./gradlew :app:testDebugUnitTest
 ```
 
 The integration tests start real PostgreSQL 18 and MySQL 8.4 containers through Testcontainers —
