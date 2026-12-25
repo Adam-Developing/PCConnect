@@ -29,6 +29,7 @@ import uk.co.adamkhattab.pcconnect.data.Reminder
 import uk.co.adamkhattab.pcconnect.data.ReminderOccurrenceResponse
 import uk.co.adamkhattab.pcconnect.data.ReminderOfflineStore
 import uk.co.adamkhattab.pcconnect.data.StepUpMethods
+import uk.co.adamkhattab.pcconnect.data.ThemeMode
 import uk.co.adamkhattab.pcconnect.data.TokenStore
 import uk.co.adamkhattab.pcconnect.data.UpdateDeviceRequest
 import uk.co.adamkhattab.pcconnect.data.UpdateReminderOccurrenceRequest
@@ -67,6 +68,7 @@ data class AppState(
     val lockSessionId: Long = 0L,
     val appLockError: String? = null,
     val biometricEnabled: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.System,
     /**
      * Local phone-level protected commands. Target desktop preferences always
      * take priority over these settings when showing or sending commands.
@@ -117,6 +119,7 @@ class AppViewModel(
                 isAppLocked = initiallyLocked,
                 lockSessionId = initialLockSession,
                 biometricEnabled = tokens.requireBiometricForDestructive,
+                themeMode = tokens.themeMode,
                 mobileProtectedCommands = tokens.mobileProtectedCommands,
                 remindersTargetable = offlineStore?.getRemindersTargetable() ?: false,
                 profile = if (initiallySignedIn) offlineStore?.getProfile() else null,
@@ -297,6 +300,7 @@ class AppViewModel(
             appLockEnabled = tokens.appLockEnabled,
             isAppLocked = false,
             biometricEnabled = tokens.requireBiometricForDestructive,
+            themeMode = tokens.themeMode,
             mobileProtectedCommands = tokens.mobileProtectedCommands,
         )
     }
@@ -332,6 +336,7 @@ class AppViewModel(
                 appLockEnabled = tokens.appLockEnabled,
                 isAppLocked = false,
                 biometricEnabled = tokens.requireBiometricForDestructive,
+                themeMode = tokens.themeMode,
                 mobileProtectedCommands = tokens.mobileProtectedCommands,
             )
             return
@@ -1384,6 +1389,7 @@ class AppViewModel(
                         appLockEnabled = tokens.appLockEnabled,
                         isAppLocked = false,
                         biometricEnabled = tokens.requireBiometricForDestructive,
+                        themeMode = tokens.themeMode,
                         mobileProtectedCommands = tokens.mobileProtectedCommands,
                     )
                 } else if (ReminderOfflineStore.isTransientOffline(failure)) {
@@ -1405,6 +1411,12 @@ class AppViewModel(
                 _state.update { it.copy(isLoading = false) }
             }
         }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        if (_state.value.themeMode == mode) return
+        tokens.themeMode = mode
+        _state.update { it.copy(themeMode = mode) }
     }
 
     fun toggleBiometric(enable: Boolean) {

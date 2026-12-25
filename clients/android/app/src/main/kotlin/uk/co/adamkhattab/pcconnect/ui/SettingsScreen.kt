@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.co.adamkhattab.pcconnect.BuildConfig
 import uk.co.adamkhattab.pcconnect.data.CommandTypes
+import uk.co.adamkhattab.pcconnect.data.ThemeMode
 
 @Composable
 fun SettingsScreen(
@@ -46,6 +47,7 @@ fun SettingsScreen(
     onToggleAppLock: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
     onToggleCommandProtection: (String) -> Unit,
+    onSelectThemeMode: (ThemeMode) -> Unit = {},
     baseUrl: String,
     onBaseUrl: (String) -> Unit,
     onChangePassword: (String, String) -> Unit,
@@ -60,6 +62,12 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { ProfileCard(state) }
+        item {
+            AppearanceCard(
+                themeMode = state.themeMode,
+                onSelectThemeMode = onSelectThemeMode,
+            )
+        }
         item {
             SecurityCard(
                 state = state,
@@ -151,6 +159,56 @@ internal fun initialsOf(name: String): String =
         .map { it.first().uppercaseChar() }
         .joinToString("")
         .ifEmpty { "?" }
+
+@Composable
+private fun AppearanceCard(
+    themeMode: ThemeMode,
+    onSelectThemeMode: (ThemeMode) -> Unit,
+) {
+    PcCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(PcColors.PrimaryTint),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PcIcon(
+                        PcIcons.Contrast,
+                        contentDescription = null,
+                        size = 22.dp,
+                        tint = PcColors.Primary,
+                    )
+                }
+
+                Column(Modifier.weight(1f)) {
+                    Text("Appearance", color = PcColors.Ink, style = PcType.BodyStrong)
+                    Caption(
+                        when (themeMode) {
+                            ThemeMode.System -> "Follows your phone's system theme"
+                            ThemeMode.Light -> "Always uses the light theme"
+                            ThemeMode.Dark -> "Always uses the dark theme"
+                        },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            val modes = ThemeMode.entries
+            SegmentedPair(
+                options = modes.map { it.label },
+                selectedIndex = modes.indexOf(themeMode).coerceAtLeast(0),
+                onSelect = { index -> modes.getOrNull(index)?.let(onSelectThemeMode) },
+            )
+        }
+    }
+}
 
 @Composable
 private fun SecurityCard(

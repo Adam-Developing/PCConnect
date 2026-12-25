@@ -174,10 +174,10 @@ fun PcConnectApp(
                         Snackbar(
                             snackbarData = data,
                             shape = PcShapes.Control,
-                            containerColor = PcColors.Ink,
-                            contentColor = Color.White,
-                            actionColor = Color(0xFF60A5FA),
-                            dismissActionContentColor = PcColors.InkDisabled,
+                            containerColor = PcColors.SnackbarBg,
+                            contentColor = PcColors.SnackbarInk,
+                            actionColor = PcColors.SnackbarAction,
+                            dismissActionContentColor = PcColors.SnackbarDismiss,
                         )
                     }
                 },
@@ -336,6 +336,7 @@ fun PcConnectApp(
                                         onToggleAppLock = viewModel::toggleAppLock,
                                         onToggleBiometric = viewModel::toggleBiometric,
                                         onToggleCommandProtection = viewModel::toggleCommandProtection,
+                                        onSelectThemeMode = viewModel::setThemeMode,
                                         baseUrl = viewModel.baseUrl,
                                         onBaseUrl = { viewModel.baseUrl = it },
                                         onChangePassword = viewModel::changePassword,
@@ -544,5 +545,6 @@ private fun BottomNav(selected: Tab, onSelect: (Tab) -> Unit) {
     }
 }
 
+@Composable
 private fun lerpInk(weight: Float): Color =
     androidx.compose.ui.graphics.lerp(PcColors.InkSoft, PcColors.Primary, weight)

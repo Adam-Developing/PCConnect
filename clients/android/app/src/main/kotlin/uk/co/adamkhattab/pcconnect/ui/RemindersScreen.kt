@@ -1790,6 +1790,9 @@ internal fun ReminderDetailDialog(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = PcColors.Primary,
                             unfocusedBorderColor = PcColors.Border,
+                            focusedTextColor = PcColors.Ink,
+                            unfocusedTextColor = PcColors.Ink,
+                            cursorColor = PcColors.Primary,
                         ),
                     )
                 }

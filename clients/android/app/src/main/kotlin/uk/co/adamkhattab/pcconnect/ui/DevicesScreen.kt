@@ -243,7 +243,7 @@ private fun NoDevicesYet(
                             ) {
                                 Text(
                                     "${index + 1}",
-                                    color = androidx.compose.ui.graphics.Color.White,
+                                    color = PcColors.OnInk,
                                     style = PcType.MonoSmall.copy(fontWeight = FontWeight.SemiBold),
                                 )
                             }

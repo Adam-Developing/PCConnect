@@ -1,63 +1,184 @@
 package uk.co.adamkhattab.pcconnect.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import uk.co.adamkhattab.pcconnect.data.ThemeMode
+
+/**
+ * Resolves whether the app should render in dark mode for the chosen [ThemeMode]
+ * and current system appearance.
+ */
+fun resolveIsDarkTheme(themeMode: ThemeMode, systemInDarkTheme: Boolean): Boolean = when (themeMode) {
+    ThemeMode.System -> systemInDarkTheme
+    ThemeMode.Light -> false
+    ThemeMode.Dark -> true
+}
+
+@Immutable
+internal data class PcPalette(
+    val isDark: Boolean,
+    val bg: Color,
+    val surface: Color,
+    val surfaceElevated: Color,
+    val border: Color,
+    val divider: Color,
+    val track: Color,
+    val ink: Color,
+    val onInk: Color,
+    val inkSoft: Color,
+    val inkFaint: Color,
+    val inkDisabled: Color,
+    val primary: Color,
+    val primaryTint: Color,
+    val accent: Color,
+    val onlineDot: Color,
+    val onlineInk: Color,
+    val onlineBg: Color,
+    val offlineDot: Color,
+    val danger: Color,
+    val dangerInk: Color,
+    val dangerBg: Color,
+    val warnDot: Color,
+    val warnInk: Color,
+    val warnBg: Color,
+    val snackbarBg: Color,
+    val snackbarInk: Color,
+    val snackbarAction: Color,
+    val snackbarDismiss: Color,
+)
+
+internal val LightPcPalette = PcPalette(
+    isDark = false,
+    bg = Color(0xFFF8FAFC),
+    surface = Color(0xFFFFFFFF),
+    surfaceElevated = Color(0xFFFFFFFF),
+    border = Color(0xFFE2E8F0),
+    divider = Color(0xFFF1F5F9),
+    track = Color(0xFFF1F5F9),
+    ink = Color(0xFF0F172A),
+    onInk = Color.White,
+    inkSoft = Color(0xFF64748B),
+    inkFaint = Color(0xFF94A3B8),
+    inkDisabled = Color(0xFFCBD5E1),
+    primary = Color(0xFF2563EB),
+    primaryTint = Color(0xFFEFF6FF),
+    accent = Color(0xFF06B6D4),
+    onlineDot = Color(0xFF22C55E),
+    onlineInk = Color(0xFF15803D),
+    onlineBg = Color(0xFFDCFCE7),
+    offlineDot = Color(0xFFEF4444),
+    danger = Color(0xFFEF4444),
+    dangerInk = Color(0xFFB91C1C),
+    dangerBg = Color(0xFFFEE2E2),
+    warnDot = Color(0xFFF59E0B),
+    warnInk = Color(0xFFB45309),
+    warnBg = Color(0xFFFEF3C7),
+    snackbarBg = Color(0xFF0F172A),
+    snackbarInk = Color.White,
+    snackbarAction = Color(0xFF60A5FA),
+    snackbarDismiss = Color(0xFFCBD5E1),
+)
+
+internal val DarkPcPalette = PcPalette(
+    isDark = true,
+    bg = Color(0xFF0B1120),
+    surface = Color(0xFF121A2B),
+    surfaceElevated = Color(0xFF283753),
+    border = Color(0xFF263449),
+    divider = Color(0xFF1E293B),
+    track = Color(0xFF1C273B),
+    ink = Color(0xFFF1F5F9),
+    onInk = Color(0xFF0F172A),
+    inkSoft = Color(0xFFB4C2D4),
+    inkFaint = Color(0xFF8B9BB4),
+    inkDisabled = Color(0xFF3E4E68),
+    primary = Color(0xFF478CFA),
+    primaryTint = Color(0xFF14203D),
+    accent = Color(0xFF22D3EE),
+    onlineDot = Color(0xFF22C55E),
+    onlineInk = Color(0xFF4ADE80),
+    onlineBg = Color(0xFF0F291E),
+    offlineDot = Color(0xFFEF4444),
+    danger = Color(0xFFEF4444),
+    dangerInk = Color(0xFFF87171),
+    dangerBg = Color(0xFF2D1219),
+    warnDot = Color(0xFFF59E0B),
+    warnInk = Color(0xFFFBBF24),
+    warnBg = Color(0xFF2B1E0B),
+    snackbarBg = Color(0xFF243247),
+    snackbarInk = Color(0xFFF8FAFC),
+    snackbarAction = Color(0xFF60A5FA),
+    snackbarDismiss = Color(0xFFB4C2D4),
+)
+
+internal val LocalPcPalette = staticCompositionLocalOf { LightPcPalette }
 
 /**
  * The PCConnect palette.
  *
- * One light scheme, shared with the Windows app so the two clients read as the
- * same product. Blue is the primary — buttons, the active tab, selection —
- * cyan marks a reminder occurrence, and destructive actions have a red of their
- * own so "shut down" never looks like "lock".
- *
- * There is deliberately no dark scheme. The design commits to one look on both
- * platforms; a second palette that nobody drew is a palette nobody has checked
- * the contrast of.
+ * Supports matching Light and Dark schemes. Blue is the primary — buttons, the
+ * active tab, selection — cyan marks a reminder occurrence, and destructive
+ * actions have a red of their own so "shut down" never looks like "lock".
  */
 object PcColors {
+    val IsDark: Boolean @Composable @ReadOnlyComposable get() = LocalPcPalette.current.isDark
+
     /** Page behind the cards. */
-    val Bg = Color(0xFFF8FAFC)
-    val Surface = Color(0xFFFFFFFF)
-    val Border = Color(0xFFE2E8F0)
-    val Divider = Color(0xFFF1F5F9)
-    val Track = Color(0xFFF1F5F9)
+    val Bg: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.bg
+    val Surface: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.surface
+    val SurfaceElevated: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.surfaceElevated
+    val Border: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.border
+    val Divider: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.divider
+    val Track: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.track
 
-    val Ink = Color(0xFF0F172A)
-    val InkSoft = Color(0xFF64748B)
-    val InkFaint = Color(0xFF94A3B8)
-    val InkDisabled = Color(0xFFCBD5E1)
+    val Ink: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.ink
+    val OnInk: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.onInk
+    val InkSoft: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.inkSoft
+    val InkFaint: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.inkFaint
+    val InkDisabled: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.inkDisabled
 
-    val Primary = Color(0xFF2563EB)
-    val PrimaryTint = Color(0xFFEFF6FF)
-    val Accent = Color(0xFF06B6D4)
+    val Primary: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.primary
+    val PrimaryTint: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.primaryTint
+    val Accent: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.accent
 
     // Status. The dot, the icon and a filled button use the vivid value; the
-    // 12px pill *text* uses the darker shade, because #22C55E and #EF4444 at
-    // that size fail contrast against their own tint.
-    val OnlineDot = Color(0xFF22C55E)
-    val OnlineInk = Color(0xFF15803D)
-    val OnlineBg = Color(0xFFDCFCE7)
+    // 12px pill *text* uses the contrast-checked shade against its tint.
+    val OnlineDot: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.onlineDot
+    val OnlineInk: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.onlineInk
+    val OnlineBg: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.onlineBg
 
-    val OfflineDot = Color(0xFFEF4444)
+    val OfflineDot: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.offlineDot
 
-    val Danger = Color(0xFFEF4444)
-    val DangerInk = Color(0xFFB91C1C)
-    val DangerBg = Color(0xFFFEE2E2)
+    val Danger: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.danger
+    val DangerInk: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.dangerInk
+    val DangerBg: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.dangerBg
 
-    val WarnDot = Color(0xFFF59E0B)
-    val WarnInk = Color(0xFFB45309)
-    val WarnBg = Color(0xFFFEF3C7)
+    val WarnDot: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.warnDot
+    val WarnInk: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.warnInk
+    val WarnBg: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.warnBg
+
+    val SnackbarBg: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.snackbarBg
+    val SnackbarInk: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.snackbarInk
+    val SnackbarAction: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.snackbarAction
+    val SnackbarDismiss: Color @Composable @ReadOnlyComposable get() = LocalPcPalette.current.snackbarDismiss
 }
 
 /** Corner radii, named for what they are on rather than by size. */
@@ -116,28 +237,64 @@ object PcType {
     val MonoSmall = TextStyle(fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp)
 }
 
-private val Scheme = lightColorScheme(
-    primary = PcColors.Primary,
-    onPrimary = Color.White,
-    primaryContainer = PcColors.PrimaryTint,
-    onPrimaryContainer = PcColors.Primary,
-    secondary = PcColors.InkSoft,
-    onSecondary = Color.White,
-    tertiary = PcColors.Accent,
-    background = PcColors.Bg,
-    onBackground = PcColors.Ink,
-    surface = PcColors.Surface,
-    onSurface = PcColors.Ink,
-    surfaceVariant = PcColors.Track,
-    onSurfaceVariant = PcColors.InkSoft,
-    outline = PcColors.Border,
-    outlineVariant = PcColors.Divider,
-    error = PcColors.Danger,
-    onError = Color.White,
-    errorContainer = PcColors.DangerBg,
-    onErrorContainer = PcColors.DangerInk,
-    scrim = Color(0xFF0F172A),
-)
+private fun materialColorSchemeFor(palette: PcPalette): ColorScheme =
+    if (palette.isDark) {
+        darkColorScheme(
+            primary = palette.primary,
+            onPrimary = Color.White,
+            primaryContainer = palette.primaryTint,
+            onPrimaryContainer = palette.primary,
+            secondary = palette.inkSoft,
+            onSecondary = palette.bg,
+            tertiary = palette.accent,
+            background = palette.bg,
+            onBackground = palette.ink,
+            surface = palette.surface,
+            onSurface = palette.ink,
+            surfaceVariant = palette.track,
+            onSurfaceVariant = palette.inkSoft,
+            surfaceContainerLowest = palette.bg,
+            surfaceContainerLow = palette.surface,
+            surfaceContainer = palette.surface,
+            surfaceContainerHigh = palette.surface,
+            surfaceContainerHighest = palette.track,
+            outline = palette.border,
+            outlineVariant = palette.divider,
+            error = palette.danger,
+            onError = Color.White,
+            errorContainer = palette.dangerBg,
+            onErrorContainer = palette.dangerInk,
+            scrim = Color(0xFF020617),
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.primary,
+            onPrimary = Color.White,
+            primaryContainer = palette.primaryTint,
+            onPrimaryContainer = palette.primary,
+            secondary = palette.inkSoft,
+            onSecondary = Color.White,
+            tertiary = palette.accent,
+            background = palette.bg,
+            onBackground = palette.ink,
+            surface = palette.surface,
+            onSurface = palette.ink,
+            surfaceVariant = palette.track,
+            onSurfaceVariant = palette.inkSoft,
+            surfaceContainerLowest = palette.bg,
+            surfaceContainerLow = palette.surface,
+            surfaceContainer = palette.surface,
+            surfaceContainerHigh = palette.surface,
+            surfaceContainerHighest = palette.track,
+            outline = palette.border,
+            outlineVariant = palette.divider,
+            error = palette.danger,
+            onError = Color.White,
+            errorContainer = palette.dangerBg,
+            onErrorContainer = palette.dangerInk,
+            scrim = Color(0xFF0F172A),
+        )
+    }
 
 /**
  * Material's own type scale, restated in the design's sizes, so the few places
@@ -160,10 +317,18 @@ private val PcTypography = Typography(
 )
 
 @Composable
-fun PcConnectTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Scheme, typography = PcTypography) {
-        // Surface is what makes LocalContentColor follow the scheme. Without it
-        // every heading outside a Scaffold keeps Compose's default black.
-        Surface(color = PcColors.Bg, contentColor = PcColors.Ink, content = content)
+fun PcConnectTheme(
+    themeMode: ThemeMode = ThemeMode.System,
+    darkTheme: Boolean = resolveIsDarkTheme(themeMode, isSystemInDarkTheme()),
+    content: @Composable () -> Unit,
+) {
+    val palette = if (darkTheme) DarkPcPalette else LightPcPalette
+    val scheme = remember(palette) { materialColorSchemeFor(palette) }
+    CompositionLocalProvider(LocalPcPalette provides palette) {
+        MaterialTheme(colorScheme = scheme, typography = PcTypography) {
+            // Surface is what makes LocalContentColor follow the scheme. Without it
+            // every heading outside a Scaffold keeps Compose's default black.
+            Surface(color = palette.bg, contentColor = palette.ink, content = content)
+        }
     }
 }

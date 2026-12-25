@@ -11,6 +11,20 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
+ * Theme preference persisted on the device independently of the server contract.
+ */
+enum class ThemeMode(val storageKey: String, val label: String) {
+    System("system", "System"),
+    Light("light", "Light"),
+    Dark("dark", "Dark");
+
+    companion object {
+        fun fromStorageKey(value: String?): ThemeMode =
+            entries.firstOrNull { it.storageKey.equals(value?.trim(), ignoreCase = true) } ?: System
+    }
+}
+
+/**
  * The refresh token, encrypted under a hardware-backed key that never leaves
  * the Android Keystore.
  *
@@ -31,8 +45,18 @@ class TokenStore(context: Context) {
     }
 
     fun clear() {
-        preferences.edit().clear().apply()
+        val savedTheme = preferences.getString(KEY_THEME_MODE, null)
+        val editor = preferences.edit().clear()
+        if (savedTheme != null) {
+            editor.putString(KEY_THEME_MODE, savedTheme)
+        }
+        editor.apply()
     }
+
+    /** Device-wide appearance preference; defaults to following the system theme. */
+    var themeMode: ThemeMode
+        get() = ThemeMode.fromStorageKey(preferences.getString(KEY_THEME_MODE, null))
+        set(value) = preferences.edit().putString(KEY_THEME_MODE, value.storageKey).apply()
 
     /** The resolved backend, so a build-time default can be overridden at runtime (06 §1). */
     var baseUrl: String?
@@ -141,6 +165,7 @@ class TokenStore(context: Context) {
         const val PREFERENCES = "pcconnect.session"
         const val KEY_REFRESH = "refreshToken"
         const val KEY_BASE_URL = "baseUrl"
+        const val KEY_THEME_MODE = "themeMode"
         const val KEY_APP_LOCK = "appLockEnabled"
         const val KEY_BIOMETRIC = "requireBiometric"
         const val KEY_PASSWORD_VERIFIER = "passwordVerifier"

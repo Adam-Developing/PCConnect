@@ -648,7 +648,11 @@ private fun IntervalField(interval: Int, unit: String, onChange: (Int) -> Unit, 
                 PcIcon(PcIcons.ExpandMore, null, size = 20.dp, tint = PcColors.InkFaint)
             }
 
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenu(
+                expanded = open,
+                onDismissRequest = { open = false },
+                containerColor = PcColors.Surface,
+            ) {
                 listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 21, 30).forEach { n ->
                     DropdownMenuItem(
                         text = {
@@ -821,11 +825,20 @@ private fun TimePickerSheet(initial: LocalTime, is24Hour: Boolean, onDismiss: ()
             TimePicker(
                 state = state,
                 colors = TimePickerDefaults.colors(
+                    clockDialColor = PcColors.Track,
+                    clockDialSelectedContentColor = Color.White,
+                    clockDialUnselectedContentColor = PcColors.Ink,
                     selectorColor = PcColors.Primary,
-                    containerColor = PcColors.Track,
+                    containerColor = PcColors.Surface,
+                    periodSelectorBorderColor = PcColors.Border,
                     periodSelectorSelectedContainerColor = PcColors.PrimaryTint,
+                    periodSelectorUnselectedContainerColor = Color.Transparent,
+                    periodSelectorSelectedContentColor = PcColors.Primary,
+                    periodSelectorUnselectedContentColor = PcColors.InkSoft,
                     timeSelectorSelectedContainerColor = PcColors.PrimaryTint,
+                    timeSelectorUnselectedContainerColor = PcColors.Track,
                     timeSelectorSelectedContentColor = PcColors.Primary,
+                    timeSelectorUnselectedContentColor = PcColors.Ink,
                 ),
             )
         }

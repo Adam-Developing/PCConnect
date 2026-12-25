@@ -20,7 +20,12 @@ import uk.co.adamkhattab.pcconnect.data.ReminderOccurrenceResponse
 import uk.co.adamkhattab.pcconnect.data.ReminderOfflineStore
 import uk.co.adamkhattab.pcconnect.data.UpdateReminderOccurrenceRequest
 import uk.co.adamkhattab.pcconnect.data.UpdateReminderRequest
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import uk.co.adamkhattab.pcconnect.data.ThemeMode
 import uk.co.adamkhattab.pcconnect.ui.AppViewModel
+import uk.co.adamkhattab.pcconnect.ui.DarkPcPalette
+import uk.co.adamkhattab.pcconnect.ui.LightPcPalette
 import uk.co.adamkhattab.pcconnect.ui.RepeatKind
 import uk.co.adamkhattab.pcconnect.ui.RepeatSpec
 import uk.co.adamkhattab.pcconnect.ui.describeRecurrence
@@ -29,6 +34,7 @@ import uk.co.adamkhattab.pcconnect.ui.filterRemindersByQuery
 import uk.co.adamkhattab.pcconnect.ui.formatNaturalTime
 import uk.co.adamkhattab.pcconnect.ui.hasUnsavedReminderDraftChanges
 import uk.co.adamkhattab.pcconnect.ui.isActiveReminder
+import uk.co.adamkhattab.pcconnect.ui.resolveIsDarkTheme
 import uk.co.adamkhattab.pcconnect.ui.rruleFor
 import uk.co.adamkhattab.pcconnect.ui.scheduleSummary
 import java.time.Instant
@@ -1064,5 +1070,99 @@ class ReminderEditorDraftAndDeleteModeTest {
 
         assertTrue(store.flush(executor))
         assertEquals(listOf("rem-cancel:false", "rem-full:true"), calls)
+    }
+}
+
+class ThemeModeTest {
+
+    @Test
+    fun `missing or invalid storage keys default to System`() {
+        assertEquals(ThemeMode.System, ThemeMode.fromStorageKey(null))
+        assertEquals(ThemeMode.System, ThemeMode.fromStorageKey(""))
+        assertEquals(ThemeMode.System, ThemeMode.fromStorageKey("   "))
+        assertEquals(ThemeMode.System, ThemeMode.fromStorageKey("invalid"))
+    }
+
+    @Test
+    fun `storage keys parse case-insensitively with whitespace trimmed and round-trip`() {
+        assertEquals(ThemeMode.System, ThemeMode.fromStorageKey("  SYSTEM "))
+        assertEquals(ThemeMode.Light, ThemeMode.fromStorageKey("Light"))
+        assertEquals(ThemeMode.Dark, ThemeMode.fromStorageKey(" DARK\n"))
+
+        ThemeMode.entries.forEach { mode ->
+            assertEquals(mode, ThemeMode.fromStorageKey(mode.storageKey))
+        }
+    }
+
+    @Test
+    fun `resolveIsDarkTheme handles all mode and system combinations`() {
+        assertFalse(resolveIsDarkTheme(ThemeMode.System, systemInDarkTheme = false))
+        assertTrue(resolveIsDarkTheme(ThemeMode.System, systemInDarkTheme = true))
+        assertFalse(resolveIsDarkTheme(ThemeMode.Light, systemInDarkTheme = false))
+        assertFalse(resolveIsDarkTheme(ThemeMode.Light, systemInDarkTheme = true))
+        assertTrue(resolveIsDarkTheme(ThemeMode.Dark, systemInDarkTheme = false))
+        assertTrue(resolveIsDarkTheme(ThemeMode.Dark, systemInDarkTheme = true))
+    }
+}
+
+class PaletteContrastTest {
+
+    private fun contrastRatio(a: Color, b: Color): Float {
+        val lumA = a.luminance()
+        val lumB = b.luminance()
+        val lighter = maxOf(lumA, lumB)
+        val darker = minOf(lumA, lumB)
+        return (lighter + 0.05f) / (darker + 0.05f)
+    }
+
+    private fun assertContrastAtLeast(label: String, fg: Color, bg: Color, minimum: Float) {
+        val ratio = contrastRatio(fg, bg)
+        assertTrue("$label contrast ratio $ratio is below $minimum", ratio >= minimum)
+    }
+
+    @Test
+    fun `light palette preserves exact original brand hex colours`() {
+        assertEquals(Color(0xFFF8FAFC), LightPcPalette.bg)
+        assertEquals(Color(0xFFFFFFFF), LightPcPalette.surface)
+        assertEquals(Color(0xFF0F172A), LightPcPalette.ink)
+        assertEquals(Color(0xFF2563EB), LightPcPalette.primary)
+    }
+
+    @Test
+    fun `dark palette text and status pairs meet WCAG AA contrast`() {
+        val p = DarkPcPalette
+
+        // Ink tones on bg, surface, and track
+        listOf("bg" to p.bg, "surface" to p.surface, "track" to p.track).forEach { (surfaceName, bg) ->
+            assertContrastAtLeast("ink on $surfaceName", p.ink, bg, 4.5f)
+            assertContrastAtLeast("inkSoft on $surfaceName", p.inkSoft, bg, 4.5f)
+            assertContrastAtLeast("inkFaint on $surfaceName", p.inkFaint, bg, 4.5f)
+        }
+
+        assertContrastAtLeast("ink on surfaceElevated", p.ink, p.surfaceElevated, 4.5f)
+        assertContrastAtLeast("onInk on ink", p.onInk, p.ink, 4.5f)
+
+        // Primary on bg, surface, primaryTint, and track
+        assertContrastAtLeast("primary on bg", p.primary, p.bg, 4.5f)
+        assertContrastAtLeast("primary on surface", p.primary, p.surface, 4.5f)
+        assertContrastAtLeast("primary on primaryTint", p.primary, p.primaryTint, 4.5f)
+        assertContrastAtLeast("primary on track", p.primary, p.track, 4.5f)
+
+        // Semantic status text
+        assertContrastAtLeast("onlineInk on onlineBg", p.onlineInk, p.onlineBg, 4.5f)
+        assertContrastAtLeast("onlineInk on surface", p.onlineInk, p.surface, 4.5f)
+        assertContrastAtLeast("dangerInk on dangerBg", p.dangerInk, p.dangerBg, 4.5f)
+        assertContrastAtLeast("dangerInk on surface", p.dangerInk, p.surface, 4.5f)
+        assertContrastAtLeast("dangerInk on bg", p.dangerInk, p.bg, 4.5f)
+        assertContrastAtLeast("warnInk on warnBg", p.warnInk, p.warnBg, 4.5f)
+        assertContrastAtLeast("warnInk on surface", p.warnInk, p.surface, 4.5f)
+
+        // Snackbar
+        assertContrastAtLeast("snackbarInk on snackbarBg", p.snackbarInk, p.snackbarBg, 4.5f)
+        assertContrastAtLeast("snackbarAction on snackbarBg", p.snackbarAction, p.snackbarBg, 4.5f)
+
+        // White text/icons on filled primary and danger buttons (WCAG AA large/UI)
+        assertContrastAtLeast("white on primary", Color.White, p.primary, 3.0f)
+        assertContrastAtLeast("white on danger", Color.White, p.danger, 3.0f)
     }
 }

@@ -382,13 +382,13 @@ fun PcChip(
     }
     val ink = when (style) {
         ChipStyle.Tinted -> PcColors.Primary
-        ChipStyle.Selected -> Color.White
+        ChipStyle.Selected -> PcColors.OnInk
         ChipStyle.Disabled -> PcColors.InkDisabled
         ChipStyle.Outline -> PcColors.Ink
     }
     val iconTint = when (style) {
         ChipStyle.Tinted -> PcColors.Primary
-        ChipStyle.Selected -> Color.White
+        ChipStyle.Selected -> PcColors.OnInk
         ChipStyle.Disabled -> PcColors.InkDisabled
         ChipStyle.Outline -> PcColors.InkSoft
     }
@@ -643,7 +643,7 @@ fun SegmentedPair(
         options.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             val bg by animateColorAsState(
-                targetValue = if (selected) PcColors.Surface else Color.Transparent,
+                targetValue = if (selected) PcColors.SurfaceElevated else Color.Transparent,
                 animationSpec = tween(150),
                 label = "segBg",
             )

@@ -3,10 +3,13 @@ package uk.co.adamkhattab.pcconnect
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
@@ -18,6 +21,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import uk.co.adamkhattab.pcconnect.ui.AppViewModel
 import uk.co.adamkhattab.pcconnect.ui.PcConnectApp
 import uk.co.adamkhattab.pcconnect.ui.PcConnectTheme
+import uk.co.adamkhattab.pcconnect.ui.resolveIsDarkTheme
 
 // FragmentActivity rather than ComponentActivity: BiometricPrompt needs a
 // fragment host to show its system dialog.
@@ -44,6 +48,24 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val isDark = resolveIsDarkTheme(state.themeMode, isSystemInDarkTheme())
+
+            DisposableEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                )
+                window.decorView.setBackgroundColor(if (isDark) 0xFF0B1120.toInt() else 0xFFF8FAFC.toInt())
+                onDispose {}
+            }
 
             LaunchedEffect(state.isAppLocked) {
                 if (state.isAppLocked) {
@@ -53,7 +75,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            PcConnectTheme {
+            PcConnectTheme(themeMode = state.themeMode, darkTheme = isDark) {
                 PcConnectApp(
                     viewModel = viewModel,
                     onShareDownloadLink = ::shareDownloadLink,

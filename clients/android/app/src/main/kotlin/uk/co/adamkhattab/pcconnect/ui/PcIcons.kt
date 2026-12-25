@@ -30,6 +30,7 @@ object PcIcons {
     @DrawableRes val Close = R.drawable.ic_close_24
     @DrawableRes val Computer = R.drawable.ic_computer_24
     @DrawableRes val ContentCopy = R.drawable.ic_content_copy_24
+    @DrawableRes val Contrast = R.drawable.ic_contrast_24
     @DrawableRes val Delete = R.drawable.ic_delete_24
     @DrawableRes val Devices = R.drawable.ic_devices_24
     @DrawableRes val Edit = R.drawable.ic_edit_24
