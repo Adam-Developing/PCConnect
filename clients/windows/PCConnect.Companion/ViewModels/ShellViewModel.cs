@@ -1205,11 +1205,14 @@ public partial class ShellViewModel(
                         : "Does not repeat"))
                     : "Does not repeat";
 
+                var (heroTimeAndDate, heroSubtitle) = FormatDetailSchedule(
+                    reminder, isRecurring, recurrence, $"{wi.FullDate} · {wi.Time}", settings.Use24HourClock);
+
                 OpenEventDetail(
                     id: wi.Id,
                     title: isRecurring && reminder is not null ? reminder.Body : wi.Body,
-                    timeAndDate: isRecurring ? recurrence : $"{wi.FullDate} · {wi.Time}",
-                    recurrence: recurrence,
+                    timeAndDate: heroTimeAndDate,
+                    recurrence: heroSubtitle,
                     targets: string.IsNullOrWhiteSpace(wi.TargetText)
                         ? (reminder is not null ? reminders.DescribeTargets(reminder.DeviceIds) : "All PCs")
                         : wi.TargetText,
@@ -1232,11 +1235,14 @@ public partial class ShellViewModel(
                     ? reminder.DueAt.ToLocalTime().ToString("dddd d MMMM yyyy", CultureInfo.CurrentCulture)
                     : rr.DayLabel;
 
+                var (heroTimeAndDate, heroSubtitle) = FormatDetailSchedule(
+                    reminder, isRecurring, recurrenceDesc, $"{fullDate} · {rr.Time}", settings.Use24HourClock);
+
                 OpenEventDetail(
                     id: rr.Id,
                     title: isRecurring && reminder is not null ? reminder.Body : rr.Body,
-                    timeAndDate: isRecurring ? recurrenceDesc : $"{fullDate} · {rr.Time}",
-                    recurrence: recurrenceDesc,
+                    timeAndDate: heroTimeAndDate,
+                    recurrence: heroSubtitle,
                     targets: reminder is not null ? reminders.DescribeTargets(reminder.DeviceIds) : "All PCs",
                     isCompleted: isRecurring ? HasRecurringSeriesEnded(reminder) : rr.IsCompleted,
                     isSnoozed: rr.IsSnoozed,
@@ -1338,6 +1344,52 @@ public partial class ShellViewModel(
         EventDetailOpenRequested?.Invoke();
     }
 
+    private static (string TimeAndDate, string Subtitle) FormatDetailSchedule(
+        ReminderResponse? reminder,
+        bool isRecurring,
+        string recurrenceDesc,
+        string fallbackOneTime,
+        bool use24HourClock)
+    {
+        var isFromGoogleCalendar = string.Equals(reminder?.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
+        if (reminder is not null && isFromGoogleCalendar && reminder.EventOffsetMinutes is > 0)
+        {
+            var offset = reminder.EventOffsetMinutes.Value;
+            var dueLocal = reminder.DueAt.ToLocalTime();
+            var eventStartLocal = reminder.DueAt.AddMinutes(offset).ToLocalTime();
+            var offsetLabel = RemindersViewModel.FormatOffsetLabel(offset);
+
+            if (isRecurring && !string.IsNullOrWhiteSpace(reminder.Rrule))
+            {
+                if (eventStartLocal.Date == dueLocal.Date)
+                {
+                    var eventDesc = Recurrence.Describe(reminder.Rrule, eventStartLocal, use24HourClock);
+                    var alertTime = TimeFormatting.FormatTime(dueLocal.DateTime, use24HourClock);
+                    return (eventDesc, $"Alert: {alertTime} ({offsetLabel} before)");
+                }
+
+                var eventTime = TimeFormatting.FormatTime(eventStartLocal.DateTime, use24HourClock);
+                return ($"Event at {eventTime}", $"Alert: {recurrenceDesc} ({offsetLabel} before)");
+            }
+
+            var eventFull = $"{eventStartLocal.ToString("dddd d MMMM yyyy", CultureInfo.CurrentCulture)} · {TimeFormatting.FormatTime(eventStartLocal.DateTime, use24HourClock)}";
+            var alertStr = dueLocal.Date == eventStartLocal.Date
+                ? TimeFormatting.FormatTime(dueLocal.DateTime, use24HourClock)
+                : $"{dueLocal.ToString("ddd d MMM", CultureInfo.CurrentCulture)} · {TimeFormatting.FormatTime(dueLocal.DateTime, use24HourClock)}";
+            return (eventFull, $"Alert: {alertStr} ({offsetLabel} before)");
+        }
+
+        if (isRecurring)
+        {
+            var subtitle = reminder is not null
+                ? $"Starts {reminder.DueAt.ToLocalTime().ToString("dddd d MMMM yyyy", CultureInfo.CurrentCulture)}"
+                : "Recurring series";
+            return (recurrenceDesc, subtitle);
+        }
+
+        return (fallbackOneTime, recurrenceDesc);
+    }
+
     private static (string Text, string Tone) DescribeEventStatus(
         bool isCompleted,
         bool isSnoozed,
@@ -1360,6 +1412,7 @@ public partial class ShellViewModel(
         string.Equals(a.Source, b.Source, StringComparison.Ordinal) &&
         string.Equals(a.ExternalUrl, b.ExternalUrl, StringComparison.Ordinal) &&
         string.Equals(a.ColorHex, b.ColorHex, StringComparison.Ordinal) &&
+        a.EventOffsetMinutes == b.EventOffsetMinutes &&
         ((a.DeviceIds is null && b.DeviceIds is null) ||
          (a.DeviceIds is not null && b.DeviceIds is not null && a.DeviceIds.SequenceEqual(b.DeviceIds)));
 
@@ -1471,6 +1524,14 @@ public partial class ShellViewModel(
         {
             var localTime = occursAt.ToLocalTime();
             var timeStr = TimeFormatting.FormatTime(localTime.DateTime, settings.Use24HourClock);
+            var parentReminder = reminders.Items.FirstOrDefault(r => r.Id == reminderId);
+            var occOffset = string.Equals(parentReminder?.Source, "google_calendar", StringComparison.OrdinalIgnoreCase) &&
+                            parentReminder?.EventOffsetMinutes is > 0
+                ? parentReminder.EventOffsetMinutes
+                : null;
+            var dateLabel = occOffset is { } om
+                ? $"{localTime.ToString("ddd d MMM", CultureInfo.CurrentCulture)} · Alert {timeStr} (Event {TimeFormatting.FormatTime(occursAt.AddMinutes(om).ToLocalTime().DateTime, settings.Use24HourClock)})"
+                : $"{localTime.ToString("ddd d MMM", CultureInfo.CurrentCulture)} · {timeStr}";
             var isTerminal = string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase) ||
                              string.Equals(status, "skipped", StringComparison.OrdinalIgnoreCase);
             ReminderSnoozeInfo? snoozeInfo = null;
@@ -1486,7 +1547,7 @@ public partial class ShellViewModel(
                 Body = effectiveBody,
                 CustomBody = customBody,
                 Status = status,
-                DateLabel = $"{localTime.ToString("ddd d MMM", CultureInfo.CurrentCulture)} · {timeStr}",
+                DateLabel = dateLabel,
                 IsSnoozed = isSnoozed,
                 SnoozeLabel = isSnoozed && snoozeInfo is not null ? snoozeInfo.FormatSnoozedUntilBadge(settings.Use24HourClock) : null,
                 SnoozeToolTip = isSnoozed && snoozeInfo is not null ? snoozeInfo.FormatSnoozeToolTip(settings.Use24HourClock) : null,

@@ -737,7 +737,7 @@ public sealed class GoogleCalendarService(
                                     }
                                 }
 
-                                changedResponse = ToReminderResponse(updatedRow, trigger.Body, trigger.HtmlLink, trigger.ColorHex);
+                                changedResponse = ToReminderResponse(updatedRow, trigger.Body, trigger.HtmlLink, trigger.ColorHex, trigger.MinutesBefore);
                             }
                             else if (linkChanged || colorChanged || overridesChanged)
                             {
@@ -760,7 +760,7 @@ public sealed class GoogleCalendarService(
                                     CreatedAt = existing.CreatedAt,
                                     UpdatedAt = now,
                                 };
-                                changedResponse = ToReminderResponse(currentRow, currentBody ?? trigger.Body, trigger.HtmlLink, trigger.ColorHex);
+                                changedResponse = ToReminderResponse(currentRow, currentBody ?? trigger.Body, trigger.HtmlLink, trigger.ColorHex, trigger.MinutesBefore);
                             }
 
                             if (changedResponse is not null)
@@ -855,7 +855,7 @@ public sealed class GoogleCalendarService(
                                     Now = now,
                                 }, tx, cancellationToken: ct));
 
-                            var resp = ToReminderResponse(insertedRow, trigger.Body, trigger.HtmlLink, trigger.ColorHex);
+                            var resp = ToReminderResponse(insertedRow, trigger.Body, trigger.HtmlLink, trigger.ColorHex, trigger.MinutesBefore);
                             realtimeEvents.Add(new ReminderChangedEvent("created", resp, resp.Id));
                             created++;
 
@@ -950,7 +950,7 @@ public sealed class GoogleCalendarService(
                                         """, new { Id = existing.ReminderId, Now = now }, tx, cancellationToken: ct));
 
                                 var body = TryDecrypt(dek, endedRow.BodyCiphertext, ReminderService.AssociatedData(userId)) ?? "(No title)";
-                                var resp = ToReminderResponse(endedRow, body, existing.EventHtmlLink, existing.EventColor);
+                                var resp = ToReminderResponse(endedRow, body, existing.EventHtmlLink, existing.EventColor, existing.MinutesBefore);
                                 realtimeEvents.Add(new ReminderChangedEvent("updated", resp, resp.Id));
                                 removed++;
                             }
@@ -1334,7 +1334,8 @@ public sealed class GoogleCalendarService(
         ReminderService.ReminderRow row,
         string body,
         string? htmlLink = null,
-        string? colorHex = null) =>
+        string? colorHex = null,
+        int? eventOffsetMinutes = null) =>
         new(
             row.PublicId.ToString(),
             body,
@@ -1350,7 +1351,8 @@ public sealed class GoogleCalendarService(
             null,
             "google_calendar",
             htmlLink,
-            colorHex ?? GoogleCalendarReminderMapper.DefaultGoogleCalendarColorHex);
+            colorHex ?? GoogleCalendarReminderMapper.DefaultGoogleCalendarColorHex,
+            eventOffsetMinutes);
 
     private static string? TruncateOrNull(string? value, int maxLength) =>
         string.IsNullOrWhiteSpace(value) ? null : Truncate(value.Trim(), maxLength);

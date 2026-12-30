@@ -1273,9 +1273,42 @@ private fun ReminderRow(
     val done = if (isRecurring) reminder.hasHitEndDate() else reminder.isCompleted
     val is24Hour = rememberIs24HourFormat()
 
-    val subtitle = remember(reminder.id, reminder.rrule, reminder.dueAt, reminder.completedAt, isRecurring, done, is24Hour) {
+    val offsetMinutes = if (reminder.isFromGoogleCalendar && (reminder.eventOffsetMinutes ?: 0) > 0) {
+        reminder.eventOffsetMinutes
+    } else {
+        null
+    }
+
+    val subtitle = remember(reminder.id, reminder.rrule, reminder.dueAt, reminder.completedAt, offsetMinutes, isRecurring, done, is24Hour) {
         val parts = mutableListOf<String>()
-        if (isRecurring) {
+        if (offsetMinutes != null) {
+            val dueInstant = TimeSupport.parseInstantOrNull(reminder.dueAt)
+            if (dueInstant != null) {
+                val zone = TimeZone.currentSystemDefault()
+                val dueLocal = dueInstant.toLocalDateTime(zone)
+                val eventInstant = Instant.fromEpochSeconds(dueInstant.epochSeconds + offsetMinutes * 60L)
+                val eventLocal = eventInstant.toLocalDateTime(zone)
+                val offsetLabel = formatEventOffsetLabel(offsetMinutes)
+                if (isRecurring) {
+                    if (eventLocal.date == dueLocal.date) {
+                        describeRecurrence(reminder.rrule, eventInstant.toString(), is24Hour)?.let { parts.add("Event: $it") }
+                        parts.add("Alert $offsetLabel before")
+                    } else {
+                        describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour)?.let { parts.add(it) }
+                        parts.add("Event ${AppViewModel.formatLocalTime(eventLocal.time, is24Hour)}")
+                    }
+                } else {
+                    val eventTimeStr = AppViewModel.formatLocalTime(eventLocal.time, is24Hour)
+                    if (eventLocal.date == dueLocal.date) {
+                        parts.add("Event $eventTimeStr")
+                    } else {
+                        parts.add("Event ${AppViewModel.formatDay(eventInstant.toString(), zone)} $eventTimeStr")
+                    }
+                }
+            } else if (isRecurring) {
+                describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour)?.let { parts.add(it) }
+            }
+        } else if (isRecurring) {
             describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour)?.let { parts.add(it) }
             if (reminder.completedAt != null) {
                 parts.add("Last ran: ${AppViewModel.formatInstant(reminder.completedAt, is24Hour)}")
@@ -1559,15 +1592,42 @@ internal fun ReminderDetailDialog(
             val completedMoment = reminder.completedAt?.let {
                 AppViewModel.formatOccurrenceMoment(it, is24Hour = is24Hour, compact = true)
             }
-            val scheduleHeadline = if (isRecurring) {
-                describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour) ?: "Recurring"
+            val offsetMinutes = if (reminder.isFromGoogleCalendar && (reminder.eventOffsetMinutes ?: 0) > 0) {
+                reminder.eventOffsetMinutes
             } else {
-                AppViewModel.formatOccurrenceMoment(reminder.dueAt, is24Hour = is24Hour)
+                null
             }
-            val scheduleSubline = if (isRecurring) {
-                "Starts ${AppViewModel.formatOccurrenceMoment(reminder.dueAt, is24Hour = is24Hour, compact = true)}"
+            val dueInstant = TimeSupport.parseInstantOrNull(reminder.dueAt)
+            val zone = TimeZone.currentSystemDefault()
+
+            val (scheduleHeadline, scheduleSubline) = if (offsetMinutes != null && dueInstant != null) {
+                val dueLocal = dueInstant.toLocalDateTime(zone)
+                val eventInstant = Instant.fromEpochSeconds(dueInstant.epochSeconds + offsetMinutes * 60L)
+                val eventLocal = eventInstant.toLocalDateTime(zone)
+                val offsetLabel = formatEventOffsetLabel(offsetMinutes)
+                val alertTime = AppViewModel.formatLocalTime(dueLocal.time, is24Hour)
+                if (isRecurring) {
+                    if (eventLocal.date == dueLocal.date) {
+                        val headline = describeRecurrence(reminder.rrule, eventInstant.toString(), is24Hour) ?: "Recurring"
+                        headline to "Alert: $alertTime ($offsetLabel before)"
+                    } else {
+                        val alertDesc = describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour) ?: "Recurring"
+                        "Event at ${AppViewModel.formatLocalTime(eventLocal.time, is24Hour)}" to "Alert: $alertDesc ($offsetLabel before)"
+                    }
+                } else {
+                    val headline = AppViewModel.formatOccurrenceMoment(eventInstant.toString(), is24Hour = is24Hour)
+                    val alertMoment = if (dueLocal.date == eventLocal.date) {
+                        alertTime
+                    } else {
+                        AppViewModel.formatOccurrenceMoment(reminder.dueAt, is24Hour = is24Hour, compact = true)
+                    }
+                    headline to "Alert: $alertMoment ($offsetLabel before)"
+                }
+            } else if (isRecurring) {
+                val headline = describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour) ?: "Recurring"
+                headline to "Starts ${AppViewModel.formatOccurrenceMoment(reminder.dueAt, is24Hour = is24Hour, compact = true)}"
             } else {
-                "One-time reminder"
+                AppViewModel.formatOccurrenceMoment(reminder.dueAt, is24Hour = is24Hour) to "One-time reminder"
             }
             val scheduleEndLine = if (isRecurring && reminder.recurrenceUntil != null) {
                 "Ends ${AppViewModel.formatOccurrenceMoment(reminder.recurrenceUntil, is24Hour = is24Hour, compact = true)}"
@@ -2184,4 +2244,19 @@ private fun OccurrenceBadge(
             .background(bg)
             .padding(horizontal = 5.dp, vertical = 1.dp),
     )
+}
+
+private fun formatEventOffsetLabel(minutes: Int): String = when {
+    minutes <= 0 -> "0 min"
+    minutes % 1440 == 0 -> {
+        val days = minutes / 1440
+        if (days == 1) "1 day" else "$days days"
+    }
+    minutes >= 60 -> {
+        val hours = minutes / 60
+        val rem = minutes % 60
+        val hrText = if (hours == 1) "1 hr" else "$hours hrs"
+        if (rem == 0) hrText else "$hrText $rem min"
+    }
+    else -> "$minutes min"
 }

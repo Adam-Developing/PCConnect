@@ -1145,6 +1145,7 @@ public partial class RemindersViewModel(
         string.Equals(a.Source, b.Source, StringComparison.Ordinal) &&
         string.Equals(a.ExternalUrl, b.ExternalUrl, StringComparison.Ordinal) &&
         string.Equals(a.ColorHex, b.ColorHex, StringComparison.Ordinal) &&
+        a.EventOffsetMinutes == b.EventOffsetMinutes &&
         ((a.DeviceIds is null && b.DeviceIds is null) ||
          (a.DeviceIds is not null && b.DeviceIds is not null && a.DeviceIds.SequenceEqual(b.DeviceIds)));
 
@@ -2043,6 +2044,38 @@ public partial class RemindersViewModel(
         return (earliest is not null, earliest, false);
     }
 
+    internal static string FormatOffsetLabel(int minutes)
+    {
+        if (minutes <= 0)
+        {
+            return "0 min";
+        }
+
+        if (minutes % 1440 == 0)
+        {
+            var days = minutes / 1440;
+            return days == 1 ? "1 day" : $"{days} days";
+        }
+
+        if (minutes >= 60)
+        {
+            var hours = minutes / 60;
+            var rem = minutes % 60;
+            var hrText = hours == 1 ? "1 hr" : $"{hours} hrs";
+            return rem == 0 ? hrText : $"{hrText} {rem} min";
+        }
+
+        return $"{minutes} min";
+    }
+
+    private static string FormatEventShort(DateTimeOffset eventStartLocal, DateTimeOffset dueLocal, bool use24Hour)
+    {
+        var time = TimeFormatting.FormatTime(eventStartLocal.DateTime, use24Hour);
+        return eventStartLocal.Date == dueLocal.Date
+            ? time
+            : $"{eventStartLocal.ToString("ddd d MMM", CultureInfo.CurrentCulture)} {time}";
+    }
+
     private ReminderRow CreateReminderRow(
         ReminderResponse reminder,
         DateTimeOffset local,
@@ -2059,23 +2092,49 @@ public partial class RemindersViewModel(
         DateTimeOffset? occurrenceAt = null)
     {
         var targetDesc = DescribeTargets(reminder.DeviceIds, deviceLookup);
-        var detail = string.IsNullOrEmpty(recurrenceDesc)
-            ? targetDesc
-            : string.IsNullOrEmpty(targetDesc)
-                ? recurrenceDesc
-                : $"{recurrenceDesc} · {targetDesc}";
+        var isFromGoogleCalendar = string.Equals(reminder.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
+        var googleCalendarUrl = isFromGoogleCalendar ? reminder.ExternalUrl : null;
+        var googleCalendarColorHex = isFromGoogleCalendar
+            ? (string.IsNullOrWhiteSpace(reminder.ColorHex) ? "#4285F4" : reminder.ColorHex)
+            : null;
+        var googleCalendarOffsetMinutes = isFromGoogleCalendar && reminder.EventOffsetMinutes is > 0
+            ? reminder.EventOffsetMinutes
+            : null;
+
+        string? displayRecurrence = recurrenceDesc;
+        string? offsetPrefix = null;
+        if (googleCalendarOffsetMinutes is { } offsetMins)
+        {
+            var dueLocal = reminder.DueAt.ToLocalTime();
+            var eventStartLocal = reminder.DueAt.AddMinutes(offsetMins).ToLocalTime();
+            if (isRecurring && !string.IsNullOrWhiteSpace(reminder.Rrule))
+            {
+                if (eventStartLocal.Date == dueLocal.Date)
+                {
+                    displayRecurrence = $"Event: {Recurrence.Describe(reminder.Rrule, eventStartLocal, Use24HourClock)} · Alert {FormatOffsetLabel(offsetMins)} before";
+                }
+                else
+                {
+                    displayRecurrence = $"{recurrenceDesc} · Event {TimeFormatting.FormatTime(eventStartLocal.DateTime, Use24HourClock)}";
+                }
+            }
+            else
+            {
+                offsetPrefix = $"Event {FormatEventShort(eventStartLocal, dueLocal, Use24HourClock)}";
+            }
+        }
+
+        var parts = new List<string>(3);
+        if (!string.IsNullOrEmpty(offsetPrefix)) parts.Add(offsetPrefix);
+        if (!string.IsNullOrEmpty(displayRecurrence)) parts.Add(displayRecurrence);
+        if (!string.IsNullOrEmpty(targetDesc)) parts.Add(targetDesc);
+        var detail = string.Join(" · ", parts);
 
         var snoozeLabel = isSnoozed && snoozeInfo is not null
             ? snoozeInfo.FormatSnoozedUntilBadge(Use24HourClock)
             : null;
         var snoozeToolTip = isSnoozed && snoozeInfo is not null
             ? snoozeInfo.FormatSnoozeToolTip(Use24HourClock)
-            : null;
-
-        var isFromGoogleCalendar = string.Equals(reminder.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
-        var googleCalendarUrl = isFromGoogleCalendar ? reminder.ExternalUrl : null;
-        var googleCalendarColorHex = isFromGoogleCalendar
-            ? (string.IsNullOrWhiteSpace(reminder.ColorHex) ? "#4285F4" : reminder.ColorHex)
             : null;
 
         var timeText = TimeFormatting.FormatTime(local, Use24HourClock);
@@ -2090,7 +2149,7 @@ public partial class RemindersViewModel(
             _reusableRowsByKey.TryGetValue(selectionKey, out var existing) &&
             RowDisplayEquals(existing, reminder.Id, timeText, dayLabel, bodyText, detail, isCompleted, isPast,
                 isSnoozed, snoozeLabel, snoozeToolTip, isDismissed, isRecurring, occurrenceAt,
-                isFromGoogleCalendar, googleCalendarUrl, googleCalendarColorHex))
+                isFromGoogleCalendar, googleCalendarUrl, googleCalendarColorHex, googleCalendarOffsetMinutes))
         {
             existing.SetCheckedSilently(isChecked);
             existing.SelectionChanged = OnRowSelectionChanged;
@@ -2114,7 +2173,8 @@ public partial class RemindersViewModel(
             IsChecked: isChecked,
             IsFromGoogleCalendar: isFromGoogleCalendar,
             GoogleCalendarUrl: googleCalendarUrl,
-            GoogleCalendarColorHex: googleCalendarColorHex);
+            GoogleCalendarColorHex: googleCalendarColorHex,
+            GoogleCalendarOffsetMinutes: googleCalendarOffsetMinutes);
         row.SelectionChanged = OnRowSelectionChanged;
         return row;
     }
@@ -2136,7 +2196,8 @@ public partial class RemindersViewModel(
         DateTimeOffset? occurrenceAt,
         bool isFromGoogleCalendar,
         string? googleCalendarUrl,
-        string? googleCalendarColorHex) =>
+        string? googleCalendarColorHex,
+        int? googleCalendarOffsetMinutes) =>
         string.Equals(existing.Id, id, StringComparison.Ordinal) &&
         string.Equals(existing.Time, time, StringComparison.Ordinal) &&
         string.Equals(existing.DayLabel, dayLabel, StringComparison.Ordinal) &&
@@ -2152,7 +2213,8 @@ public partial class RemindersViewModel(
         existing.OccurrenceAt == occurrenceAt &&
         existing.IsFromGoogleCalendar == isFromGoogleCalendar &&
         string.Equals(existing.GoogleCalendarUrl, googleCalendarUrl, StringComparison.Ordinal) &&
-        string.Equals(existing.GoogleCalendarColorHex, googleCalendarColorHex, StringComparison.Ordinal);
+        string.Equals(existing.GoogleCalendarColorHex, googleCalendarColorHex, StringComparison.Ordinal) &&
+        existing.GoogleCalendarOffsetMinutes == googleCalendarOffsetMinutes;
 
     private void OnRowSelectionChanged(ReminderRow row, bool isChecked)
     {
@@ -2606,7 +2668,8 @@ public partial class RemindersViewModel(
                 DeviceIds: deviceIds,
                 Source: previous?.Source,
                 ExternalUrl: previous?.ExternalUrl,
-                ColorHex: previous?.ColorHex);
+                ColorHex: previous?.ColorHex,
+                EventOffsetMinutes: previous?.EventOffsetMinutes);
 
             if (offlineStore is not null && ReminderOfflineStore.IsLocalId(editingId) && !_inFlightCreates.ContainsKey(editingId))
             {

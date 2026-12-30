@@ -184,12 +184,32 @@ public static class GoogleCalendarReminderMapper
         return DefaultGoogleCalendarColorHex;
     }
 
-    public static string ResolveEventColorHex(string? eventColorId, string? calendarBackgroundColor)
+    public static string ResolveEventColorHex(
+        string? eventColorId,
+        string? calendarBackgroundColor,
+        string? eventLabelId = null,
+        IReadOnlyDictionary<string, string>? eventLabelColors = null)
     {
-        if (!string.IsNullOrWhiteSpace(eventColorId) &&
-            EventColorPalette.TryGetValue(eventColorId.Trim(), out var mapped))
+        if (!string.IsNullOrWhiteSpace(eventLabelId) &&
+            eventLabelColors is not null &&
+            eventLabelColors.TryGetValue(eventLabelId.Trim(), out var labelBg) &&
+            !string.IsNullOrWhiteSpace(labelBg))
         {
-            return mapped;
+            return ResolveCalendarColorHex(null, labelBg);
+        }
+
+        if (!string.IsNullOrWhiteSpace(eventColorId))
+        {
+            var id = eventColorId.Trim();
+            if (EventColorPalette.TryGetValue(id, out var mapped))
+            {
+                return mapped;
+            }
+
+            if (CalendarColorPalette.TryGetValue(id, out var mappedCal))
+            {
+                return mappedCal;
+            }
         }
 
         return ResolveCalendarColorHex(null, calendarBackgroundColor);
@@ -213,7 +233,8 @@ public static class GoogleCalendarReminderMapper
         IReadOnlyList<GoogleEventReminderDto> calendarDefaults,
         string? calendarTimeZone,
         string? userTimeZone,
-        string? calendarBackgroundColor = null)
+        string? calendarBackgroundColor = null,
+        IReadOnlyDictionary<string, string>? eventLabelColors = null)
     {
         if (string.Equals(ev.Status, "cancelled", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(ev.SelfResponseStatus, "declined", StringComparison.OrdinalIgnoreCase))
@@ -230,7 +251,7 @@ public static class GoogleCalendarReminderMapper
         var offsets = ResolveOffsets(ev, calendarDefaults, isAllDay);
         var title = string.IsNullOrWhiteSpace(ev.Summary) ? "(No title)" : ev.Summary.Trim();
         var htmlLink = SanitizeHtmlLink(ev.HtmlLink);
-        var colorHex = ResolveEventColorHex(ev.ColorId, calendarBackgroundColor);
+        var colorHex = ResolveEventColorHex(ev.ColorId, calendarBackgroundColor, ev.EventLabelId, eventLabelColors);
 
         var triggers = new List<ResolvedGoogleCalendarTrigger>(offsets.Count);
         foreach (var minutesBefore in offsets)
@@ -289,13 +310,13 @@ public static class GoogleCalendarReminderMapper
             if (ev.Recurrence is { Count: > 0 } &&
                 TryResolveRecurringSeriesTriggerSet(
                     ev, [], page.DefaultReminders, calendarTimeZone, calendarBackgroundColor, userTimeZone,
-                    expander, windowStartUtc, windowEndUtc, out var standaloneSeries))
+                    expander, windowStartUtc, windowEndUtc, page.EventLabelColors, out var standaloneSeries))
             {
                 results.AddRange(standaloneSeries);
             }
             else
             {
-                results.AddRange(ResolveTriggers(ev, page.DefaultReminders, calendarTimeZone, userTimeZone, calendarBackgroundColor));
+                results.AddRange(ResolveTriggers(ev, page.DefaultReminders, calendarTimeZone, userTimeZone, calendarBackgroundColor, page.EventLabelColors));
             }
         }
 
@@ -310,7 +331,7 @@ public static class GoogleCalendarReminderMapper
                 master.Recurrence is { Count: > 0 } &&
                 TryResolveRecurringSeriesTriggerSet(
                     master, instances, page.DefaultReminders, calendarTimeZone, calendarBackgroundColor, userTimeZone,
-                    expander, windowStartUtc, windowEndUtc, out var masterTriggers))
+                    expander, windowStartUtc, windowEndUtc, page.EventLabelColors, out var masterTriggers))
             {
                 results.AddRange(masterTriggers);
             }
@@ -320,7 +341,7 @@ public static class GoogleCalendarReminderMapper
                 // fall back to importing active instances individually.
                 foreach (var instance in instances)
                 {
-                    results.AddRange(ResolveTriggers(instance, page.DefaultReminders, calendarTimeZone, userTimeZone, calendarBackgroundColor));
+                    results.AddRange(ResolveTriggers(instance, page.DefaultReminders, calendarTimeZone, userTimeZone, calendarBackgroundColor, page.EventLabelColors));
                 }
             }
         }
@@ -338,6 +359,7 @@ public static class GoogleCalendarReminderMapper
         RecurrenceExpander expander,
         DateTimeOffset windowStartUtc,
         DateTimeOffset windowEndUtc,
+        IReadOnlyDictionary<string, string>? eventLabelColors,
         out List<ResolvedGoogleCalendarTrigger> triggers)
     {
         triggers = [];
@@ -350,7 +372,29 @@ public static class GoogleCalendarReminderMapper
         var masterOffsets = ResolveOffsets(master, calendarDefaults, isAllDay);
         var masterTitle = string.IsNullOrWhiteSpace(master.Summary) ? "(No title)" : master.Summary.Trim();
         var masterHtmlLink = SanitizeHtmlLink(master.HtmlLink);
-        var masterColorHex = ResolveEventColorHex(master.ColorId, calendarBackgroundColor);
+        var effectiveMasterColorId = master.ColorId;
+        var effectiveMasterLabelId = master.EventLabelId;
+
+        if (string.IsNullOrWhiteSpace(effectiveMasterColorId) &&
+            string.IsNullOrWhiteSpace(effectiveMasterLabelId) &&
+            instances.Count > 0)
+        {
+            var distinctInstanceColors = instances
+                .Where(static i => !string.IsNullOrWhiteSpace(i.EventLabelId) || !string.IsNullOrWhiteSpace(i.ColorId))
+                .Select(static i => (Label: i.EventLabelId?.Trim(), Color: i.ColorId?.Trim()))
+                .Distinct()
+                .ToList();
+
+            if (distinctInstanceColors.Count == 1 &&
+                instances.All(static i => !string.IsNullOrWhiteSpace(i.EventLabelId) || !string.IsNullOrWhiteSpace(i.ColorId)))
+            {
+                effectiveMasterLabelId = distinctInstanceColors[0].Label;
+                effectiveMasterColorId = distinctInstanceColors[0].Color;
+            }
+        }
+
+        var masterColorHex = ResolveEventColorHex(
+            effectiveMasterColorId, calendarBackgroundColor, effectiveMasterLabelId, eventLabelColors);
 
         var translatedRules = new Dictionary<int, (string Rrule, DateTimeOffset? UntilUtc, DateTimeOffset DueAtUtc)>();
         foreach (var minutesBefore in masterOffsets)
@@ -398,8 +442,12 @@ public static class GoogleCalendarReminderMapper
                     var instOffsets = ResolveOffsets(inst, calendarDefaults, instAllDay);
                     var movedOrRescheduled = Math.Abs((instStartUtc - originalStartUtc).TotalMinutes) >= 1.0;
                     var customOffsetChanged = !inst.UseDefaultReminders && !instOffsets.SequenceEqual(masterOffsets);
-                    var customColorChanged = !string.IsNullOrWhiteSpace(inst.ColorId) &&
-                                             !string.Equals(inst.ColorId.Trim(), master.ColorId?.Trim(), StringComparison.Ordinal);
+                    var hasInstanceExplicitColor = !string.IsNullOrWhiteSpace(inst.EventLabelId) || !string.IsNullOrWhiteSpace(inst.ColorId);
+                    var instColorHex = hasInstanceExplicitColor
+                        ? ResolveEventColorHex(inst.ColorId, calendarBackgroundColor, inst.EventLabelId, eventLabelColors)
+                        : masterColorHex;
+                    var customColorChanged = hasInstanceExplicitColor &&
+                                             !string.Equals(instColorHex, masterColorHex, StringComparison.OrdinalIgnoreCase);
 
                     if (movedOrRescheduled || customOffsetChanged || customColorChanged)
                     {
@@ -407,10 +455,12 @@ public static class GoogleCalendarReminderMapper
                         overrideByMinute[origMinuteKey] = new GoogleCalendarOccurrenceOverride(originalDueUtc, IsSkipped: true, CustomBody: null);
                         if (exceptionInstanceIds.Add(inst.Id))
                         {
-                            var effectiveInst = inst.ColorId is null && master.ColorId is not null
-                                ? inst with { ColorId = master.ColorId }
-                                : inst;
-                            exceptionTriggers.AddRange(ResolveTriggers(effectiveInst, calendarDefaults, calendarTimeZone, userTimeZone, calendarBackgroundColor));
+                            var effectiveInst = inst with
+                            {
+                                ColorId = string.IsNullOrWhiteSpace(inst.ColorId) ? effectiveMasterColorId : inst.ColorId,
+                                EventLabelId = string.IsNullOrWhiteSpace(inst.EventLabelId) ? effectiveMasterLabelId : inst.EventLabelId,
+                            };
+                            exceptionTriggers.AddRange(ResolveTriggers(effectiveInst, calendarDefaults, calendarTimeZone, userTimeZone, calendarBackgroundColor, eventLabelColors));
                         }
                         continue;
                     }

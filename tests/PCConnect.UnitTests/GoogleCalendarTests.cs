@@ -309,6 +309,19 @@ public sealed class GoogleCalendarTests
         // Calendar colorId fallback when backgroundColor is absent
         GoogleCalendarReminderMapper.ResolveCalendarColorHex("14", null).ShouldBe("#039BE5");
 
+        // eventLabelId custom label overrides colorId and calendar background
+        var labelColors = new Dictionary<string, string>
+        {
+            ["label-magenta"] = "#d81b60",
+            ["label-classic"] = "#9fe1e7",
+        };
+        GoogleCalendarReminderMapper.ResolveEventColorHex("7", "#039BE5", "label-magenta", labelColors)
+            .ShouldBe("#D81B60");
+        GoogleCalendarReminderMapper.ResolveEventColorHex(null, "#4285F4", "label-classic", labelColors)
+            .ShouldBe("#039BE5");
+        GoogleCalendarReminderMapper.ResolveEventColorHex(null, "#039BE5", "missing-label", labelColors)
+            .ShouldBe("#039BE5");
+
         GoogleCalendarReminderMapper.SanitizeHtmlLink("https://www.google.com/calendar/event?eid=123")
             .ShouldBe("https://www.google.com/calendar/event?eid=123");
         GoogleCalendarReminderMapper.SanitizeHtmlLink("http://example.com/event").ShouldBeNull();
@@ -541,6 +554,42 @@ public sealed class GoogleCalendarTests
         modal.IsFromGoogleCalendar.ShouldBeTrue();
         modal.HasGoogleCalendarUrl.ShouldBeTrue();
         modal.GoogleCalendarUrl.ShouldBe("https://calendar.google.com/calendar/event?eid=abc");
+    }
+
+    [Fact]
+    public void EventOffsetMinutes_displays_true_event_time_on_recurring_google_calendar_row()
+    {
+        var alertLocal = new DateTimeOffset(DateTime.SpecifyKind(new DateTime(2026, 12, 31, 3, 0, 0), DateTimeKind.Local));
+        var recurringGcal = new ReminderResponse(
+            Id: "rem-meeting-330",
+            Body: "meeting (in 30 min)",
+            DueAt: alertLocal.ToUniversalTime(),
+            DueLocalTime: "03:00",
+            Timezone: TimeZoneInfo.Local.Id,
+            Rrule: "FREQ=DAILY",
+            RecurrenceUntil: null,
+            IsCompleted: false,
+            CompletedAt: null,
+            CreatedAt: alertLocal.ToUniversalTime(),
+            UpdatedAt: alertLocal.ToUniversalTime(),
+            DeviceIds: null,
+            Source: "google_calendar",
+            ExternalUrl: "https://calendar.google.com/calendar/event?eid=meet",
+            ColorHex: "#D81B60",
+            EventOffsetMinutes: 30);
+
+        using var http = new HttpClient();
+        var api = new PcConnectClient(http, new PcConnectClientOptions(), new InMemoryTokenStore());
+        var devices = new DevicesViewModel(api, NullLogger<DevicesViewModel>.Instance);
+        var reminders = new RemindersViewModel(api, devices, NullLogger<RemindersViewModel>.Instance);
+        reminders.Items.Add(recurringGcal);
+        reminders.RebuildRows();
+
+        var row = reminders.RecurringRows.Single();
+        row.GoogleCalendarOffsetMinutes.ShouldBe(30);
+        row.GoogleCalendarColorHex.ShouldBe("#D81B60");
+        row.Detail.ShouldContain("3:30");
+        row.Detail.ShouldContain("30 min before");
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler

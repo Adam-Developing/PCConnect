@@ -166,6 +166,7 @@ data class Reminder(
     val source: String? = null,
     val externalUrl: String? = null,
     val colorHex: String? = null,
+    val eventOffsetMinutes: Int? = null,
 ) {
     val isFromGoogleCalendar: Boolean
         get() = source.equals("google_calendar", ignoreCase = true)

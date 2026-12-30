@@ -879,6 +879,7 @@ class AppViewModel(
                 source = previous?.source,
                 externalUrl = previous?.externalUrl,
                 colorHex = previous?.colorHex,
+                eventOffsetMinutes = previous?.eventOffsetMinutes,
             )
         }
 

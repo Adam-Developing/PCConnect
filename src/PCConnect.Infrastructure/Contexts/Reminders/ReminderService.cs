@@ -1368,6 +1368,7 @@ public sealed class ReminderService(
         public long ReminderId { get; init; }
         public string? EventHtmlLink { get; init; }
         public string? EventColor { get; init; }
+        public int MinutesBefore { get; init; }
     }
 
     private static async Task<IReadOnlyDictionary<long, GoogleSyncMetaRow>> LoadGoogleCalendarMetaAsync(
@@ -1381,7 +1382,8 @@ public sealed class ReminderService(
         var rows = await connection.QueryAsync<GoogleSyncMetaRow>(new CommandDefinition("""
             SELECT reminder_id AS ReminderId,
                    event_html_link AS EventHtmlLink,
-                   event_color AS EventColor
+                   event_color AS EventColor,
+                   minutes_before AS MinutesBefore
               FROM google_calendar_synced_events
              WHERE reminder_id = ANY(@Ids)
             """, new { Ids = reminderIds.ToArray() }, tx, cancellationToken: ct));
@@ -1414,7 +1416,8 @@ public sealed class ReminderService(
             gcalMeta?.EventHtmlLink,
             gcalMeta is not null
                 ? PCConnect.Infrastructure.Contexts.Integrations.GoogleCalendarReminderMapper.ResolveCalendarColorHex(null, gcalMeta.EventColor)
-                : null);
+                : null,
+            gcalMeta?.MinutesBefore);
     }
 
     private static void ZeroKey(byte[]? dek)

@@ -203,7 +203,8 @@ public sealed record ReminderResponse(
     IReadOnlyList<string>? DeviceIds = null,
     string? Source = null,
     string? ExternalUrl = null,
-    string? ColorHex = null);
+    string? ColorHex = null,
+    int? EventOffsetMinutes = null);
 
 public sealed record CreateReminderRequest(
     string Body,

@@ -129,7 +129,8 @@ public sealed record ReminderRow(
     bool IsChecked = false,
     bool IsFromGoogleCalendar = false,
     string? GoogleCalendarUrl = null,
-    string? GoogleCalendarColorHex = null) : System.ComponentModel.INotifyPropertyChanged
+    string? GoogleCalendarColorHex = null,
+    int? GoogleCalendarOffsetMinutes = null) : System.ComponentModel.INotifyPropertyChanged
 {
     private bool _isChecked = IsChecked;
 
