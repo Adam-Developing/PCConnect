@@ -19,7 +19,8 @@ public sealed record GoogleCalendarListItemDto(
     string Summary,
     string? TimeZone,
     bool IsPrimary,
-    string? BackgroundColor = null);
+    string? BackgroundColor = null,
+    string? ColorId = null);
 
 public sealed record GoogleEventReminderDto(
     string Method,
@@ -268,7 +269,8 @@ public sealed class GoogleCalendarHttpGateway(
                     : c.SummaryOverride!,
                 string.IsNullOrWhiteSpace(c.TimeZone) ? null : c.TimeZone,
                 c.Primary == true,
-                string.IsNullOrWhiteSpace(c.BackgroundColor) ? null : c.BackgroundColor))
+                string.IsNullOrWhiteSpace(c.BackgroundColor) ? null : c.BackgroundColor,
+                string.IsNullOrWhiteSpace(c.ColorId) ? null : c.ColorId))
             .ToList();
     }
 
@@ -517,6 +519,9 @@ public sealed class GoogleCalendarHttpGateway(
 
         [JsonPropertyName("backgroundColor")]
         public string? BackgroundColor { get; init; }
+
+        [JsonPropertyName("colorId")]
+        public string? ColorId { get; init; }
     }
 
     private sealed class EventsListWireResponse

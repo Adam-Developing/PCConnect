@@ -504,7 +504,7 @@ public sealed class GoogleCalendarService(
         {
             try
             {
-                await SyncAccountInternalAsync(userId, userPublicId, refreshCalendarList: false, ct);
+                await SyncAccountInternalAsync(userId, userPublicId, refreshCalendarList: true, ct);
                 syncedCount++;
             }
             catch (GoogleTokenRevokedException ex)
@@ -741,6 +741,10 @@ public sealed class GoogleCalendarService(
                             }
                             else if (linkChanged || colorChanged || overridesChanged)
                             {
+                                await connection.ExecuteAsync(new CommandDefinition(
+                                    "UPDATE reminders SET updated_at = @Now WHERE id = @Id",
+                                    new { Now = now, Id = existing.ReminderId }, tx, cancellationToken: ct));
+
                                 var currentRow = new ReminderService.ReminderRow
                                 {
                                     Id = existing.ReminderId,
@@ -1082,7 +1086,7 @@ public sealed class GoogleCalendarService(
         foreach (var cal in calendars)
         {
             var defaultSelected = !hasAnyExisting && (cal.IsPrimary || calendars.Count == 1);
-            var bgColor = GoogleCalendarReminderMapper.NormalizeHexColor(cal.BackgroundColor);
+            var bgColor = GoogleCalendarReminderMapper.ResolveCalendarColorHex(cal.ColorId, cal.BackgroundColor);
             await connection.ExecuteAsync(new CommandDefinition("""
                 INSERT INTO google_calendar_selections
                     (user_id, calendar_id, summary, time_zone, is_primary, is_selected, background_color, updated_at)
@@ -1199,7 +1203,8 @@ public sealed class GoogleCalendarService(
              ORDER BY is_primary DESC, summary ASC
             """, new { UserId = userId }, cancellationToken: ct)))
             .Select(static c => new GoogleCalendarItemResponse(
-                c.CalendarId, c.Summary, c.TimeZone, c.IsPrimary, c.IsSelected, c.BackgroundColor))
+                c.CalendarId, c.Summary, c.TimeZone, c.IsPrimary, c.IsSelected,
+                GoogleCalendarReminderMapper.ResolveCalendarColorHex(null, c.BackgroundColor)))
             .ToList();
 
         var importedCount = await connection.ExecuteScalarAsync<int>(new CommandDefinition("""

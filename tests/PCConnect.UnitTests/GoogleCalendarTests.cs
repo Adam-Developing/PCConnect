@@ -297,6 +297,18 @@ public sealed class GoogleCalendarTests
         GoogleCalendarReminderMapper.ResolveEventColorHex(null, "#0b8043").ShouldBe("#0B8043");
         GoogleCalendarReminderMapper.ResolveEventColorHex("999", "invalid").ShouldBe("#4285F4");
 
+        // Classic API calendar hexes map to Modern Google Calendar UI hexes
+        GoogleCalendarReminderMapper.ResolveCalendarColorHex(null, "#9fe1e7").ShouldBe("#039BE5");
+        GoogleCalendarReminderMapper.ResolveCalendarColorHex(null, "#16a765").ShouldBe("#0B8043");
+        GoogleCalendarReminderMapper.ResolveCalendarColorHex(null, "#cca6ac").ShouldBe("#AD1457");
+        GoogleCalendarReminderMapper.ResolveCalendarColorHex(null, "#9fc6e7").ShouldBe("#4285F4");
+        GoogleCalendarReminderMapper.ResolveEventColorHex(null, "#9fe1e7").ShouldBe("#039BE5");
+
+        // Custom RGB calendar colours pass through unchanged
+        GoogleCalendarReminderMapper.ResolveCalendarColorHex(null, "#ff00aa").ShouldBe("#FF00AA");
+        // Calendar colorId fallback when backgroundColor is absent
+        GoogleCalendarReminderMapper.ResolveCalendarColorHex("14", null).ShouldBe("#039BE5");
+
         GoogleCalendarReminderMapper.SanitizeHtmlLink("https://www.google.com/calendar/event?eid=123")
             .ShouldBe("https://www.google.com/calendar/event?eid=123");
         GoogleCalendarReminderMapper.SanitizeHtmlLink("http://example.com/event").ShouldBeNull();
@@ -395,6 +407,25 @@ public sealed class GoogleCalendarTests
         var movedStandalone = triggers.Single(t => t.GoogleEventId == "master-1_20261214T100000Z");
         movedStandalone.Rrule.ShouldBeNull();
         movedStandalone.DueAtUtc.ShouldBe(DateTimeOffset.Parse("2026-12-15T10:45:00Z"));
+        movedStandalone.ColorHex.ShouldBe("#039BE5"); // Inherits master series ColorId "7"
+
+        // Single-occurrence colour override (ColorId "11" Tomato) becomes an exception trigger with Tomato colour
+        var inst4Recolored = inst1 with
+        {
+            Id = "master-1_20261216T100000Z",
+            StartDateTime = "2026-12-16T10:00:00Z",
+            OriginalStartDateTime = "2026-12-16T10:00:00Z",
+            ColorId = "11",
+        };
+        var pageWithColorOverride = new GoogleCalendarEventsPageDto(
+            DefaultReminders: [],
+            Events: [inst1, inst2Renamed, inst3Moved, inst4Recolored],
+            RecurringMasters: new Dictionary<string, GoogleCalendarEventDto> { ["master-1"] = master });
+        var triggersWithColor = GoogleCalendarReminderMapper.ResolveCalendarPageTriggers(
+            pageWithColorOverride, "Etc/UTC", "#9FE1E7", "Etc/UTC", expander, windowStart, windowEnd);
+        triggersWithColor.Single(t => t.GoogleEventId == "master-1_20261216T100000Z").ColorHex.ShouldBe("#D50000");
+        triggersWithColor.Single(t => t.GoogleEventId == "master-1").OccurrenceOverrides!.ShouldContain(o =>
+            o.OccursAtUtc == DateTimeOffset.Parse("2026-12-16T09:45:00Z") && o.IsSkipped);
     }
 
     [Fact]

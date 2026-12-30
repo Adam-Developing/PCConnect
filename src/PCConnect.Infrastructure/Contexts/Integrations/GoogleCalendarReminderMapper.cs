@@ -52,6 +52,76 @@ public static class GoogleCalendarReminderMapper
         ["11"] = "#D50000", // Tomato
     };
 
+    private static readonly Dictionary<string, string> CalendarColorPalette = new(StringComparer.Ordinal)
+    {
+        ["1"] = "#795548",  // Cocoa
+        ["2"] = "#E67C73",  // Flamingo
+        ["3"] = "#D50000",  // Tomato
+        ["4"] = "#F4511E",  // Tangerine
+        ["5"] = "#EF6C00",  // Pumpkin
+        ["6"] = "#F09300",  // Mango
+        ["7"] = "#009688",  // Eucalyptus
+        ["8"] = "#0B8043",  // Basil
+        ["9"] = "#7CB342",  // Pistachio
+        ["10"] = "#C0CA33", // Avocado
+        ["11"] = "#E4C441", // Citron
+        ["12"] = "#F6BF26", // Banana
+        ["13"] = "#33B679", // Sage
+        ["14"] = "#039BE5", // Peacock
+        ["15"] = "#4285F4", // Cobalt
+        ["16"] = "#3F51B5", // Blueberry
+        ["17"] = "#7986CB", // Lavender
+        ["18"] = "#B39DDB", // Wisteria
+        ["19"] = "#616161", // Graphite
+        ["20"] = "#A79B8E", // Birch
+        ["21"] = "#AD1457", // Beetroot
+        ["22"] = "#D81B60", // Cherry Blossom
+        ["23"] = "#8E24AA", // Grape
+        ["24"] = "#9E69AF", // Amethyst
+    };
+
+    private static readonly Dictionary<string, string> ClassicToModernColors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Classic API calendar colors -> Modern Google Calendar UI colors
+        ["#AC725E"] = "#795548",
+        ["#D06B64"] = "#E67C73",
+        ["#F83A22"] = "#D50000",
+        ["#FA573C"] = "#F4511E",
+        ["#FF7537"] = "#EF6C00",
+        ["#FFAD46"] = "#F09300",
+        ["#42D692"] = "#009688",
+        ["#16A765"] = "#0B8043",
+        ["#7BD148"] = "#7CB342",
+        ["#B3DC6C"] = "#C0CA33",
+        ["#FBE983"] = "#E4C441",
+        ["#FAD165"] = "#F6BF26",
+        ["#92E1C0"] = "#33B679",
+        ["#9FE1E7"] = "#039BE5",
+        ["#9FC6E7"] = "#4285F4",
+        ["#4986E7"] = "#3F51B5",
+        ["#9A9CFF"] = "#7986CB",
+        ["#B99AFF"] = "#B39DDB",
+        ["#C2C2C2"] = "#616161",
+        ["#CABDBF"] = "#A79B8E",
+        ["#CCA6AC"] = "#AD1457",
+        ["#F691B2"] = "#D81B60",
+        ["#CD74E6"] = "#8E24AA",
+        ["#A47AE2"] = "#9E69AF",
+
+        // Classic API event colors -> Modern Google Calendar UI colors
+        ["#A4BDFC"] = "#7986CB",
+        ["#7AE7BF"] = "#33B679",
+        ["#DBADFF"] = "#8E24AA",
+        ["#FF887C"] = "#E67C73",
+        ["#FBD75B"] = "#F6BF26",
+        ["#FFB878"] = "#F4511E",
+        ["#46D6DB"] = "#039BE5",
+        ["#E1E1E1"] = "#616161",
+        ["#5484ED"] = "#3F51B5",
+        ["#51B749"] = "#0B8043",
+        ["#DC2127"] = "#D50000",
+    };
+
     private static readonly string[] WeekdayCodes = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
     private static readonly HashSet<string> SupportedFrequencies = new(StringComparer.OrdinalIgnoreCase)
@@ -95,6 +165,25 @@ public static class GoogleCalendarReminderMapper
         return null;
     }
 
+    public static string ResolveCalendarColorHex(string? calendarColorId, string? calendarBackgroundColor)
+    {
+        var normalized = NormalizeHexColor(calendarBackgroundColor);
+        if (normalized is not null)
+        {
+            return ClassicToModernColors.TryGetValue(normalized, out var modern)
+                ? modern
+                : normalized;
+        }
+
+        if (!string.IsNullOrWhiteSpace(calendarColorId) &&
+            CalendarColorPalette.TryGetValue(calendarColorId.Trim(), out var mapped))
+        {
+            return mapped;
+        }
+
+        return DefaultGoogleCalendarColorHex;
+    }
+
     public static string ResolveEventColorHex(string? eventColorId, string? calendarBackgroundColor)
     {
         if (!string.IsNullOrWhiteSpace(eventColorId) &&
@@ -103,7 +192,7 @@ public static class GoogleCalendarReminderMapper
             return mapped;
         }
 
-        return NormalizeHexColor(calendarBackgroundColor) ?? DefaultGoogleCalendarColorHex;
+        return ResolveCalendarColorHex(null, calendarBackgroundColor);
     }
 
     public static string? SanitizeHtmlLink(string? htmlLink)
@@ -309,14 +398,19 @@ public static class GoogleCalendarReminderMapper
                     var instOffsets = ResolveOffsets(inst, calendarDefaults, instAllDay);
                     var movedOrRescheduled = Math.Abs((instStartUtc - originalStartUtc).TotalMinutes) >= 1.0;
                     var customOffsetChanged = !inst.UseDefaultReminders && !instOffsets.SequenceEqual(masterOffsets);
+                    var customColorChanged = !string.IsNullOrWhiteSpace(inst.ColorId) &&
+                                             !string.Equals(inst.ColorId.Trim(), master.ColorId?.Trim(), StringComparison.Ordinal);
 
-                    if (movedOrRescheduled || customOffsetChanged)
+                    if (movedOrRescheduled || customOffsetChanged || customColorChanged)
                     {
                         matchedOriginalMinutes.Add(origMinuteKey);
                         overrideByMinute[origMinuteKey] = new GoogleCalendarOccurrenceOverride(originalDueUtc, IsSkipped: true, CustomBody: null);
                         if (exceptionInstanceIds.Add(inst.Id))
                         {
-                            exceptionTriggers.AddRange(ResolveTriggers(inst, calendarDefaults, calendarTimeZone, userTimeZone, calendarBackgroundColor));
+                            var effectiveInst = inst.ColorId is null && master.ColorId is not null
+                                ? inst with { ColorId = master.ColorId }
+                                : inst;
+                            exceptionTriggers.AddRange(ResolveTriggers(effectiveInst, calendarDefaults, calendarTimeZone, userTimeZone, calendarBackgroundColor));
                         }
                         continue;
                     }

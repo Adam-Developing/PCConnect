@@ -1023,7 +1023,9 @@ public sealed class ReminderService(
                     targets.GetValueOrDefault(row.ReminderId),
                     meta is not null ? "google_calendar" : null,
                     meta?.EventHtmlLink,
-                    meta is not null ? (meta.EventColor ?? "#4285F4") : null));
+                    meta is not null
+                        ? PCConnect.Infrastructure.Contexts.Integrations.GoogleCalendarReminderMapper.ResolveCalendarColorHex(null, meta.EventColor)
+                        : null));
             }
 
             foreach (var key in keyCache.Values)
@@ -1410,7 +1412,9 @@ public sealed class ReminderService(
             targetIds,
             gcalMeta is not null ? "google_calendar" : null,
             gcalMeta?.EventHtmlLink,
-            gcalMeta is not null ? (gcalMeta.EventColor ?? "#4285F4") : null);
+            gcalMeta is not null
+                ? PCConnect.Infrastructure.Contexts.Integrations.GoogleCalendarReminderMapper.ResolveCalendarColorHex(null, gcalMeta.EventColor)
+                : null);
     }
 
     private static void ZeroKey(byte[]? dek)
