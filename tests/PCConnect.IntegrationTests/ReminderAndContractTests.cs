@@ -598,6 +598,7 @@ public class GoogleCalendarIntegrationTests(ApiFixture fixture)
         var clock = sp.GetRequiredService<IClock>();
         var realtime = sp.GetRequiredService<IRealtimeNotifier>();
         var reminderSvc = sp.GetRequiredService<ReminderService>();
+        var recurrence = sp.GetRequiredService<PCConnect.Infrastructure.Recurrence.RecurrenceExpander>();
 
         var opts = Options.Create(new GoogleCalendarOptions
         {
@@ -609,7 +610,7 @@ public class GoogleCalendarIntegrationTests(ApiFixture fixture)
         });
 
         var gcal = new GoogleCalendarService(
-            db, envelope, cache, clock, realtime, reminderSvc, fakeGateway, opts,
+            db, envelope, cache, clock, realtime, reminderSvc, fakeGateway, recurrence, opts,
             NullLogger<GoogleCalendarService>.Instance);
 
         await using var conn = await db.OpenAsync();
@@ -722,5 +723,9 @@ public class GoogleCalendarIntegrationTests(ApiFixture fixture)
         public Task<GoogleCalendarEventsPageDto> ListEventsAsync(
             string accessToken, string calendarId, DateTimeOffset timeMinUtc, DateTimeOffset timeMaxUtc, CancellationToken ct = default) =>
             Task.FromResult(new GoogleCalendarEventsPageDto([new("popup", 10)], Events));
+
+        public Task<GoogleCalendarEventDto?> GetEventAsync(
+            string accessToken, string calendarId, string eventId, CancellationToken ct = default) =>
+            Task.FromResult(Events.FirstOrDefault(e => e.Id == eventId));
     }
 }
