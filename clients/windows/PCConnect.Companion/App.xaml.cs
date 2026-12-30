@@ -30,6 +30,7 @@ public partial class App : Application
     private IntPtr _agentJobHandle;
     private InstanceCoordinator? _instanceCoordinator;
     private MainWindow? _mainWindow;
+    private bool _isExiting;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -139,8 +140,8 @@ public partial class App : Application
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
 
         _host.Services.GetRequiredService<TrayIcon>().Show(
-            () => Dispatcher.Invoke(ShowMainWindow),
-            () => Dispatcher.Invoke(Shutdown));
+            () => Dispatcher.BeginInvoke(ShowMainWindow),
+            () => Dispatcher.BeginInvoke(BeginExplicitShutdown));
 
         if (shouldShowConsole)
         {
@@ -158,9 +159,11 @@ public partial class App : Application
             return;
         }
 
+        var isCreating = _mainWindow is null;
         if (_mainWindow is null)
         {
             var window = new MainWindow { DataContext = _host.Services.GetRequiredService<ShellViewModel>() };
+            window.ApplyWindowPlacement(_host.Services.GetRequiredService<CompanionSettings>());
             window.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_mainWindow, window))
@@ -172,20 +175,27 @@ public partial class App : Application
             MainWindow = window;
         }
 
-        _mainWindow.Show();
-        if (_mainWindow.WindowState == WindowState.Minimized)
+        var targetWindow = _mainWindow;
+        var wasHidden = isCreating || !targetWindow.IsVisible;
+        if (wasHidden)
         {
-            _mainWindow.WindowState = WindowState.Normal;
+            _host.Services.GetRequiredService<ShellViewModel>().ResetTransientWindowState();
+        }
+
+        targetWindow.Show();
+        if (targetWindow.WindowState == WindowState.Minimized)
+        {
+            targetWindow.WindowState = WindowState.Normal;
         }
 
         var presenter = _host.Services.GetService<ReminderPresenter>();
         if (presenter is not { HasActiveOverlay: true })
         {
-            BringWindowToForeground(_mainWindow);
+            BringWindowToForeground(targetWindow);
         }
         else
         {
-            presenter.NotifyConsoleShownBehindOverlay(_mainWindow);
+            presenter.NotifyConsoleShownBehindOverlay(targetWindow);
             presenter.BringOverlayToFront();
         }
     }
@@ -430,37 +440,176 @@ public partial class App : Application
         }
     }
 
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        FlushUserState();
+        base.OnSessionEnding(e);
+    }
+
+    private void FlushUserState()
+    {
+        if (_host is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var settings = _host.Services.GetService<CompanionSettings>();
+            if (settings is not null)
+            {
+                if (_mainWindow is not null)
+                {
+                    _mainWindow.SaveWindowPlacement(settings);
+                }
+
+                settings.Flush();
+            }
+
+            if (_host.Services.GetService<ReminderOfflineStore>() is { } offlineStore)
+            {
+                offlineStore.FlushPersistenceAsync().GetAwaiter().GetResult();
+            }
+        }
+        catch
+        {
+            // Best-effort persistence flush on shutdown/logoff.
+        }
+    }
+
+    private void BeginExplicitShutdown()
+    {
+        if (_isExiting)
+        {
+            return;
+        }
+
+        _isExiting = true;
+        try
+        {
+            _host?.Services.GetService<TrayIcon>()?.Dispose();
+        }
+        catch
+        {
+            // Best-effort early tray icon removal.
+        }
+
+        if (_mainWindow is not null)
+        {
+            _mainWindow.IsApplicationExiting = true;
+        }
+
+        Shutdown(0);
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
-        Microsoft.Win32.SystemEvents.SessionSwitch -= OnSystemSessionSwitch;
-        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
-        _sessionServerCts?.Cancel();
+        _isExiting = true;
+
+        try
+        {
+            Microsoft.Win32.SystemEvents.SessionSwitch -= OnSystemSessionSwitch;
+            Microsoft.Win32.SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
+        }
+        catch
+        {
+            // Best-effort event unhook during shutdown.
+        }
+
+        try
+        {
+            _sessionServerCts?.Cancel();
+        }
+        catch
+        {
+            // Ignore already-disposed cancellation source.
+        }
+
+        try
+        {
+            FlushUserState();
+        }
+        catch
+        {
+            // Best-effort persistence flush.
+        }
 
         // Terminate the local user-session agent synchronously BEFORE stopping the host,
         // because WPF does not await async void OnExit methods.
-        StopLocalAgents();
+        try
+        {
+            StopLocalAgents();
+        }
+        catch
+        {
+            // Best-effort agent cleanup.
+        }
+
+        try
+        {
+            _instanceCoordinator?.Dispose();
+        }
+        catch
+        {
+            // Best-effort mutex/pipe cleanup.
+        }
+        finally
+        {
+            _instanceCoordinator = null;
+        }
 
         if (_host is not null)
         {
+            var host = _host;
+            _host = null;
+
             try
             {
-                _host.Services.GetService<TrayIcon>()?.Dispose();
-                Task.Run(() => _host.StopAsync(TimeSpan.FromSeconds(2))).GetAwaiter().GetResult();
+                host.Services.GetService<TrayIcon>()?.Dispose();
             }
             catch
             {
-                // Best-effort host shutdown
+                // Best-effort tray icon disposal.
             }
-            finally
+
+            try
             {
-                _host.Dispose();
-                _host = null;
+                Task.Run(async () =>
+                {
+                    try
+                    {
+                        await host.StopAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Best-effort host stop.
+                    }
+
+                    try
+                    {
+                        if (host is IAsyncDisposable asyncDisposable)
+                        {
+                            await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            host.Dispose();
+                        }
+                    }
+                    catch
+                    {
+                        // Best-effort host disposal.
+                    }
+                }).Wait(TimeSpan.FromSeconds(3));
+            }
+            catch
+            {
+                // Do not hang shutdown if a background task does not finish within the timeout.
             }
         }
 
         base.OnExit(e);
-        _instanceCoordinator?.Dispose();
-        _instanceCoordinator = null;
+        Environment.Exit(e.ApplicationExitCode);
     }
 }
 

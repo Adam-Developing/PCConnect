@@ -126,7 +126,10 @@ public sealed record ReminderRow(
     bool IsDismissed = false,
     bool IsRecurring = false,
     DateTimeOffset? OccurrenceAt = null,
-    bool IsChecked = false) : System.ComponentModel.INotifyPropertyChanged
+    bool IsChecked = false,
+    bool IsFromGoogleCalendar = false,
+    string? GoogleCalendarUrl = null,
+    string? GoogleCalendarColorHex = null) : System.ComponentModel.INotifyPropertyChanged
 {
     private bool _isChecked = IsChecked;
 
@@ -246,7 +249,11 @@ public sealed record WeekItem(
     bool IsCompleted = false,
     bool IsSnoozed = false,
     string? SnoozeLabel = null,
-    bool IsDismissed = false)
+    bool IsDismissed = false,
+    string? SnoozeToolTip = null,
+    bool IsFromGoogleCalendar = false,
+    string? GoogleCalendarUrl = null,
+    string? GoogleCalendarColorHex = null)
 {
     public bool IsDismissedBadgeVisible => false;
     public bool IsWonTRerunBadgeVisible => false;
@@ -320,6 +327,28 @@ public sealed partial class EventDetailModalViewModel : ObservableObject
     [ObservableProperty]
     private bool _isLoadingOccurrences;
 
+    [ObservableProperty]
+    private string _snoozedUntilText = string.Empty;
+
+    [ObservableProperty]
+    private string _snoozedAtText = string.Empty;
+
+    public DateTimeOffset? FocusedSnoozeDueAt { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGoogleCalendarUrl))]
+    private bool _isFromGoogleCalendar;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGoogleCalendarUrl))]
+    private string? _googleCalendarUrl;
+
+    [ObservableProperty]
+    private string _googleCalendarColorHex = "#4285F4";
+
+    public bool HasGoogleCalendarUrl =>
+        IsFromGoogleCalendar && !string.IsNullOrWhiteSpace(GoogleCalendarUrl);
+
     public System.Collections.ObjectModel.ObservableCollection<OccurrenceItemViewModel> Occurrences { get; } = new();
 
     public bool CanCancelFuture => IsRecurring && !IsCompleted;
@@ -358,6 +387,9 @@ public sealed partial class OccurrenceItemViewModel : ObservableObject
 
     [ObservableProperty]
     private string? _snoozeLabel;
+
+    [ObservableProperty]
+    private string? _snoozeToolTip;
 
     [ObservableProperty]
     private bool _isEditing;
@@ -604,6 +636,7 @@ public static class Recurrence
 
         var parts = ParseParts(rrule);
         var byDay = parts.GetValueOrDefault("BYDAY")?.Split(',') ?? [];
+        var byMonthDay = parts.GetValueOrDefault("BYMONTHDAY");
         var interval = int.TryParse(parts.GetValueOrDefault("INTERVAL"), out var n) && n > 0 ? n : 1;
         var countSuffix = int.TryParse(parts.GetValueOrDefault("COUNT"), out var c) && c > 0
             ? (c == 1 ? " · 1 time" : $" · {c} times")
@@ -622,8 +655,7 @@ public static class Recurrence
             "HOURLY" => $"Every {interval} hours",
             "DAILY" when interval == 1 => $"Every day at {timeStr}",
             "DAILY" => $"Every {interval} days at {timeStr}",
-            "MONTHLY" when interval == 1 => $"Every month on the {Ordinal(date.Day)} at {timeStr}",
-            "MONTHLY" => $"Every {interval} months on the {Ordinal(date.Day)} at {timeStr}",
+            "MONTHLY" => DescribeMonthly(byDay, byMonthDay, interval, date.Day, timeStr),
             "YEARLY" when interval == 1 => $"Every {date.Day} {date.ToString("MMMM", CultureInfo.InvariantCulture)} at {timeStr}",
             "YEARLY" => $"Every {interval} years on {date.Day} {date.ToString("MMMM", CultureInfo.InvariantCulture)} at {timeStr}",
             "WEEKLY" when byDay.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(["MO", "TU", "WE", "TH", "FR"]) =>
@@ -632,6 +664,41 @@ public static class Recurrence
         };
 
         return baseText + countSuffix;
+    }
+
+    private static string DescribeMonthly(string[] byDay, string? byMonthDay, int interval, int defaultDay, string timeStr)
+    {
+        var prefix = interval == 1 ? "Every month" : $"Every {interval} months";
+
+        if (byDay.Length == 1 && TryParseOrdinalByDay(byDay[0], out var ord, out var dow))
+        {
+            var ordText = ord switch
+            {
+                -1 => "last",
+                1 => "1st",
+                2 => "2nd",
+                3 => "3rd",
+                > 3 => $"{ord}th",
+                < -1 => $"{Math.Abs(ord)}th-to-last",
+                _ => Ordinal(Math.Abs(ord)),
+            };
+            return $"{prefix} on the {ordText} {FullName(dow)} at {timeStr}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(byMonthDay) &&
+            int.TryParse(byMonthDay.Split(',')[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var md))
+        {
+            if (md == -1)
+            {
+                return $"{prefix} on the last day at {timeStr}";
+            }
+            if (md is >= 1 and <= 31)
+            {
+                return $"{prefix} on the {Ordinal(md)} at {timeStr}";
+            }
+        }
+
+        return $"{prefix} on the {Ordinal(defaultDay)} at {timeStr}";
     }
 
     private static string DescribeWeekly(string[] byDay, int interval, DayOfWeek defaultDay, string timeStr)
@@ -797,6 +864,7 @@ public static class Recurrence
 
         ReadOnlySpan<char> freq = default;
         ReadOnlySpan<char> byDay = default;
+        ReadOnlySpan<char> byMonthDay = default;
         var interval = 1;
         var count = 0;
 
@@ -828,6 +896,10 @@ public static class Recurrence
             {
                 byDay = val;
             }
+            else if (key.Equals("BYMONTHDAY", StringComparison.OrdinalIgnoreCase))
+            {
+                byMonthDay = val;
+            }
         }
 
         if (freq.Equals("HOURLY", StringComparison.OrdinalIgnoreCase))
@@ -852,7 +924,62 @@ public static class Recurrence
         if (freq.Equals("MONTHLY", StringComparison.OrdinalIgnoreCase))
         {
             var months = (day.Year - seriesStart.Year) * 12 + (day.Month - seriesStart.Month);
-            if (months < 0 || months % interval != 0 || day.Day != seriesStart.Day)
+            if (months < 0 || months % interval != 0)
+            {
+                return false;
+            }
+
+            if (!byDay.IsEmpty)
+            {
+                var matchedByDay = false;
+                foreach (var r in byDay.Split(','))
+                {
+                    var token = byDay[r].Trim();
+                    if (TryParseOrdinalByDay(token, out var ord, out var dow))
+                    {
+                        if (MatchesOrdinalWeekdayInMonth(day, ord, dow))
+                        {
+                            matchedByDay = true;
+                            break;
+                        }
+                    }
+                    else if (TryParseWeekdayCode(token, out var plainDow) && day.DayOfWeek == plainDow)
+                    {
+                        matchedByDay = true;
+                        break;
+                    }
+                }
+                if (!matchedByDay)
+                {
+                    return false;
+                }
+                return count == 0 || months / interval < count;
+            }
+
+            if (!byMonthDay.IsEmpty)
+            {
+                var daysInMonth = DateTime.DaysInMonth(day.Year, day.Month);
+                var matchedMd = false;
+                foreach (var r in byMonthDay.Split(','))
+                {
+                    if (int.TryParse(byMonthDay[r].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var md))
+                    {
+                        var targetDay = md > 0 ? md : daysInMonth + 1 + md;
+                        if (day.Day == targetDay)
+                        {
+                            matchedMd = true;
+                            break;
+                        }
+                    }
+                }
+                if (!matchedMd)
+                {
+                    return false;
+                }
+                return count == 0 || months / interval < count;
+            }
+
+            if (day.Day != seriesStart.Day)
             {
                 return false;
             }
@@ -1127,6 +1254,57 @@ public static class Recurrence
 
             return TimeZoneInfo.Local;
         });
+    }
+
+    private static bool TryParseOrdinalByDay(ReadOnlySpan<char> token, out int ordinal, out DayOfWeek dayOfWeek)
+    {
+        ordinal = 0;
+        dayOfWeek = default;
+        if (token.Length < 3)
+        {
+            return false;
+        }
+
+        var code = token[^2..];
+        if (!TryParseWeekdayCode(code, out dayOfWeek))
+        {
+            return false;
+        }
+
+        var numSpan = token[..^2];
+        return int.TryParse(numSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out ordinal) &&
+               ordinal != 0 && Math.Abs(ordinal) <= 5;
+    }
+
+    private static bool TryParseWeekdayCode(ReadOnlySpan<char> code, out DayOfWeek dayOfWeek)
+    {
+        if (code.Equals("MO", StringComparison.OrdinalIgnoreCase)) { dayOfWeek = DayOfWeek.Monday; return true; }
+        if (code.Equals("TU", StringComparison.OrdinalIgnoreCase)) { dayOfWeek = DayOfWeek.Tuesday; return true; }
+        if (code.Equals("WE", StringComparison.OrdinalIgnoreCase)) { dayOfWeek = DayOfWeek.Wednesday; return true; }
+        if (code.Equals("TH", StringComparison.OrdinalIgnoreCase)) { dayOfWeek = DayOfWeek.Thursday; return true; }
+        if (code.Equals("FR", StringComparison.OrdinalIgnoreCase)) { dayOfWeek = DayOfWeek.Friday; return true; }
+        if (code.Equals("SA", StringComparison.OrdinalIgnoreCase)) { dayOfWeek = DayOfWeek.Saturday; return true; }
+        if (code.Equals("SU", StringComparison.OrdinalIgnoreCase)) { dayOfWeek = DayOfWeek.Sunday; return true; }
+        dayOfWeek = default;
+        return false;
+    }
+
+    private static bool MatchesOrdinalWeekdayInMonth(DateOnly day, int ordinal, DayOfWeek targetDow)
+    {
+        if (day.DayOfWeek != targetDow)
+        {
+            return false;
+        }
+
+        if (ordinal > 0)
+        {
+            var occurrenceIndex = ((day.Day - 1) / 7) + 1;
+            return occurrenceIndex == ordinal;
+        }
+
+        var daysInMonth = DateTime.DaysInMonth(day.Year, day.Month);
+        var fromEndIndex = ((daysInMonth - day.Day) / 7) + 1;
+        return fromEndIndex == -ordinal;
     }
 
     private static int DayBit(ReadOnlySpan<char> code)

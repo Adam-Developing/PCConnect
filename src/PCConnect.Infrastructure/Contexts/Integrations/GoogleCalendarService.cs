@@ -12,6 +12,7 @@ using PCConnect.Core.Contracts;
 using PCConnect.Core.Domain;
 using PCConnect.Infrastructure.Contexts.Reminders;
 using PCConnect.Infrastructure.Data;
+using PCConnect.Infrastructure.Recurrence;
 
 namespace PCConnect.Infrastructure.Contexts.Integrations;
 
@@ -35,6 +36,7 @@ public sealed class GoogleCalendarService(
     IRealtimeNotifier realtime,
     ReminderService reminders,
     IGoogleCalendarGateway gateway,
+    RecurrenceExpander recurrence,
     IOptions<GoogleCalendarOptions> options,
     ILogger<GoogleCalendarService> logger)
 {
@@ -567,7 +569,25 @@ public sealed class GoogleCalendarService(
         {
             selectedCalendars = (await connection.QueryAsync<CalendarSelectionRow>(new CommandDefinition("""
                 SELECT calendar_id AS CalendarId, summary AS Summary, time_zone AS TimeZone,
-                       is_primary AS IsPrimary, is_selected AS IsSelected
+                       is_primary AS IsPrimary, is_selected AS IsSelected, background_color AS BackgroundColor
+                  FROM google_calendar_selections
+                 WHERE user_id = @UserId AND is_selected = true
+                """, new { UserId = userId }, cancellationToken: ct))).ToList();
+        }
+
+        // Backfill calendar background colours once for accounts connected before migration 0020.
+        if (!refreshCalendarList && selectedCalendars.Any(static c => string.IsNullOrEmpty(c.BackgroundColor)))
+        {
+            var latestCalendars = await gateway.ListCalendarsAsync(accessToken, ct);
+            await db.InTransactionAsync(async (connection, tx) =>
+            {
+                await UpsertCalendarSelectionsAsync(connection, tx, userId, latestCalendars, ct);
+            }, ct);
+
+            await using var connection = await db.OpenAsync(ct);
+            selectedCalendars = (await connection.QueryAsync<CalendarSelectionRow>(new CommandDefinition("""
+                SELECT calendar_id AS CalendarId, summary AS Summary, time_zone AS TimeZone,
+                       is_primary AS IsPrimary, is_selected AS IsSelected, background_color AS BackgroundColor
                   FROM google_calendar_selections
                  WHERE user_id = @UserId AND is_selected = true
                 """, new { UserId = userId }, cancellationToken: ct))).ToList();
@@ -577,13 +597,14 @@ public sealed class GoogleCalendarService(
         foreach (var cal in selectedCalendars)
         {
             var page = await gateway.ListEventsAsync(accessToken, cal.CalendarId, windowStartUtc, windowEndUtc, ct);
-            var triggers = new List<ResolvedGoogleCalendarTrigger>();
-
-            foreach (var ev in page.Events)
-            {
-                triggers.AddRange(GoogleCalendarReminderMapper.ResolveTriggers(
-                    ev, page.DefaultReminders, cal.TimeZone, userTimezone));
-            }
+            var triggers = GoogleCalendarReminderMapper.ResolveCalendarPageTriggers(
+                page,
+                cal.TimeZone,
+                cal.BackgroundColor,
+                userTimezone,
+                recurrence,
+                windowStartUtc,
+                windowEndUtc);
 
             fetchedByCalendar[cal.CalendarId] = triggers;
         }
@@ -604,17 +625,18 @@ public sealed class GoogleCalendarService(
                 var existingRows = (await connection.QueryAsync<SyncedEventJoinedRow>(new CommandDefinition("""
                     SELECT s.id AS SyncId, s.calendar_id AS CalendarId, s.google_event_id AS GoogleEventId,
                            s.minutes_before AS MinutesBefore, s.event_start_utc AS EventStartUtc,
-                           s.event_etag AS EventETag, s.reminder_id AS ReminderId,
+                           s.event_etag AS EventETag, s.event_html_link AS EventHtmlLink,
+                           s.event_color AS EventColor, s.reminder_id AS ReminderId,
                            r.public_id AS ReminderPublicId, r.body_ciphertext AS BodyCiphertext,
                            r.due_at_utc AS DueAtUtc, r.due_local_time AS DueLocalTime,
-                           r.timezone AS Timezone, r.is_completed AS IsCompleted,
-                           r.completed_at AS CompletedAt, r.notified_at AS NotifiedAt,
+                           r.timezone AS Timezone, r.rrule AS Rrule, r.recurrence_until AS RecurrenceUntil,
+                           r.is_completed AS IsCompleted, r.completed_at AS CompletedAt, r.notified_at AS NotifiedAt,
                            r.created_at AS CreatedAt, r.updated_at AS UpdatedAt, r.deleted_at AS DeletedAt
                       FROM google_calendar_synced_events s
                       JOIN reminders r ON r.id = s.reminder_id
                      WHERE s.user_id = @UserId
-                       AND s.event_start_utc >= @WindowStart
-                       AND s.event_start_utc <= @WindowEnd
+                       AND ((s.event_start_utc >= @WindowStart AND s.event_start_utc <= @WindowEnd)
+                            OR r.rrule IS NOT NULL)
                     """,
                     new { UserId = userId, WindowStart = windowStartUtc, WindowEnd = windowEndUtc },
                     tx, cancellationToken: ct))).ToList();
@@ -633,8 +655,10 @@ public sealed class GoogleCalendarService(
 
                         if (existingMap.TryGetValue(key, out var existing))
                         {
-                            // Respect a user's manual deletion or completion of this imported reminder.
-                            if (existing.DeletedAt is not null || existing.IsCompleted)
+                            // Respect a user's manual deletion, completion, or ended recurring series.
+                            var seriesManuallyEnded = existing.Rrule is not null && existing.IsCompleted &&
+                                                      existing.RecurrenceUntil is { } eu && eu <= now;
+                            if (existing.DeletedAt is not null || (existing.IsCompleted && existing.Rrule is null) || seriesManuallyEnded)
                             {
                                 continue;
                             }
@@ -643,15 +667,28 @@ public sealed class GoogleCalendarService(
                             var dueChanged = existing.DueAtUtc != trigger.DueAtUtc;
                             var bodyChanged = !string.Equals(currentBody, trigger.Body, StringComparison.Ordinal);
                             var tzChanged = !string.Equals(existing.Timezone, trigger.Timezone, StringComparison.Ordinal);
+                            var rruleChanged = !string.Equals(existing.Rrule, trigger.Rrule, StringComparison.Ordinal);
+                            var untilChanged = existing.RecurrenceUntil != trigger.RecurrenceUntil;
                             var startChanged = existing.EventStartUtc != trigger.EventStartUtc;
+                            var linkChanged = !string.Equals(existing.EventHtmlLink, trigger.HtmlLink, StringComparison.Ordinal);
+                            var colorChanged = !string.Equals(existing.EventColor, trigger.ColorHex, StringComparison.Ordinal);
 
-                            if (!dueChanged && !bodyChanged && !tzChanged && !startChanged &&
+                            var overridesChanged = false;
+                            if (trigger.Rrule is not null && trigger.OccurrenceOverrides is { Count: > 0 } && !dueChanged && !rruleChanged)
+                            {
+                                overridesChanged = await ApplyGoogleOccurrenceOverridesAsync(
+                                    connection, tx, dek, userId, existing.ReminderId, trigger.OccurrenceOverrides, ct);
+                            }
+
+                            if (!dueChanged && !bodyChanged && !tzChanged && !rruleChanged && !untilChanged &&
+                                !startChanged && !linkChanged && !colorChanged && !overridesChanged &&
                                 string.Equals(existing.EventETag, trigger.ETag, StringComparison.Ordinal))
                             {
                                 continue;
                             }
 
-                            if (dueChanged || bodyChanged || tzChanged)
+                            ReminderResponse? changedResponse = null;
+                            if (dueChanged || bodyChanged || tzChanged || rruleChanged || untilChanged)
                             {
                                 var updatedRow = await connection.QuerySingleAsync<ReminderService.ReminderRow>(
                                     new CommandDefinition($"""
@@ -661,6 +698,8 @@ public sealed class GoogleCalendarService(
                                                due_at_utc = @DueAt,
                                                due_local_time = @LocalTime,
                                                timezone = @Timezone,
+                                               rrule = @Rrule,
+                                               recurrence_until = @Until,
                                                notified_at = CASE WHEN @DueChanged THEN NULL ELSE notified_at END,
                                                updated_at = @Now
                                          WHERE id = @Id
@@ -674,12 +713,55 @@ public sealed class GoogleCalendarService(
                                             DueAt = trigger.DueAtUtc,
                                             LocalTime = trigger.DueLocalTime,
                                             trigger.Timezone,
+                                            trigger.Rrule,
+                                            Until = trigger.RecurrenceUntil,
                                             DueChanged = dueChanged,
                                             Now = now,
                                         }, tx, cancellationToken: ct));
 
-                                var resp = ToReminderResponse(updatedRow, trigger.Body);
-                                realtimeEvents.Add(new ReminderChangedEvent("updated", resp, resp.Id));
+                                if (dueChanged || rruleChanged || untilChanged)
+                                {
+                                    await connection.ExecuteAsync(new CommandDefinition("""
+                                        DELETE FROM reminder_occurrences
+                                         WHERE reminder_id = @Id AND status = 'pending' AND occurs_at_utc > @Now
+                                        """, new { Id = existing.ReminderId, Now = now }, tx, cancellationToken: ct));
+
+                                    if (updatedRow.Rrule is not null)
+                                    {
+                                        await reminders.MaterialiseOccurrencesAsync(connection, tx, updatedRow, ct);
+                                        if (trigger.OccurrenceOverrides is { Count: > 0 })
+                                        {
+                                            await ApplyGoogleOccurrenceOverridesAsync(
+                                                connection, tx, dek, userId, updatedRow.Id, trigger.OccurrenceOverrides, ct);
+                                        }
+                                    }
+                                }
+
+                                changedResponse = ToReminderResponse(updatedRow, trigger.Body, trigger.HtmlLink, trigger.ColorHex);
+                            }
+                            else if (linkChanged || colorChanged || overridesChanged)
+                            {
+                                var currentRow = new ReminderService.ReminderRow
+                                {
+                                    Id = existing.ReminderId,
+                                    PublicId = existing.ReminderPublicId,
+                                    UserId = userId,
+                                    DueAtUtc = existing.DueAtUtc,
+                                    DueLocalTime = existing.DueLocalTime,
+                                    Timezone = existing.Timezone,
+                                    Rrule = existing.Rrule,
+                                    RecurrenceUntil = existing.RecurrenceUntil,
+                                    IsCompleted = existing.IsCompleted,
+                                    CompletedAt = existing.CompletedAt,
+                                    CreatedAt = existing.CreatedAt,
+                                    UpdatedAt = now,
+                                };
+                                changedResponse = ToReminderResponse(currentRow, currentBody ?? trigger.Body, trigger.HtmlLink, trigger.ColorHex);
+                            }
+
+                            if (changedResponse is not null)
+                            {
+                                realtimeEvents.Add(new ReminderChangedEvent("updated", changedResponse, changedResponse.Id));
                                 updated++;
                             }
 
@@ -687,6 +769,8 @@ public sealed class GoogleCalendarService(
                                 UPDATE google_calendar_synced_events
                                    SET event_start_utc = @EventStartUtc,
                                        event_etag = @ETag,
+                                       event_html_link = @HtmlLink,
+                                       event_color = @ColorHex,
                                        synced_at = @Now
                                  WHERE id = @SyncId
                                 """,
@@ -695,13 +779,22 @@ public sealed class GoogleCalendarService(
                                     existing.SyncId,
                                     trigger.EventStartUtc,
                                     ETag = Truncate(trigger.ETag, 255),
+                                    HtmlLink = TruncateOrNull(trigger.HtmlLink, 1024),
+                                    ColorHex = TruncateOrNull(trigger.ColorHex, 16),
                                     Now = now,
                                 }, tx, cancellationToken: ct));
                         }
                         else
                         {
-                            // Skip creating brand-new reminders whose trigger already passed more than the grace window ago.
-                            if (trigger.DueAtUtc < now.Subtract(ImmediateDueGrace))
+                            // Skip creating brand-new one-off reminders or already-ended series past the grace window.
+                            if (trigger.Rrule is null && trigger.DueAtUtc < now.Subtract(ImmediateDueGrace))
+                            {
+                                continue;
+                            }
+
+                            if (trigger.Rrule is not null &&
+                                trigger.RecurrenceUntil is { } untilBound &&
+                                untilBound < now.Subtract(ImmediateDueGrace))
                             {
                                 continue;
                             }
@@ -711,7 +804,7 @@ public sealed class GoogleCalendarService(
                                     INSERT INTO reminders
                                         (user_id, body_ciphertext, body_dek_id, due_at_utc, due_local_time, timezone, rrule, recurrence_until)
                                     VALUES
-                                        (@UserId, @Body, @DekId, @DueAt, @LocalTime, @Timezone, NULL, NULL)
+                                        (@UserId, @Body, @DekId, @DueAt, @LocalTime, @Timezone, @Rrule, @Until)
                                     RETURNING {ReminderService.ReturningColumnsSql}
                                     """,
                                     new
@@ -722,15 +815,27 @@ public sealed class GoogleCalendarService(
                                         DueAt = trigger.DueAtUtc,
                                         LocalTime = trigger.DueLocalTime,
                                         trigger.Timezone,
+                                        trigger.Rrule,
+                                        Until = trigger.RecurrenceUntil,
                                     }, tx, cancellationToken: ct));
+
+                            if (insertedRow.Rrule is not null)
+                            {
+                                await reminders.MaterialiseOccurrencesAsync(connection, tx, insertedRow, ct);
+                                if (trigger.OccurrenceOverrides is { Count: > 0 })
+                                {
+                                    await ApplyGoogleOccurrenceOverridesAsync(
+                                        connection, tx, dek, userId, insertedRow.Id, trigger.OccurrenceOverrides, ct);
+                                }
+                            }
 
                             await connection.ExecuteAsync(new CommandDefinition("""
                                 INSERT INTO google_calendar_synced_events
                                     (user_id, calendar_id, google_event_id, minutes_before,
-                                     event_start_utc, event_etag, reminder_id, synced_at)
+                                     event_start_utc, event_etag, event_html_link, event_color, reminder_id, synced_at)
                                 VALUES
                                     (@UserId, @CalendarId, @GoogleEventId, @MinutesBefore,
-                                     @EventStartUtc, @ETag, @ReminderId, @Now)
+                                     @EventStartUtc, @ETag, @HtmlLink, @ColorHex, @ReminderId, @Now)
                                 """,
                                 new
                                 {
@@ -740,33 +845,125 @@ public sealed class GoogleCalendarService(
                                     trigger.MinutesBefore,
                                     trigger.EventStartUtc,
                                     ETag = Truncate(trigger.ETag, 255),
+                                    HtmlLink = TruncateOrNull(trigger.HtmlLink, 1024),
+                                    ColorHex = TruncateOrNull(trigger.ColorHex, 16),
                                     ReminderId = insertedRow.Id,
                                     Now = now,
                                 }, tx, cancellationToken: ct));
 
-                            var resp = ToReminderResponse(insertedRow, trigger.Body);
+                            var resp = ToReminderResponse(insertedRow, trigger.Body, trigger.HtmlLink, trigger.ColorHex);
                             realtimeEvents.Add(new ReminderChangedEvent("created", resp, resp.Id));
                             created++;
 
-                            // If the reminder trigger is already due (within grace window), deliver immediately.
-                            if (trigger.DueAtUtc <= now)
+                            if (trigger.Rrule is null)
                             {
-                                await connection.ExecuteAsync(new CommandDefinition(
-                                    "UPDATE reminders SET notified_at = @Now WHERE id = @Id AND notified_at IS NULL",
-                                    new { Now = now, insertedRow.Id }, tx, cancellationToken: ct));
+                                // If the one-off reminder trigger is already due (within grace window), deliver immediately.
+                                if (trigger.DueAtUtc <= now)
+                                {
+                                    await connection.ExecuteAsync(new CommandDefinition(
+                                        "UPDATE reminders SET notified_at = @Now WHERE id = @Id AND notified_at IS NULL",
+                                        new { Now = now, insertedRow.Id }, tx, cancellationToken: ct));
 
-                                dueEvents.Add(new ReminderDueEvent(resp.Id, trigger.Body, trigger.DueAtUtc, null));
+                                    dueEvents.Add(new ReminderDueEvent(
+                                        resp.Id, trigger.Body, trigger.DueAtUtc, null,
+                                        "google_calendar", trigger.HtmlLink, trigger.ColorHex));
+                                }
+                            }
+                            else
+                            {
+                                var graceStart = now.Subtract(ImmediateDueGrace);
+                                var dueFrom = graceStart > trigger.DueAtUtc ? graceStart : trigger.DueAtUtc;
+                                var immediateOccurrences = recurrence.Expand(
+                                    trigger.Rrule, trigger.DueAtUtc, trigger.Timezone, dueFrom, now, trigger.RecurrenceUntil);
+                                var skippedMinutes = trigger.OccurrenceOverrides?
+                                    .Where(static o => o.IsSkipped)
+                                    .Select(static o => o.OccursAtUtc.ToUniversalTime().ToUnixTimeSeconds() / 60)
+                                    .ToHashSet() ?? [];
+
+                                foreach (var occUtc in immediateOccurrences)
+                                {
+                                    if (skippedMinutes.Contains(occUtc.ToUniversalTime().ToUnixTimeSeconds() / 60))
+                                    {
+                                        continue;
+                                    }
+
+                                    await connection.ExecuteAsync(new CommandDefinition("""
+                                        INSERT INTO reminder_occurrences (reminder_id, occurs_at_utc, status, notified_at)
+                                        VALUES (@ReminderId, @OccursAt, 'notified', @Now)
+                                        ON CONFLICT (reminder_id, occurs_at_utc) DO UPDATE SET
+                                            status = CASE WHEN reminder_occurrences.status = 'pending' THEN 'notified' ELSE reminder_occurrences.status END,
+                                            notified_at = COALESCE(reminder_occurrences.notified_at, EXCLUDED.notified_at)
+                                        """,
+                                        new { ReminderId = insertedRow.Id, OccursAt = occUtc.ToUniversalTime(), Now = now },
+                                        tx, cancellationToken: ct));
+
+                                    dueEvents.Add(new ReminderDueEvent(
+                                        resp.Id, trigger.Body, occUtc.ToUniversalTime(), null,
+                                        "google_calendar", trigger.HtmlLink, trigger.ColorHex));
+                                }
                             }
                         }
                     }
                 }
 
-                // Soft-delete future uncompleted reminders whose Google event or offset disappeared.
+                // Soft-delete or end future uncompleted reminders whose Google event or offset disappeared.
                 foreach (var existing in existingRows)
                 {
                     var key = (existing.CalendarId, existing.GoogleEventId, existing.MinutesBefore);
                     if (seenKeys.Contains(key))
                     {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrEmpty(existing.Rrule))
+                    {
+                        // Do not drop recurring series whose next occurrence falls outside the current sync window.
+                        var expectedInWindow = recurrence.Expand(
+                            existing.Rrule, existing.DueAtUtc, existing.Timezone,
+                            windowStartUtc, windowEndUtc, existing.RecurrenceUntil);
+                        if (expectedInWindow.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        if (existing.DeletedAt is null && !existing.IsCompleted)
+                        {
+                            if (existing.DueAtUtc < now)
+                            {
+                                await connection.ExecuteAsync(new CommandDefinition("""
+                                    DELETE FROM reminder_occurrences WHERE reminder_id = @Id AND occurs_at_utc >= @Now
+                                    """, new { Id = existing.ReminderId, Now = now }, tx, cancellationToken: ct));
+
+                                var endedRow = await connection.QuerySingleAsync<ReminderService.ReminderRow>(
+                                    new CommandDefinition($"""
+                                        UPDATE reminders
+                                           SET recurrence_until = @Now,
+                                               is_completed = true,
+                                               completed_at = COALESCE(completed_at, @Now),
+                                               updated_at = @Now
+                                         WHERE id = @Id
+                                        RETURNING {ReminderService.ReturningColumnsSql}
+                                        """, new { Id = existing.ReminderId, Now = now }, tx, cancellationToken: ct));
+
+                                var body = TryDecrypt(dek, endedRow.BodyCiphertext, ReminderService.AssociatedData(userId)) ?? "(No title)";
+                                var resp = ToReminderResponse(endedRow, body, existing.EventHtmlLink, existing.EventColor);
+                                realtimeEvents.Add(new ReminderChangedEvent("updated", resp, resp.Id));
+                                removed++;
+                            }
+                            else
+                            {
+                                await connection.ExecuteAsync(new CommandDefinition(
+                                    "UPDATE reminders SET deleted_at = @Now, updated_at = @Now WHERE id = @Id",
+                                    new { Now = now, Id = existing.ReminderId }, tx, cancellationToken: ct));
+
+                                realtimeEvents.Add(new ReminderChangedEvent("deleted", null, existing.ReminderPublicId.ToString()));
+                                removed++;
+                            }
+                        }
+
+                        await connection.ExecuteAsync(new CommandDefinition(
+                            "DELETE FROM google_calendar_synced_events WHERE id = @SyncId",
+                            new { existing.SyncId }, tx, cancellationToken: ct));
                         continue;
                     }
 
@@ -885,15 +1082,17 @@ public sealed class GoogleCalendarService(
         foreach (var cal in calendars)
         {
             var defaultSelected = !hasAnyExisting && (cal.IsPrimary || calendars.Count == 1);
+            var bgColor = GoogleCalendarReminderMapper.NormalizeHexColor(cal.BackgroundColor);
             await connection.ExecuteAsync(new CommandDefinition("""
                 INSERT INTO google_calendar_selections
-                    (user_id, calendar_id, summary, time_zone, is_primary, is_selected, updated_at)
+                    (user_id, calendar_id, summary, time_zone, is_primary, is_selected, background_color, updated_at)
                 VALUES
-                    (@UserId, @CalendarId, @Summary, @TimeZone, @IsPrimary, @IsSelected, @Now)
+                    (@UserId, @CalendarId, @Summary, @TimeZone, @IsPrimary, @IsSelected, @BackgroundColor, @Now)
                 ON CONFLICT (user_id, calendar_id) DO UPDATE SET
                     summary = EXCLUDED.summary,
                     time_zone = EXCLUDED.time_zone,
                     is_primary = EXCLUDED.is_primary,
+                    background_color = COALESCE(EXCLUDED.background_color, google_calendar_selections.background_color),
                     updated_at = EXCLUDED.updated_at
                 """,
                 new
@@ -904,6 +1103,7 @@ public sealed class GoogleCalendarService(
                     TimeZone = cal.TimeZone is null ? null : Truncate(cal.TimeZone, 64),
                     cal.IsPrimary,
                     IsSelected = defaultSelected,
+                    BackgroundColor = bgColor,
                     Now = now,
                 }, tx, cancellationToken: ct));
         }
@@ -993,13 +1193,13 @@ public sealed class GoogleCalendarService(
 
         var calendars = (await connection.QueryAsync<CalendarSelectionRow>(new CommandDefinition("""
             SELECT calendar_id AS CalendarId, summary AS Summary, time_zone AS TimeZone,
-                   is_primary AS IsPrimary, is_selected AS IsSelected
+                   is_primary AS IsPrimary, is_selected AS IsSelected, background_color AS BackgroundColor
               FROM google_calendar_selections
              WHERE user_id = @UserId
              ORDER BY is_primary DESC, summary ASC
             """, new { UserId = userId }, cancellationToken: ct)))
             .Select(static c => new GoogleCalendarItemResponse(
-                c.CalendarId, c.Summary, c.TimeZone, c.IsPrimary, c.IsSelected))
+                c.CalendarId, c.Summary, c.TimeZone, c.IsPrimary, c.IsSelected, c.BackgroundColor))
             .ToList();
 
         var importedCount = await connection.ExecuteScalarAsync<int>(new CommandDefinition("""
@@ -1059,7 +1259,77 @@ public sealed class GoogleCalendarService(
         }
     }
 
-    private static ReminderResponse ToReminderResponse(ReminderService.ReminderRow row, string body) =>
+    private async Task<bool> ApplyGoogleOccurrenceOverridesAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction tx,
+        byte[] dek,
+        long userId,
+        long reminderId,
+        IReadOnlyList<GoogleCalendarOccurrenceOverride> overrides,
+        CancellationToken ct)
+    {
+        var changed = false;
+        foreach (var ov in overrides)
+        {
+            var occursAt = ov.OccursAtUtc.ToUniversalTime();
+            var existing = await connection.QuerySingleOrDefaultAsync<(string Status, byte[]? CustomBodyCiphertext)?>(
+                new CommandDefinition("""
+                    SELECT status, custom_body_ciphertext
+                      FROM reminder_occurrences
+                     WHERE reminder_id = @ReminderId AND occurs_at_utc = @OccursAt
+                    """, new { ReminderId = reminderId, OccursAt = occursAt }, tx, cancellationToken: ct));
+
+            // Never overwrite an occurrence the user already completed in PCConnect.
+            if (existing is { Status: var st } && string.Equals(st, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (ov.IsSkipped)
+            {
+                if (existing is { Status: var es } && string.Equals(es, "skipped", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    INSERT INTO reminder_occurrences (reminder_id, occurs_at_utc, status)
+                    VALUES (@ReminderId, @OccursAt, 'skipped')
+                    ON CONFLICT (reminder_id, occurs_at_utc)
+                    DO UPDATE SET status = 'skipped'
+                    WHERE reminder_occurrences.status != 'completed'
+                    """, new { ReminderId = reminderId, OccursAt = occursAt }, tx, cancellationToken: ct));
+                changed = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(ov.CustomBody))
+            {
+                var currentCustom = existing?.CustomBodyCiphertext is { Length: > 0 } bytes
+                    ? TryDecrypt(dek, bytes, ReminderService.AssociatedData(userId))
+                    : null;
+                if (string.Equals(currentCustom, ov.CustomBody, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var cipher = envelope.Encrypt(dek, ov.CustomBody, ReminderService.AssociatedData(userId));
+                await connection.ExecuteAsync(new CommandDefinition("""
+                    INSERT INTO reminder_occurrences (reminder_id, occurs_at_utc, status, custom_body_ciphertext)
+                    VALUES (@ReminderId, @OccursAt, 'pending', @Cipher)
+                    ON CONFLICT (reminder_id, occurs_at_utc)
+                    DO UPDATE SET custom_body_ciphertext = EXCLUDED.custom_body_ciphertext
+                    """, new { ReminderId = reminderId, OccursAt = occursAt, Cipher = cipher }, tx, cancellationToken: ct));
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    private static ReminderResponse ToReminderResponse(
+        ReminderService.ReminderRow row,
+        string body,
+        string? htmlLink = null,
+        string? colorHex = null) =>
         new(
             row.PublicId.ToString(),
             body,
@@ -1072,7 +1342,13 @@ public sealed class GoogleCalendarService(
             row.CompletedAt,
             row.CreatedAt,
             row.UpdatedAt,
-            null);
+            null,
+            "google_calendar",
+            htmlLink,
+            colorHex ?? GoogleCalendarReminderMapper.DefaultGoogleCalendarColorHex);
+
+    private static string? TruncateOrNull(string? value, int maxLength) =>
+        string.IsNullOrWhiteSpace(value) ? null : Truncate(value.Trim(), maxLength);
 
     private static string NormalizeClientKind(string? clientKind) =>
         clientKind?.Trim().ToLowerInvariant() switch
@@ -1183,6 +1459,7 @@ public sealed class GoogleCalendarService(
         public string? TimeZone { get; init; }
         public bool IsPrimary { get; init; }
         public bool IsSelected { get; init; }
+        public string? BackgroundColor { get; init; }
     }
 
     private sealed record SyncedEventJoinedRow
@@ -1193,12 +1470,16 @@ public sealed class GoogleCalendarService(
         public int MinutesBefore { get; init; }
         public DateTimeOffset EventStartUtc { get; init; }
         public string? EventETag { get; init; }
+        public string? EventHtmlLink { get; init; }
+        public string? EventColor { get; init; }
         public long ReminderId { get; init; }
         public Guid ReminderPublicId { get; init; }
         public byte[] BodyCiphertext { get; init; } = [];
         public DateTimeOffset DueAtUtc { get; init; }
         public TimeSpan DueLocalTime { get; init; }
         public string Timezone { get; init; } = "Etc/UTC";
+        public string? Rrule { get; init; }
+        public DateTimeOffset? RecurrenceUntil { get; init; }
         public bool IsCompleted { get; init; }
         public DateTimeOffset? CompletedAt { get; init; }
         public DateTimeOffset? NotifiedAt { get; init; }

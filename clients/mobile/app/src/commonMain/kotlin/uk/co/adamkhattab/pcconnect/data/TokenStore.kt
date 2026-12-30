@@ -86,31 +86,89 @@ class InMemoryKeyValueStorage : KeyValueStorage {
  */
 class TokenStore(private val storage: KeyValueStorage) {
 
-    fun readRefreshToken(): String? = storage.getSecret(KEY_REFRESH)
+    private val lock = uk.co.adamkhattab.pcconnect.PlatformLock()
+    private var refreshLoaded = false
+    private var cachedRefreshToken: String? = null
+    private var cachedThemeMode: ThemeMode? = null
+    private var baseUrlLoaded = false
+    private var cachedBaseUrl: String? = null
+    private var cachedAppLockEnabled: Boolean? = null
+    private var cachedRequireBiometric: Boolean? = null
+    private var cachedMobileProtected: Set<String>? = null
 
-    fun writeRefreshToken(token: String) {
+    fun readRefreshToken(): String? = lock.withLock {
+        if (!refreshLoaded) {
+            cachedRefreshToken = storage.getSecret(KEY_REFRESH)
+            refreshLoaded = true
+        }
+        cachedRefreshToken
+    }
+
+    fun writeRefreshToken(token: String) = lock.withLock {
+        cachedRefreshToken = token
+        refreshLoaded = true
         storage.setSecret(KEY_REFRESH, token)
     }
 
-    fun clear() {
+    fun clear() = lock.withLock {
+        val currentTheme = cachedThemeMode
+        cachedRefreshToken = null
+        refreshLoaded = true
+        cachedBaseUrl = null
+        baseUrlLoaded = true
+        cachedAppLockEnabled = false
+        cachedRequireBiometric = true
+        cachedMobileProtected = emptySet()
+        cachedThemeMode = currentTheme
         storage.clearPreservingTheme(KEY_THEME_MODE)
     }
 
     var themeMode: ThemeMode
-        get() = ThemeMode.fromStorageKey(storage.getString(KEY_THEME_MODE))
-        set(value) = storage.setString(KEY_THEME_MODE, value.storageKey)
+        get() = lock.withLock {
+            cachedThemeMode ?: ThemeMode.fromStorageKey(storage.getString(KEY_THEME_MODE)).also {
+                cachedThemeMode = it
+            }
+        }
+        set(value) = lock.withLock {
+            cachedThemeMode = value
+            storage.setString(KEY_THEME_MODE, value.storageKey)
+        }
 
     var baseUrl: String?
-        get() = storage.getString(KEY_BASE_URL)
-        set(value) = storage.setString(KEY_BASE_URL, value)
+        get() = lock.withLock {
+            if (!baseUrlLoaded) {
+                cachedBaseUrl = storage.getString(KEY_BASE_URL)
+                baseUrlLoaded = true
+            }
+            cachedBaseUrl
+        }
+        set(value) = lock.withLock {
+            cachedBaseUrl = value
+            baseUrlLoaded = true
+            storage.setString(KEY_BASE_URL, value)
+        }
 
     var appLockEnabled: Boolean
-        get() = storage.getBoolean(KEY_APP_LOCK, false)
-        set(value) = storage.setBoolean(KEY_APP_LOCK, value)
+        get() = lock.withLock {
+            cachedAppLockEnabled ?: storage.getBoolean(KEY_APP_LOCK, false).also {
+                cachedAppLockEnabled = it
+            }
+        }
+        set(value) = lock.withLock {
+            cachedAppLockEnabled = value
+            storage.setBoolean(KEY_APP_LOCK, value)
+        }
 
     var requireBiometricForDestructive: Boolean
-        get() = storage.getBoolean(KEY_BIOMETRIC, true)
-        set(value) = storage.setBoolean(KEY_BIOMETRIC, value)
+        get() = lock.withLock {
+            cachedRequireBiometric ?: storage.getBoolean(KEY_BIOMETRIC, true).also {
+                cachedRequireBiometric = it
+            }
+        }
+        set(value) = lock.withLock {
+            cachedRequireBiometric = value
+            storage.setBoolean(KEY_BIOMETRIC, value)
+        }
 
     fun saveOfflinePasswordVerifier(password: String) {
         if (password.isEmpty()) return
@@ -127,10 +185,15 @@ class TokenStore(private val storage: KeyValueStorage) {
     }
 
     var mobileProtectedCommands: Set<String>
-        get() = storage.getStringSet(KEY_MOBILE_PROTECTED_COMMANDS)
-            .intersect(CommandTypes.ALL.toSet())
-        set(value) {
-            storage.setStringSet(KEY_MOBILE_PROTECTED_COMMANDS, value.intersect(CommandTypes.ALL.toSet()))
+        get() = lock.withLock {
+            cachedMobileProtected ?: storage.getStringSet(KEY_MOBILE_PROTECTED_COMMANDS)
+                .intersect(CommandTypes.ALL.toSet())
+                .also { cachedMobileProtected = it }
+        }
+        set(value) = lock.withLock {
+            val filtered = value.intersect(CommandTypes.ALL.toSet())
+            cachedMobileProtected = filtered
+            storage.setStringSet(KEY_MOBILE_PROTECTED_COMMANDS, filtered)
         }
 
     companion object {

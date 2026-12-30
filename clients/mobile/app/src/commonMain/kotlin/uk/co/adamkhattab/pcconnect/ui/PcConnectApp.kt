@@ -43,6 +43,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,12 +92,15 @@ fun PcConnectApp(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val is24HourFormat = uk.co.adamkhattab.pcconnect.rememberIs24HourFormat()
 
     // Stored as ordinal Int so iOS SaveableStateRegistry can persist it cleanly.
     var tabOrdinal by rememberSaveable { mutableIntStateOf(Tab.Pcs.ordinal) }
     val tab = Tab.entries.getOrElse(tabOrdinal) { Tab.Pcs }
     var openDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
     var composingFor by remember { mutableStateOf<ReminderTarget?>(null) }
+
+    CompositionLocalProvider(LocalIs24HourFormat provides is24HourFormat) {
 
     LaunchedEffect(state.messageId, state.message) {
         val msg = state.message ?: return@LaunchedEffect
@@ -455,6 +459,7 @@ fun PcConnectApp(
                 promptedForCommandKey = null
             },
         )
+    }
     }
 }
 

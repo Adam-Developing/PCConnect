@@ -18,6 +18,9 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PCConnect.UnitTests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\..\src\PCConnect.Client\PCConnect.Client.csproj" />
     <ProjectReference Include="..\PCConnect.Agent\PCConnect.Agent.csproj" />
   </ItemGroup>

@@ -17,7 +17,15 @@ public sealed class TrayIcon : IDisposable
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open PCConnect", null, (_, _) => openWindow());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Exit", null, (_, _) => exit());
+        menu.Items.Add("Exit", null, (_, _) =>
+        {
+            menu.Close();
+            if (_icon is not null)
+            {
+                _icon.Visible = false;
+            }
+            exit();
+        });
 
         _icon = new NotifyIcon
         {
@@ -74,10 +82,29 @@ public sealed class TrayIcon : IDisposable
 
     public void Dispose()
     {
-        if (_icon is not null)
+        var icon = _icon;
+        _icon = null;
+        if (icon is not null)
         {
-            _icon.Visible = false;
-            _icon.Dispose();
+            try
+            {
+                icon.Visible = false;
+            }
+            catch
+            {
+                // Ignore shell notification errors during shutdown.
+            }
+
+            try
+            {
+                icon.ContextMenuStrip?.Dispose();
+            }
+            catch
+            {
+                // Best-effort menu cleanup.
+            }
+
+            icon.Dispose();
         }
     }
 }

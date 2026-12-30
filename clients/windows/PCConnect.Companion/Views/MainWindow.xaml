@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:PCConnect.Companion.ViewModels"
         xmlns:views="clr-namespace:PCConnect.Companion.Views"
-        Title="PCConnect" Height="760" Width="1180" MinHeight="620" MinWidth="960"
+        Title="PCConnect" Height="860" Width="1380" MinHeight="680" MinWidth="1080"
         Style="{StaticResource AppWindow}"
         Icon="pack://application:,,,/PCConnect.Companion;component/Resources/pcconnect.ico"
         WindowStartupLocation="CenterScreen"
@@ -34,7 +34,7 @@
     <vm:BoolToDimConverter x:Key="Dim" />
     <vm:BoolToStrikethroughConverter x:Key="Strike" />
 
-    <!-- Compact check mark box for multi-selecting reminder rows -->
+    <!-- Compact check mark box for multi-selecting reminder rows with animated tick -->
     <Style x:Key="RowSelectionCheckBoxStyle" TargetType="CheckBox">
       <Setter Property="FocusVisualStyle" Value="{x:Null}" />
       <Setter Property="Cursor" Value="Hand" />
@@ -49,14 +49,22 @@
                       Background="{StaticResource Surface}"
                       BorderBrush="{StaticResource InkDisabled}"
                       BorderThickness="1.5"
-                      HorizontalAlignment="Center" VerticalAlignment="Center">
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform>
+                  <ScaleTransform ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
                 <Path x:Name="Tick"
                       Data="M 1 4.5 L 3.8 7.5 L 9.5 1.5"
                       Stroke="White" StrokeThickness="2"
                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                       Width="9.5" Height="7.5" Stretch="Uniform"
                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                      Visibility="Collapsed" />
+                      Opacity="0" RenderTransformOrigin="0.5,0.5">
+                  <Path.RenderTransform>
+                    <ScaleTransform ScaleX="0.35" ScaleY="0.35" />
+                  </Path.RenderTransform>
+                </Path>
               </Border>
             </Grid>
             <ControlTemplate.Triggers>
@@ -65,9 +73,58 @@
                 <Setter TargetName="Box" Property="Background" Value="{StaticResource PrimaryTint}" />
               </Trigger>
               <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
                 <Setter TargetName="Box" Property="Background" Value="{StaticResource Primary}" />
                 <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Primary}" />
+                <Trigger.EnterActions>
+                  <BeginStoryboard>
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="Opacity"
+                                       To="1" Duration="0:0:0.13">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                      <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                       To="1" Duration="0:0:0.16">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                      <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                       To="1" Duration="0:0:0.16">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                      <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box"
+                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)">
+                        <LinearDoubleKeyFrame Value="0.88" KeyTime="0:0:0.05" />
+                        <EasingDoubleKeyFrame Value="1.0" KeyTime="0:0:0.16">
+                          <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                        </EasingDoubleKeyFrame>
+                      </DoubleAnimationUsingKeyFrames>
+                      <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box"
+                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)">
+                        <LinearDoubleKeyFrame Value="0.88" KeyTime="0:0:0.05" />
+                        <EasingDoubleKeyFrame Value="1.0" KeyTime="0:0:0.16">
+                          <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                        </EasingDoubleKeyFrame>
+                      </DoubleAnimationUsingKeyFrames>
+                    </Storyboard>
+                  </BeginStoryboard>
+                </Trigger.EnterActions>
+                <Trigger.ExitActions>
+                  <BeginStoryboard>
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="Opacity"
+                                       To="0" Duration="0:0:0.1">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                      <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                       To="0.35" Duration="0:0:0.11">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                      <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                       To="0.35" Duration="0:0:0.11">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                    </Storyboard>
+                  </BeginStoryboard>
+                </Trigger.ExitActions>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -75,9 +132,98 @@
       </Setter>
     </Style>
 
+    <!-- Compact labeled animated switch for the Reminders card header ("Show done") -->
+    <Style x:Key="HeaderLabeledSwitchStyle" TargetType="CheckBox">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Foreground" Value="{StaticResource InkSoft}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <StackPanel Orientation="Horizontal" Background="Transparent" VerticalAlignment="Center">
+              <ContentPresenter VerticalAlignment="Center" Margin="0,0,7,0" />
+              <Grid Width="34" Height="19" VerticalAlignment="Center">
+                <Border x:Name="TrackOff" Background="{StaticResource InkDisabled}" CornerRadius="9.5" />
+                <Border x:Name="TrackOn" Background="{StaticResource Primary}" CornerRadius="9.5" Opacity="0" />
+                <Ellipse x:Name="Knob" Width="15" Height="15" Fill="White"
+                         HorizontalAlignment="Left" Margin="2,0,0,0">
+                  <Ellipse.RenderTransform>
+                    <TranslateTransform X="0" />
+                  </Ellipse.RenderTransform>
+                  <Ellipse.Effect>
+                    <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.16" Color="#000000" />
+                  </Ellipse.Effect>
+                </Ellipse>
+              </Grid>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Foreground" Value="{StaticResource Ink}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Trigger.EnterActions>
+                  <BeginStoryboard>
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="Knob"
+                                       Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                                       To="15" Duration="0:0:0.18">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                      <DoubleAnimation Storyboard.TargetName="TrackOn"
+                                       Storyboard.TargetProperty="Opacity"
+                                       To="1" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                    </Storyboard>
+                  </BeginStoryboard>
+                </Trigger.EnterActions>
+                <Trigger.ExitActions>
+                  <BeginStoryboard>
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="Knob"
+                                       Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)"
+                                       To="0" Duration="0:0:0.18">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                      <DoubleAnimation Storyboard.TargetName="TrackOn"
+                                       Storyboard.TargetProperty="Opacity"
+                                       To="0" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                    </Storyboard>
+                  </BeginStoryboard>
+                </Trigger.ExitActions>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{StaticResource Ink}" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Select / Done toggle button in Reminders card header -->
+    <Style x:Key="SelectModeToggleButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Height" Value="28" />
+      <Setter Property="Padding" Value="10,0" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Content" Value="{Binding SelectModeButtonText}" />
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsSelectionMode}" Value="True">
+          <Setter Property="Background" Value="{StaticResource PrimaryTint}" />
+          <Setter Property="BorderBrush" Value="{StaticResource Primary}" />
+          <Setter Property="Foreground" Value="{StaticResource Primary}" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
     <!-- One reminder row in Reminders list. -->
     <DataTemplate x:Key="ReminderRowTemplate">
-      <Border Padding="6,6" Margin="0,2" CornerRadius="8" BorderThickness="1">
+      <Border Padding="8,7" Margin="0,2" CornerRadius="8" BorderThickness="1">
         <Border.Style>
           <Style TargetType="Border">
             <Setter Property="Background" Value="Transparent" />
@@ -96,150 +242,370 @@
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
 
-          <!-- Multi-select Check Mark -->
-          <CheckBox Grid.Column="0"
-                    Style="{StaticResource RowSelectionCheckBoxStyle}"
-                    IsChecked="{Binding IsChecked, Mode=TwoWay}"
-                    PreviewMouseLeftButtonDown="OnReminderRowCheckBoxPreviewMouseDown"
-                    ToolTip="Select reminder (Shift-click to select a range)"
-                    VerticalAlignment="Top"
-                    Margin="0,1,6,0" />
+          <!-- Optional Google Calendar event colour accent bar -->
+          <Border Grid.Column="0" Width="3.5" CornerRadius="2" Margin="0,2,8,2"
+                  Background="{Binding GoogleCalendarColorHex, Converter={StaticResource ColourToBrush}}"
+                  Visibility="{Binding IsFromGoogleCalendar, Converter={StaticResource BoolToVis}}"
+                  ToolTip="From Google Calendar" />
 
-          <StackPanel Grid.Column="1">
-            <!-- Top bar: time/day/done metadata on the left, compact action buttons on the right -->
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
+          <!-- Left column: animated cross-fade between completion circle / recurring badge and multi-select checkbox -->
+          <Grid Grid.Column="1" Width="24" VerticalAlignment="Top" Margin="0,1,8,0">
+            <!-- Multi-select Check Mark (slides/scales in during Select mode) -->
+            <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                      PreviewMouseLeftButtonDown="OnReminderRowCheckBoxPreviewMouseDown"
+                      ToolTip="Select reminder (Shift-click to select a range)"
+                      Opacity="0" IsHitTestVisible="False"
+                      RenderTransformOrigin="0.5,0.5">
+              <CheckBox.RenderTransform>
+                <TransformGroup>
+                  <ScaleTransform ScaleX="0.55" ScaleY="0.55" />
+                  <TranslateTransform X="-5" />
+                </TransformGroup>
+              </CheckBox.RenderTransform>
+              <CheckBox.Style>
+                <Style TargetType="CheckBox" BasedOn="{StaticResource RowSelectionCheckBoxStyle}">
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding DataContext.Reminders.IsSelectionMode, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                      <Setter Property="IsHitTestVisible" Value="True" />
+                      <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                          <Storyboard>
+                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.18">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.18">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.18">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.X)" To="0" Duration="0:0:0.18">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                          </Storyboard>
+                        </BeginStoryboard>
+                      </DataTrigger.EnterActions>
+                      <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                          <Storyboard>
+                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.13">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" To="0.55" Duration="0:0:0.13">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" To="0.55" Duration="0:0:0.13">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.X)" To="-5" Duration="0:0:0.13">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                          </Storyboard>
+                        </BeginStoryboard>
+                      </DataTrigger.ExitActions>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </CheckBox.Style>
+            </CheckBox>
 
-              <Button Grid.Column="0"
-                      Opacity="{Binding IsPast, Converter={StaticResource Dim}}"
-                      Command="{Binding DataContext.ShowEventDetailCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                      CommandParameter="{Binding}" Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,6,0"
-                      HorizontalContentAlignment="Stretch" VerticalAlignment="Center" Cursor="Hand">
+            <!-- Normal indicator wrapper (scales/fades out in Select mode) -->
+            <Grid Opacity="1" IsHitTestVisible="True" RenderTransformOrigin="0.5,0.5">
+              <Grid.RenderTransform>
+                <ScaleTransform ScaleX="1" ScaleY="1" />
+              </Grid.RenderTransform>
+              <Grid.Style>
+                <Style TargetType="Grid">
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding DataContext.Reminders.IsSelectionMode, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                      <Setter Property="IsHitTestVisible" Value="False" />
+                      <DataTrigger.EnterActions>
+                        <BeginStoryboard>
+                          <Storyboard>
+                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.13">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="0.55" Duration="0:0:0.13">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="0.55" Duration="0:0:0.13">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                          </Storyboard>
+                        </BeginStoryboard>
+                      </DataTrigger.EnterActions>
+                      <DataTrigger.ExitActions>
+                        <BeginStoryboard>
+                          <Storyboard>
+                            <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.18">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.18">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.18">
+                              <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                            </DoubleAnimation>
+                          </Storyboard>
+                        </BeginStoryboard>
+                      </DataTrigger.ExitActions>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Grid.Style>
+
+              <!-- Round Completion Circle Button (one-time reminders and concrete occurrence rows) -->
+              <Button Command="{Binding DataContext.CompleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                      CommandParameter="{Binding}"
+                      Width="22" Height="22" Padding="0" Margin="1,1,0,0"
+                      Background="Transparent" BorderThickness="0" Cursor="Hand"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Visibility="{Binding CanToggleComplete, Converter={StaticResource BoolToVis}}">
+                <Button.Style>
+                  <Style TargetType="Button">
+                    <Setter Property="ToolTip" Value="Mark as completed" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                        <Setter Property="ToolTip" Value="Mark as incomplete" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Button.Style>
                 <Button.Template>
                   <ControlTemplate TargetType="Button">
-                    <ContentPresenter />
+                    <Grid Width="22" Height="22" Background="Transparent">
+                      <Border x:Name="Circle" Width="18" Height="18" CornerRadius="9"
+                              Background="{StaticResource Surface}"
+                              BorderBrush="{StaticResource InkDisabled}"
+                              BorderThickness="1.5"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform>
+                          <ScaleTransform ScaleX="1" ScaleY="1" />
+                        </Border.RenderTransform>
+                        <Path x:Name="Tick" Data="M 1 4.5 L 3.8 7.5 L 9.5 1.5"
+                              Stroke="White" StrokeThickness="2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              Width="9" Height="7" Stretch="Uniform"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Opacity="0" RenderTransformOrigin="0.5,0.5">
+                          <Path.RenderTransform>
+                            <ScaleTransform ScaleX="0.35" ScaleY="0.35" />
+                          </Path.RenderTransform>
+                        </Path>
+                      </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Circle" Property="BorderBrush" Value="{StaticResource Primary}" />
+                        <Setter TargetName="Circle" Property="Background" Value="{StaticResource PrimaryTint}" />
+                      </Trigger>
+                      <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                        <Setter TargetName="Circle" Property="Background" Value="{StaticResource OnlineDot}" />
+                        <Setter TargetName="Circle" Property="BorderBrush" Value="{StaticResource OnlineDot}" />
+                        <DataTrigger.EnterActions>
+                          <BeginStoryboard>
+                            <Storyboard>
+                              <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="Opacity"
+                                               To="1" Duration="0:0:0.14">
+                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                              </DoubleAnimation>
+                              <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                               To="1" Duration="0:0:0.17">
+                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                              </DoubleAnimation>
+                              <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                               To="1" Duration="0:0:0.17">
+                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                              </DoubleAnimation>
+                            </Storyboard>
+                          </BeginStoryboard>
+                        </DataTrigger.EnterActions>
+                        <DataTrigger.ExitActions>
+                          <BeginStoryboard>
+                            <Storyboard>
+                              <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="Opacity"
+                                               To="0" Duration="0:0:0.1">
+                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                              </DoubleAnimation>
+                              <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                               To="0.35" Duration="0:0:0.1">
+                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                              </DoubleAnimation>
+                              <DoubleAnimation Storyboard.TargetName="Tick" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                               To="0.35" Duration="0:0:0.1">
+                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                              </DoubleAnimation>
+                            </Storyboard>
+                          </BeginStoryboard>
+                        </DataTrigger.ExitActions>
+                      </DataTrigger>
+                    </ControlTemplate.Triggers>
                   </ControlTemplate>
                 </Button.Template>
-                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding Time}" Style="{StaticResource Mono}" FontSize="12"
-                             Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" Margin="0,1,6,1" />
-                  <TextBlock Text="{Binding DayLabel}" Style="{StaticResource Caption}" FontSize="12"
-                             Foreground="{StaticResource InkSoft}" Margin="0,1,6,1" VerticalAlignment="Center"
-                             Visibility="{Binding DayLabel, Converter={StaticResource TextToVis}}" />
-                  <TextBlock Text="Done" FontSize="12" FontWeight="Medium" Margin="0,1,0,1"
-                             Foreground="{StaticResource OnlineInk}" VerticalAlignment="Center"
-                             Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}" />
-                </WrapPanel>
               </Button>
 
-              <StackPanel Grid.Column="1"
-                          Opacity="{Binding IsPast, Converter={StaticResource Dim}}"
-                          Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
-                <!-- Toggle Complete Button (one-time reminders and concrete occurrence rows) -->
-                <Button Command="{Binding DataContext.CompleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                        CommandParameter="{Binding}"
-                        Visibility="{Binding CanToggleComplete, Converter={StaticResource BoolToVis}}"
-                        Width="24" Height="24" Padding="0" Margin="0,0,2,0"
-                        Background="Transparent" BorderThickness="0" Cursor="Hand">
-                  <Button.Style>
-                    <Style TargetType="Button">
-                      <Setter Property="ToolTip" Value="Mark as completed" />
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsCompleted}" Value="True">
-                          <Setter Property="ToolTip" Value="Reopen reminder" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Button.Style>
-                  <Path Data="{StaticResource Icon.CheckCircle}" Width="15" Height="15" Stretch="Uniform">
-                    <Path.Style>
-                      <Style TargetType="Path">
-                        <Setter Property="Fill" Value="{StaticResource InkDisabled}" />
-                        <Style.Triggers>
-                          <DataTrigger Binding="{Binding IsCompleted}" Value="True">
-                            <Setter Property="Fill" Value="{StaticResource OnlineDot}" />
-                          </DataTrigger>
-                        </Style.Triggers>
-                      </Style>
-                    </Path.Style>
-                  </Path>
-                </Button>
-
-                <!-- Recurring Occurrences Button -->
-                <Button Command="{Binding DataContext.ShowEventDetailCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        CommandParameter="{Binding}"
-                        Visibility="{Binding IsRecurring, Converter={StaticResource BoolToVis}}"
-                        ToolTip="View and manage occurrences" Width="24" Height="24" Padding="0" Margin="0,0,2,0"
-                        Background="Transparent" BorderThickness="0" Cursor="Hand">
-                  <Path Data="{StaticResource Icon.EventRepeat}" Fill="{StaticResource Primary}" Width="15" Height="15" Stretch="Uniform" />
-                </Button>
-
-                <!-- Edit Button -->
-                <Button Command="{Binding DataContext.StartEditCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                        CommandParameter="{Binding}"
-                        ToolTip="Edit reminder" Width="24" Height="24" Padding="0" Margin="0,0,2,0"
-                        Background="Transparent" BorderThickness="0" Cursor="Hand">
-                  <Path Data="{StaticResource Icon.Edit}" Fill="{StaticResource InkSoft}"
-                        Width="14" Height="14" Stretch="Uniform" />
-                </Button>
-
-                <!-- Delete Button -->
-                <Button Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                        CommandParameter="{Binding}"
-                        Width="24" Height="24" Padding="0"
-                        Background="Transparent" BorderThickness="0" Cursor="Hand">
-                  <Button.Style>
-                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                      <Setter Property="ToolTip" Value="Delete reminder" />
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsOccurrenceRow}" Value="True">
-                          <Setter Property="ToolTip" Value="Delete this occurrence" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Button.Style>
-                  <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource DangerInk}"
-                        Width="14" Height="14" Stretch="Uniform" />
-                </Button>
-              </StackPanel>
+              <!-- Recurring Series Indicator Badge -->
+              <Border Width="22" Height="22" CornerRadius="11" Margin="1,1,0,0"
+                      Background="{StaticResource PrimaryTint}"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      ToolTip="Recurring series"
+                      Visibility="{Binding CanToggleComplete, Converter={StaticResource NotBoolToVis}}">
+                <Path Data="{StaticResource Icon.EventRepeat}" Fill="{StaticResource Primary}"
+                      Width="13" Height="13" Stretch="Uniform"
+                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
             </Grid>
+          </Grid>
 
-            <!-- Full-width snooze badge, body text, and detail line -->
-            <Button Opacity="{Binding IsPast, Converter={StaticResource Dim}}"
-                    Command="{Binding DataContext.ShowEventDetailCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                    CommandParameter="{Binding}" Background="Transparent" BorderThickness="0" Padding="0"
-                    HorizontalContentAlignment="Stretch" Cursor="Hand">
+          <!-- Middle column: unified clickable row body + metadata -->
+          <Button Grid.Column="2"
+                  Click="OnReminderRowBodyClick"
+                  Opacity="{Binding IsPast, Converter={StaticResource Dim}}"
+                  Background="Transparent" BorderThickness="0" Padding="0"
+                  HorizontalContentAlignment="Stretch" VerticalAlignment="Center" Cursor="Hand"
+                  ToolTip="Click to view details">
+            <Button.Template>
+              <ControlTemplate TargetType="Button">
+                <ContentPresenter />
+              </ControlTemplate>
+            </Button.Template>
+            <StackPanel>
+              <Border Background="{StaticResource WarnTint}" BorderBrush="{StaticResource WarnDot}"
+                      BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,0,3"
+                      HorizontalAlignment="Left"
+                      Visibility="{Binding IsSnoozed, Converter={StaticResource BoolToVis}}"
+                      ToolTip="{Binding SnoozeToolTip}">
+                <DockPanel>
+                  <Path DockPanel.Dock="Left" Data="{StaticResource Icon.Schedule}" Fill="{StaticResource WarnInk}"
+                        Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,4,0" />
+                  <TextBlock Text="{Binding SnoozeLabel}" FontSize="11" FontWeight="SemiBold"
+                             Foreground="{StaticResource WarnInk}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </DockPanel>
+              </Border>
+              <TextBlock Text="{Binding Body}" Style="{StaticResource Body}"
+                         TextWrapping="Wrap"
+                         TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
+              <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
+                <Image Source="{StaticResource Icon.GoogleCalendar}" Width="13" Height="13"
+                       Margin="0,1,5,1" VerticalAlignment="Center"
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       ToolTip="From Google Calendar"
+                       Visibility="{Binding IsFromGoogleCalendar, Converter={StaticResource BoolToVis}}" />
+                <TextBlock Text="{Binding Time}" Style="{StaticResource Mono}" FontSize="12"
+                           Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" Margin="0,1,6,1" />
+                <TextBlock Text="{Binding DayLabel}" Style="{StaticResource Caption}" FontSize="12"
+                           Foreground="{StaticResource InkSoft}" Margin="0,1,6,1" VerticalAlignment="Center"
+                           Visibility="{Binding DayLabel, Converter={StaticResource TextToVis}}" />
+                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" FontSize="12"
+                           Margin="0,1,6,1" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Visibility="{Binding Detail, Converter={StaticResource TextToVis}}" />
+                <TextBlock Text="Done" FontSize="12" FontWeight="Medium" Margin="0,1,0,1"
+                           Foreground="{StaticResource OnlineInk}" VerticalAlignment="Center"
+                           Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}" />
+              </WrapPanel>
+            </StackPanel>
+          </Button>
+
+          <!-- Right column: Edit and Delete hover-pill buttons (smoothly collapse in Select mode) -->
+          <StackPanel Grid.Column="3"
+                      Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0"
+                      Opacity="{Binding IsPast, Converter={StaticResource Dim}}">
+            <StackPanel.LayoutTransform>
+              <ScaleTransform ScaleX="1" />
+            </StackPanel.LayoutTransform>
+            <StackPanel.Style>
+              <Style TargetType="StackPanel">
+                <Setter Property="IsHitTestVisible" Value="True" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding DataContext.Reminders.IsSelectionMode, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                    <Setter Property="IsHitTestVisible" Value="False" />
+                    <DataTrigger.EnterActions>
+                      <BeginStoryboard>
+                        <Storyboard>
+                          <DoubleAnimation Storyboard.TargetProperty="(FrameworkElement.LayoutTransform).(ScaleTransform.ScaleX)"
+                                           To="0" Duration="0:0:0.16">
+                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                          </DoubleAnimation>
+                          <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                           To="0" Duration="0:0:0.12">
+                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                          </DoubleAnimation>
+                        </Storyboard>
+                      </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                      <BeginStoryboard>
+                        <Storyboard>
+                          <DoubleAnimation Storyboard.TargetProperty="(FrameworkElement.LayoutTransform).(ScaleTransform.ScaleX)"
+                                           To="1" Duration="0:0:0.18">
+                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                          </DoubleAnimation>
+                          <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                           To="1" Duration="0:0:0.15">
+                            <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                          </DoubleAnimation>
+                        </Storyboard>
+                      </BeginStoryboard>
+                    </DataTrigger.ExitActions>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </StackPanel.Style>
+
+            <Button Command="{Binding DataContext.StartEditCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                    CommandParameter="{Binding}"
+                    ToolTip="Edit reminder" Width="28" Height="28" Padding="0" Margin="0,0,2,0"
+                    Background="Transparent" BorderThickness="0" Cursor="Hand">
               <Button.Template>
                 <ControlTemplate TargetType="Button">
-                  <ContentPresenter />
+                  <Border x:Name="IconBd" Background="Transparent" CornerRadius="6">
+                    <Path Data="{StaticResource Icon.Edit}" Fill="{StaticResource InkSoft}"
+                          Width="14" Height="14" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="IconBd" Property="Background" Value="{StaticResource Track}" />
+                    </Trigger>
+                  </ControlTemplate.Triggers>
                 </ControlTemplate>
               </Button.Template>
-              <StackPanel>
-                <Border Background="{StaticResource WarnTint}" BorderBrush="{StaticResource WarnDot}"
-                        BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,3,0,1"
-                        HorizontalAlignment="Left"
-                        Visibility="{Binding IsSnoozed, Converter={StaticResource BoolToVis}}"
-                        ToolTip="{Binding SnoozeToolTip}">
-                  <DockPanel>
-                    <Path DockPanel.Dock="Left" Data="{StaticResource Icon.Schedule}" Fill="{StaticResource WarnInk}"
-                          Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,4,0" />
-                    <TextBlock Text="{Binding SnoozeLabel}" FontSize="11" FontWeight="SemiBold"
-                               Foreground="{StaticResource WarnInk}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                  </DockPanel>
-                </Border>
-                <TextBlock Text="{Binding Body}" Style="{StaticResource Body}"
-                           TextWrapping="Wrap" Margin="0,2,0,0"
-                           TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
-                <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" TextWrapping="Wrap"
-                           Margin="0,1,0,0"
-                           Visibility="{Binding Detail, Converter={StaticResource TextToVis}}" />
-              </StackPanel>
+            </Button>
+
+            <Button Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                    CommandParameter="{Binding}"
+                    Width="28" Height="28" Padding="0"
+                    Background="Transparent" BorderThickness="0" Cursor="Hand">
+              <Button.Style>
+                <Style TargetType="Button">
+                  <Setter Property="ToolTip" Value="Delete reminder" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsOccurrenceRow}" Value="True">
+                      <Setter Property="ToolTip" Value="Skip this occurrence" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Button.Style>
+              <Button.Template>
+                <ControlTemplate TargetType="Button">
+                  <Border x:Name="IconBd" Background="Transparent" CornerRadius="6">
+                    <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource DangerInk}"
+                          Width="14" Height="14" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="IconBd" Property="Background" Value="{StaticResource DangerTint}" />
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Button.Template>
             </Button>
           </StackPanel>
         </Grid>
@@ -384,9 +750,13 @@
                     Height="40" Margin="0,18,0,0"
                     IsEnabled="{Binding IsBusy, Converter={StaticResource NotBool}}" />
 
-            <Button Content="Sign up" Command="{Binding OpenSignUpCommand}"
-                    Height="40" Margin="0,10,0,0"
-                    ToolTip="Open the PCConnect sign-up website in your browser" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+              <TextBlock Text="Don't have an account?" Style="{StaticResource Caption}" VerticalAlignment="Center" />
+              <Button Content="Create one on the web →" Command="{Binding OpenSignUpCommand}"
+                      Style="{StaticResource LinkButton}" FontSize="12.5" Padding="6,2" Margin="2,0,0,0"
+                      VerticalAlignment="Center"
+                      ToolTip="Open the PCConnect sign-up website in your browser" />
+            </StackPanel>
 
             <TextBlock Text="{Binding StatusMessage}" Foreground="{StaticResource DangerInk}"
                        FontSize="12.5" Margin="0,10,0,0" TextWrapping="Wrap"
@@ -449,24 +819,15 @@
 
                     <Border Style="{StaticResource Hairline}" Margin="4,2" />
 
-                    <Grid Margin="10,6">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                      </Grid.ColumnDefinitions>
-                      <TextBlock Grid.Column="0" Text="This PC" Style="{StaticResource Caption}" FontSize="11.5"
-                                 Foreground="{StaticResource InkSoft}" HorizontalAlignment="Left" Margin="0,0,8,0" />
-                      <TextBlock Grid.Column="1" Text="{Binding ThisPcName}" Style="{StaticResource Caption}"
-                                 FontSize="11.5" Foreground="{StaticResource Ink}"
-                                 HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                                 ToolTip="{Binding ThisPcName}" />
-                    </Grid>
-
-                    <Border Style="{StaticResource Hairline}" Margin="4,2" />
-
-                    <Button Content="Sign out of this PC" Command="{Binding SignOutCommand}"
+                    <Button Command="{Binding SignOutCommand}"
                             Style="{StaticResource LinkButton}" Foreground="{StaticResource DangerInk}"
-                            HorizontalContentAlignment="Left" Padding="10,8" Margin="0,2,0,0" />
+                            HorizontalContentAlignment="Left" Padding="10,8" Margin="0,2,0,0">
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Path Data="{StaticResource Icon.Logout}" Fill="{StaticResource DangerInk}"
+                              Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBlock Text="Sign out" Foreground="{StaticResource DangerInk}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
                   </StackPanel>
                 </Border>
               </Grid>
@@ -670,14 +1031,33 @@
                 <StackPanel>
                   <DockPanel LastChildFill="False">
                     <TextBlock Text="Connection" Style="{StaticResource CardTitle}" DockPanel.Dock="Left" />
-                    <Border DockPanel.Dock="Right" Style="{StaticResource Pill}"
-                            Background="{StaticResource OnlineTint}">
+                    <Border DockPanel.Dock="Right">
+                      <Border.Style>
+                        <Style TargetType="Border" BasedOn="{StaticResource Pill}">
+                          <Setter Property="Background" Value="{StaticResource WarnTint}" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsRealtimeConnected}" Value="True">
+                              <Setter Property="Background" Value="{StaticResource OnlineTint}" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
                       <StackPanel Orientation="Horizontal">
                         <Ellipse Width="7" Height="7" VerticalAlignment="Center"
                                  Fill="{Binding IsRealtimeConnected, Converter={StaticResource OnlineBrush}}" />
                         <TextBlock Text="{Binding IsRealtimeConnected, Converter={StaticResource ConnectionText}}"
-                                   Style="{StaticResource PillText}" Foreground="{StaticResource OnlineInk}"
-                                   Margin="6,0,0,0" />
+                                   Margin="6,0,0,0">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource PillText}">
+                              <Setter Property="Foreground" Value="{StaticResource WarnInk}" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsRealtimeConnected}" Value="True">
+                                  <Setter Property="Foreground" Value="{StaticResource OnlineInk}" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
                       </StackPanel>
                     </Border>
                   </DockPanel>
@@ -713,11 +1093,15 @@
                       <Path Data="{StaticResource Icon.Smartphone}" Fill="{StaticResource InkFaint}"
                             Width="18" Height="18" Stretch="Uniform" DockPanel.Dock="Left"
                             VerticalAlignment="Center" />
+                      <Button DockPanel.Dock="Right" Content="Open Other PCs →"
+                              Style="{StaticResource LinkButton}"
+                              FontSize="12.5" Padding="8,4" Margin="8,0,0,0"
+                              VerticalAlignment="Center"
+                              Command="{Binding NavigateCommand}"
+                              CommandParameter="{x:Static vm:CompanionPage.OtherPcs}" />
                       <TextBlock Style="{StaticResource Subtle}" FontSize="13" Margin="10,0,0,0"
-                                 TextWrapping="Wrap" LineHeight="19" VerticalAlignment="Center">
-                        <Run Text="This PC is controlled from your phone. To control your other PCs from here, open" />
-                        <Run Text="Other PCs" FontWeight="SemiBold" Foreground="{StaticResource Ink}" /><Run Text="." />
-                      </TextBlock>
+                                 TextWrapping="Wrap" LineHeight="19" VerticalAlignment="Center"
+                                 Text="This PC is controlled from your phone." />
                     </DockPanel>
                   </Border>
                 </StackPanel>
@@ -751,19 +1135,39 @@
                                 <Border x:Name="TodayRowBd" Background="Transparent" CornerRadius="6" Padding="6,4">
                                   <Grid>
                                     <Grid.ColumnDefinitions>
+                                      <ColumnDefinition Width="Auto" />
                                       <ColumnDefinition Width="Auto" SharedSizeGroup="TodayTime" />
                                       <ColumnDefinition Width="*" />
                                       <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="TodayTimeTxt" Text="{Binding Time}" Style="{StaticResource Mono}"
-                                               Foreground="{StaticResource InkSoft}" Margin="0,1,12,0"
-                                               VerticalAlignment="Top"
-                                               TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
-                                    <TextBlock x:Name="TodayBodyTxt" Grid.Column="1" Text="{Binding Body}" Style="{StaticResource Body}"
-                                               VerticalAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal"
+                                    <Border Grid.Column="0" Width="3" CornerRadius="1.5" Margin="0,1,7,1"
+                                            Background="{Binding GoogleCalendarColorHex, Converter={StaticResource ColourToBrush}}"
+                                            Visibility="{Binding IsFromGoogleCalendar, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,1,12,0">
+                                      <Image Source="{StaticResource Icon.GoogleCalendar}" Width="12" Height="12"
+                                             Margin="0,0,5,0" VerticalAlignment="Center"
+                                             RenderOptions.BitmapScalingMode="HighQuality"
+                                             ToolTip="From Google Calendar"
+                                             Visibility="{Binding IsFromGoogleCalendar, Converter={StaticResource BoolToVis}}" />
+                                      <TextBlock x:Name="TodayTimeTxt" Text="{Binding Time}" Style="{StaticResource Mono}"
+                                                 Foreground="{StaticResource InkSoft}"
+                                                 VerticalAlignment="Center"
+                                                 TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                      <TextBlock x:Name="TodayBodyTxt" Text="{Binding Body}" Style="{StaticResource Body}"
+                                                 TextWrapping="Wrap"
+                                                 TextDecorations="{Binding IsCompleted, Converter={StaticResource Strike}}" />
+                                      <Border Background="{StaticResource WarnTint}" BorderBrush="{StaticResource WarnDot}"
+                                              BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="0,2,0,0"
+                                              HorizontalAlignment="Left"
+                                              ToolTip="{Binding SnoozeToolTip}"
+                                              Visibility="{Binding IsSnoozedBadgeVisible, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding SnoozeLabel}" FontSize="10.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource WarnInk}" />
+                                      </Border>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal"
                                                 VerticalAlignment="Top" Margin="8,2,0,0"
                                                 Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}">
                                       <Path Data="{StaticResource Icon.Check}" Fill="{StaticResource OnlineInk}"
@@ -888,19 +1292,32 @@
                                     <ControlTemplate TargetType="Button">
                                       <Border x:Name="Bd" Background="{StaticResource Surface}" BorderBrush="{StaticResource Border}"
                                               BorderThickness="1" CornerRadius="8" Padding="7,6" ToolTip="Click to view details">
-                                        <StackPanel>
-                                          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <!-- Status Icon for non-default states -->
-                                            <Path x:Name="StatusIcon" Data="{StaticResource Icon.Schedule}" Width="10" Height="10"
-                                                  Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,4,0" Visibility="Collapsed" />
-                                            <!-- Time -->
-                                            <TextBlock x:Name="TimeTxt" Text="{Binding Time}" Style="{StaticResource Mono}"
-                                                       FontSize="11" Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" />
+                                        <Grid>
+                                          <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                          </Grid.ColumnDefinitions>
+                                          <Border Grid.Column="0" Width="3" CornerRadius="1.5" Margin="0,1,6,1"
+                                                  Background="{Binding GoogleCalendarColorHex, Converter={StaticResource ColourToBrush}}"
+                                                  Visibility="{Binding IsFromGoogleCalendar, Converter={StaticResource BoolToVis}}" />
+                                          <StackPanel Grid.Column="1">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                              <!-- Status Icon for non-default states -->
+                                              <Path x:Name="StatusIcon" Data="{StaticResource Icon.Schedule}" Width="10" Height="10"
+                                                    Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,4,0" Visibility="Collapsed" />
+                                              <Image Source="{StaticResource Icon.GoogleCalendar}" Width="11" Height="11"
+                                                     Margin="0,0,4,0" VerticalAlignment="Center"
+                                                     RenderOptions.BitmapScalingMode="HighQuality"
+                                                     Visibility="{Binding IsFromGoogleCalendar, Converter={StaticResource BoolToVis}}" />
+                                              <!-- Time -->
+                                              <TextBlock x:Name="TimeTxt" Text="{Binding Time}" Style="{StaticResource Mono}"
+                                                         FontSize="11" Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <!-- Body -->
+                                            <TextBlock x:Name="BodyTxt" Text="{Binding Body}" FontSize="12" TextWrapping="Wrap"
+                                                       Foreground="{StaticResource Ink}" Margin="0,3,0,0" />
                                           </StackPanel>
-                                          <!-- Body -->
-                                          <TextBlock x:Name="BodyTxt" Text="{Binding Body}" FontSize="12" TextWrapping="Wrap"
-                                                     Foreground="{StaticResource Ink}" Margin="0,3,0,0" />
-                                        </StackPanel>
+                                        </Grid>
                                       </Border>
                                       <ControlTemplate.Triggers>
                                         <!-- Default Hover -->
@@ -934,7 +1351,7 @@
                                         <DataTrigger Binding="{Binding IsSnoozedBadgeVisible}" Value="True">
                                           <Setter TargetName="Bd" Property="Background" Value="{StaticResource WarnTint}" />
                                           <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource WarnDot}" />
-                                          <Setter TargetName="Bd" Property="ToolTip" Value="Snoozed · Click to view details" />
+                                          <Setter TargetName="Bd" Property="ToolTip" Value="{Binding SnoozeToolTip}" />
                                           <Setter TargetName="StatusIcon" Property="Visibility" Value="Visible" />
                                           <Setter TargetName="StatusIcon" Property="Data" Value="{StaticResource Icon.Schedule}" />
                                           <Setter TargetName="StatusIcon" Property="Fill" Value="{StaticResource WarnInk}" />
@@ -1069,11 +1486,11 @@
                       </StackPanel>
 
                       <Button Grid.Column="1" Command="{Binding ShowLogCommand}" VerticalAlignment="Top"
-                              Padding="10,0" Height="32" ToolTip="Activity for this PC">
+                              Padding="10,0" Height="32" ToolTip="Command history for this PC">
                         <StackPanel Orientation="Horizontal">
                           <Path Data="{StaticResource Icon.History}" Fill="{StaticResource InkSoft}"
                                 Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center" />
-                          <TextBlock Text="Activity" Margin="6,0,0,0" VerticalAlignment="Center"
+                          <TextBlock Text="Command history" Margin="6,0,0,0" VerticalAlignment="Center"
                                      Foreground="{StaticResource Ink}" FontSize="12.5" />
                         </StackPanel>
                       </Button>
@@ -1127,13 +1544,18 @@
 
                 <Border Style="{StaticResource Card}">
                   <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="Rename this PC" Style="{StaticResource CardTitle}" />
+                    <TextBlock DockPanel.Dock="Top" Text="Rename selected PC" Style="{StaticResource CardTitle}" />
                     <TextBlock DockPanel.Dock="Top" Style="{StaticResource Caption}" Margin="0,4,0,10"
                                Text="How it appears on your phone and your other PCs." />
                     <DockPanel DockPanel.Dock="Top">
                       <Button DockPanel.Dock="Right" Content="Save" Command="{Binding RenameCommand}"
+                              IsEnabled="{Binding IsRenameChanged}"
                               Height="36" Padding="16,0" Margin="8,0,0,0" />
-                      <TextBox Text="{Binding RenameTo, UpdateSourceTrigger=PropertyChanged}" Height="36" />
+                      <TextBox Text="{Binding RenameTo, UpdateSourceTrigger=PropertyChanged}" Height="36">
+                        <TextBox.InputBindings>
+                          <KeyBinding Key="Return" Command="{Binding RenameCommand}" />
+                        </TextBox.InputBindings>
+                      </TextBox>
                     </DockPanel>
                     <Grid />
                   </DockPanel>
@@ -1144,9 +1566,18 @@
           </Grid>
 
           <!-- the activity log, over the page -->
-          <Grid x:Name="DeviceActivityModalOverlay" Background="#730F172A" DataContext="{Binding Devices}"
-                Visibility="{Binding IsLogOpen, Converter={StaticResource BoolToVis}}">
-            <Grid Width="680" MaxWidth="680" MaxHeight="580" Margin="32" VerticalAlignment="Center" HorizontalAlignment="Center">
+          <Grid x:Name="DeviceActivityModalOverlay" DataContext="{Binding Devices}"
+                Visibility="Collapsed" Panel.ZIndex="900">
+            <Border x:Name="DeviceActivityBackdrop" Background="#730F172A" Opacity="0"
+                    PreviewMouseLeftButtonDown="OnDeviceActivityBackdropMouseDown" />
+            <Grid x:Name="DeviceActivityCardContainer" Width="680" MaxWidth="680" MaxHeight="580" Margin="32"
+                  VerticalAlignment="Center" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+              <Grid.RenderTransform>
+                <TransformGroup>
+                  <ScaleTransform x:Name="DeviceActivityScale" ScaleX="0.92" ScaleY="0.92" />
+                  <TranslateTransform x:Name="DeviceActivityTranslate" Y="12" />
+                </TransformGroup>
+              </Grid.RenderTransform>
               <!-- Shadow Layer: childless border, avoids bitmap rasterization of text -->
               <Border Background="{StaticResource Surface}" CornerRadius="14">
                 <Border.Effect>
@@ -1167,7 +1598,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Margin="0,0,12,0">
                       <TextBlock Style="{StaticResource CardTitle}" FontSize="17" TextWrapping="Wrap">
-                        <Run Text="Activity · " /><Run Text="{Binding SelectedDevice.DisplayName, Mode=OneWay}" />
+                        <Run Text="Command history · " /><Run Text="{Binding SelectedDevice.DisplayName, Mode=OneWay}" />
                       </TextBlock>
                       <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap"
                                  Text="Every command sent to this PC, newest first. Nothing secret is recorded." />
@@ -1228,36 +1659,44 @@
             <Grid Grid.Row="1" Margin="0,18,0,0">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="340" />
+                <ColumnDefinition Width="356" />
               </Grid.ColumnDefinitions>
 
               <Border Style="{StaticResource Card}" Margin="0,0,16,0">
                 <Grid>
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="216" />
+                    <ColumnDefinition Width="232" />
                   </Grid.ColumnDefinitions>
 
-                  <DockPanel Margin="0,0,12,0">
+                  <DockPanel Margin="0,0,14,0">
                     <Grid DockPanel.Dock="Top">
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                       </Grid.ColumnDefinitions>
-                      <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                      <StackPanel Grid.Column="0" Margin="0,0,10,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding ListTitle}" Style="{StaticResource CardTitle}" TextWrapping="Wrap" />
                         <TextBlock Text="{Binding ListSummary}" Style="{StaticResource Caption}"
                                    Margin="0,2,0,0" TextWrapping="Wrap" />
                       </StackPanel>
-                      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="Show all" Command="{Binding ClearSelectionCommand}"
-                                Height="28" Padding="10,0" FontSize="12.5"
-                                Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}" />
-                      </StackPanel>
+                      <WrapPanel Grid.Column="1" Orientation="Horizontal"
+                                 HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <CheckBox Style="{StaticResource HeaderLabeledSwitchStyle}"
+                                  Content="Show done"
+                                  IsChecked="{Binding ShowCompletedReminders, Mode=TwoWay}"
+                                  Margin="0,2,8,2"
+                                  ToolTip="Show completed reminders (loads the past 20 first; scroll up for older history)" />
+                        <Button Command="{Binding ToggleSelectionModeCommand}"
+                                Style="{StaticResource SelectModeToggleButtonStyle}"
+                                IsEnabled="{Binding CanToggleSelectionMode}"
+                                Margin="0,2,0,2"
+                                ToolTip="Select multiple reminders" />
+                      </WrapPanel>
                     </Grid>
 
                     <!-- Search bar -->
-                    <Grid DockPanel.Dock="Top" Margin="0,10,0,2">
+                    <Grid DockPanel.Dock="Top" Margin="0,10,0,4">
                       <TextBox x:Name="ReminderSearchBox"
                                Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                                Tag="Search reminders..."
@@ -1281,90 +1720,54 @@
                       </Button>
                     </Grid>
 
-                    <!-- Action bar for filtering reminders (completed and recurring) -->
-                    <UniformGrid Rows="1" DockPanel.Dock="Top" Margin="0,8,0,2">
-                      <Button Command="{Binding ToggleShowCompletedRemindersCommand}"
-                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                              Height="32" Cursor="Hand" Background="{StaticResource Track}" BorderThickness="0"
-                              Visibility="{Binding HasCompletedReminders, Converter={StaticResource BoolToVis}}"
-                              Margin="0,0,3,0">
-                        <Button.Template>
-                          <ControlTemplate TargetType="Button">
-                            <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                    CornerRadius="8" Padding="6,0">
-                              <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <Grid.ColumnDefinitions>
-                                  <ColumnDefinition Width="Auto" />
-                                  <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Path x:Name="Ico" Grid.Column="0" Data="{StaticResource Icon.CheckCircle}" Fill="{StaticResource InkSoft}"
-                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock x:Name="Txt" Grid.Column="1" Text="{Binding DataContext.CompletedRemindersButtonText, RelativeSource={RelativeSource AncestorType=Button}}"
-                                           FontSize="11.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                                           Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" />
-                              </Grid>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                              <DataTrigger Binding="{Binding DataContext.ShowCompletedReminders, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryTint}" />
-                                <Setter TargetName="Txt" Property="Foreground" Value="{StaticResource Primary}" />
-                                <Setter TargetName="Ico" Property="Fill" Value="{StaticResource Primary}" />
-                              </DataTrigger>
-                              <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryTint}" />
-                                <Setter TargetName="Txt" Property="Foreground" Value="{StaticResource Primary}" />
-                                <Setter TargetName="Ico" Property="Fill" Value="{StaticResource Primary}" />
-                              </Trigger>
-                            </ControlTemplate.Triggers>
-                          </ControlTemplate>
-                        </Button.Template>
-                      </Button>
-
-                      <Button Command="{Binding ToggleHideRecurringCommand}"
-                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                              Height="32" Cursor="Hand" Background="{StaticResource Track}" BorderThickness="0"
-                              Visibility="{Binding HasRecurringReminders, Converter={StaticResource BoolToVis}}"
-                              Margin="3,0,0,0">
-                        <Button.Template>
-                          <ControlTemplate TargetType="Button">
-                            <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                    CornerRadius="8" Padding="6,0">
-                              <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <Grid.ColumnDefinitions>
-                                  <ColumnDefinition Width="Auto" />
-                                  <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Path x:Name="Ico" Grid.Column="0" Data="{StaticResource Icon.EventRepeat}" Fill="{StaticResource InkSoft}"
-                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                <TextBlock x:Name="Txt" Grid.Column="1" Text="{Binding DataContext.HideRecurringButtonText, RelativeSource={RelativeSource AncestorType=Button}}"
-                                           FontSize="11.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                                           Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" />
-                              </Grid>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                              <DataTrigger Binding="{Binding DataContext.HideRecurring, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryTint}" />
-                                <Setter TargetName="Txt" Property="Foreground" Value="{StaticResource Primary}" />
-                                <Setter TargetName="Ico" Property="Fill" Value="{StaticResource Primary}" />
-                              </DataTrigger>
-                              <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource PrimaryTint}" />
-                                <Setter TargetName="Txt" Property="Foreground" Value="{StaticResource Primary}" />
-                                <Setter TargetName="Ico" Property="Fill" Value="{StaticResource Primary}" />
-                              </Trigger>
-                            </ControlTemplate.Triggers>
-                          </ControlTemplate>
-                        </Button.Template>
-                      </Button>
-                    </UniformGrid>
-
-                    <!-- Multi-select & Bulk Delete Toolbar -->
-                    <Border DockPanel.Dock="Top"
-                            Margin="0,6,0,0"
-                            Padding="6,3"
-                            CornerRadius="8"
-                            BorderThickness="1"
-                            Visibility="{Binding NoRows, Converter={StaticResource NotBoolToVis}}">
+                    <!-- Animated Multi-select & Bulk Delete Toolbar (only expanded in Select mode) -->
+                    <Grid DockPanel.Dock="Top" ClipToBounds="True">
+                      <Grid.LayoutTransform>
+                        <ScaleTransform ScaleY="0" />
+                      </Grid.LayoutTransform>
+                      <Grid.Style>
+                        <Style TargetType="Grid">
+                          <Setter Property="Opacity" Value="0" />
+                          <Setter Property="IsHitTestVisible" Value="False" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding ShowBulkSelectionBar}" Value="True">
+                              <Setter Property="IsHitTestVisible" Value="True" />
+                              <DataTrigger.EnterActions>
+                                <BeginStoryboard>
+                                  <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetProperty="(FrameworkElement.LayoutTransform).(ScaleTransform.ScaleY)"
+                                                     To="1" Duration="0:0:0.2">
+                                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                    <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                     To="1" Duration="0:0:0.17">
+                                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                  </Storyboard>
+                                </BeginStoryboard>
+                              </DataTrigger.EnterActions>
+                              <DataTrigger.ExitActions>
+                                <BeginStoryboard>
+                                  <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetProperty="(FrameworkElement.LayoutTransform).(ScaleTransform.ScaleY)"
+                                                     To="0" Duration="0:0:0.15">
+                                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                    <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                     To="0" Duration="0:0:0.12">
+                                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                  </Storyboard>
+                                </BeginStoryboard>
+                              </DataTrigger.ExitActions>
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Grid.Style>
+                      <Border Margin="0,4,0,4"
+                              Padding="6,4"
+                              CornerRadius="8"
+                              BorderThickness="1">
                       <Border.Style>
                         <Style TargetType="Border">
                           <Setter Property="Background" Value="Transparent" />
@@ -1448,34 +1851,40 @@
                                   Command="{Binding ClearCheckedRowsCommand}"
                                   Style="{StaticResource LinkButton}"
                                   FontSize="12"
-                                  Margin="10,0,0,0"
+                                  Margin="6,0,0,0"
                                   VerticalAlignment="Center"
                                   Visibility="{Binding HasCheckedRows, Converter={StaticResource BoolToVis}}" />
                         </WrapPanel>
 
-                        <Button Grid.Column="1"
-                                Command="{Binding DeleteSelectedCommand}"
-                                Style="{StaticResource DestructiveButton}"
-                                Visibility="{Binding HasCheckedRows, Converter={StaticResource BoolToVis}}"
-                                ToolTip="Delete all selected reminders"
-                                Height="26" Padding="10,0" Margin="8,0,0,0"
-                                VerticalAlignment="Center" Cursor="Hand">
-                          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Path Data="{StaticResource Icon.Delete}" Fill="White"
-                                  Width="12.5" Height="12.5" Stretch="Uniform"
-                                  VerticalAlignment="Center" Margin="0,0,5,0" />
-                            <TextBlock Text="{Binding BulkDeleteButtonText}"
-                                       Foreground="White" FontSize="12" FontWeight="SemiBold"
-                                       VerticalAlignment="Center" />
-                          </StackPanel>
-                        </Button>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                          <Button Command="{Binding DeleteSelectedCommand}"
+                                  Style="{StaticResource DestructiveButton}"
+                                  IsEnabled="{Binding HasCheckedRows}"
+                                  ToolTip="Delete all selected reminders"
+                                  Height="26" Padding="10,0" Margin="8,0,0,0"
+                                  VerticalAlignment="Center" Cursor="Hand">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                              <Path Data="{StaticResource Icon.Delete}" Fill="White"
+                                    Width="12.5" Height="12.5" Stretch="Uniform"
+                                    VerticalAlignment="Center" Margin="0,0,5,0" />
+                              <TextBlock Text="{Binding BulkDeleteButtonText}"
+                                         Foreground="White" FontSize="12" FontWeight="SemiBold"
+                                         VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                          <Button Content="Cancel"
+                                  Command="{Binding ExitSelectionModeCommand}"
+                                  Height="26" Padding="10,0" FontSize="12" Margin="6,0,0,0"
+                                  VerticalAlignment="Center" Cursor="Hand" />
+                        </StackPanel>
                       </Grid>
                     </Border>
+                    </Grid>
 
                     <ScrollViewer x:Name="RemindersScrollViewer" Margin="0,2,0,0" VerticalScrollBarVisibility="Auto"
                                   ScrollChanged="OnRemindersScrollChanged">
                       <StackPanel Background="Transparent">
-                        <!-- Non-recurring section header (shown when recurring reminders are also present and visible) -->
+                        <!-- Non-recurring section header (shown when recurring reminders are also present) -->
                         <Border Margin="0,4,0,4"
                                 Visibility="{Binding ShowNonRecurringHeader, Converter={StaticResource BoolToVis}}">
                           <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -1487,10 +1896,10 @@
                         </Border>
 
                         <!-- Non-recurring items -->
-                        <ItemsControl ItemsSource="{Binding NonRecurringRows}" ItemTemplate="{StaticResource ReminderRowTemplate}" />
+                        <ItemsControl x:Name="NonRecurringItemsControl" ItemsSource="{Binding NonRecurringRows}" ItemTemplate="{StaticResource ReminderRowTemplate}" />
 
                         <!-- Recurring section header -->
-                        <Border Margin="0,14,0,4"
+                        <Border x:Name="RecurringSectionHeaderBorder" Margin="0,14,0,4"
                                 Visibility="{Binding ShowRecurringSection, Converter={StaticResource BoolToVis}}">
                           <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Data="{StaticResource Icon.EventRepeat}" Fill="{StaticResource InkSoft}"
@@ -1503,7 +1912,7 @@
                         </Border>
 
                         <!-- Recurring items -->
-                        <ItemsControl ItemsSource="{Binding RecurringRows}" ItemTemplate="{StaticResource ReminderRowTemplate}"
+                        <ItemsControl x:Name="RecurringItemsControl" ItemsSource="{Binding RecurringRows}" ItemTemplate="{StaticResource ReminderRowTemplate}"
                                       Visibility="{Binding ShowRecurringSection, Converter={StaticResource BoolToVis}}" />
 
                         <StackPanel Margin="0,40,0,0" HorizontalAlignment="Center"
@@ -1623,9 +2032,6 @@
                         </ItemsControl>
 
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
-                          <Button Command="{Binding GoToTodayCommand}" Content="Go to Today"
-                                  Height="28" Padding="12,0" FontSize="12" FontWeight="Medium"
-                                  Margin="0,0,8,0" ToolTip="Go to current month" />
                           <Button Command="{Binding BackToCalendarCommand}" Content="Back to calendar"
                                   Style="{StaticResource LinkButton}" FontSize="11.5" Padding="6,2" />
                         </StackPanel>
@@ -1695,9 +2101,6 @@
                         </ItemsControl>
 
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
-                          <Button Command="{Binding GoToTodayCommand}" Content="Go to Today"
-                                  Height="28" Padding="12,0" FontSize="12" FontWeight="Medium"
-                                  Margin="0,0,8,0" ToolTip="Go to current month" />
                           <Button Command="{Binding BackToCalendarCommand}" Content="Back to calendar"
                                   Style="{StaticResource LinkButton}" FontSize="11.5" Padding="6,2" />
                         </StackPanel>
@@ -1737,15 +2140,22 @@
                           </ItemsControl>
                         </Border>
 
-                        <!-- Dedicated Go to Today button below calendar days -->
-                        <Button Command="{Binding GoToTodayCommand}" Content="Go to Today"
-                                Height="28" Padding="14,0" FontSize="12" FontWeight="Medium"
-                                HorizontalAlignment="Center" Margin="0,8,0,0"
-                                ToolTip="Go to current month" />
+                        <!-- Calendar actions below the month grid -->
+                        <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                          <Button Command="{Binding GoToTodayCommand}" Content="Current month"
+                                  Visibility="{Binding IsCurrentMonth, Converter={StaticResource NotBoolToVis}}"
+                                  Height="28" Padding="12,0" FontSize="12" FontWeight="Medium" Margin="3,2,3,0"
+                                  ToolTip="Jump to the current month" />
+                          <Button Command="{Binding ClearSelectionCommand}" Content="Clear selection"
+                                  Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}"
+                                  Height="28" Padding="12,0" FontSize="12" FontWeight="Medium" Margin="3,2,3,0"
+                                  ToolTip="Clear selected calendar dates and show all reminders" />
+                        </WrapPanel>
 
-                        <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0" FontSize="11.5"
-                                   TextWrapping="Wrap" LineHeight="17"
-                                   Text="Click a day to filter. Drag or Shift-click for a range. Ctrl-click to add or remove days. Show all or Esc clears the selection." />
+                        <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="11.5"
+                                   TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center"
+                                   Text="Click a date to filter · Drag for a range"
+                                   ToolTip="Click a day to filter. Drag or Shift-click for a range. Ctrl-click to add or remove days. Clear selection or Esc clears the selection." />
                       </StackPanel>
                     </Grid>
                   </StackPanel>
@@ -1757,10 +2167,6 @@
                 <DockPanel>
                   <DockPanel DockPanel.Dock="Top" Margin="18,14,18,0" LastChildFill="False">
                     <TextBlock DockPanel.Dock="Left" Text="{Binding FormTitle}" Style="{StaticResource CardTitle}" />
-                    <Button DockPanel.Dock="Right" Command="{Binding CancelEditCommand}"
-                            Content="Cancel" Style="{StaticResource LinkButton}"
-                            Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}"
-                            FontSize="12.5" VerticalAlignment="Center" />
                   </DockPanel>
 
                   <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Divider}" BorderThickness="0,1,0,0"
@@ -1782,7 +2188,7 @@
                         </DockPanel>
                       </Border>
 
-                      <Button Content="Cancel future occurrences"
+                      <Button Content="End recurring series"
                               Command="{Binding CancelFutureOccurrencesCommand}"
                               Visibility="{Binding IsEditingActiveRecurring, Converter={StaticResource BoolToVis}}"
                               ToolTip="Stop all future occurrences while keeping past history"
@@ -1800,15 +2206,12 @@
                                 Style="{StaticResource PrimaryButton}" Height="38"
                                 IsEnabled="{Binding IsBusy, Converter={StaticResource NotBool}}" />
 
-                        <Button Grid.Column="1" Command="{Binding DeleteCommand}"
+                        <Button Grid.Column="1" Content="Cancel"
+                                Command="{Binding CancelEditCommand}"
                                 Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}"
-                                ToolTip="Delete this reminder"
-                                Height="38" Width="38" Margin="8,0,0,0" Padding="0"
-                                Background="{StaticResource DangerTint}" BorderBrush="{StaticResource Danger}"
-                                Cursor="Hand">
-                          <Path Data="{StaticResource Icon.Delete}" Fill="{StaticResource DangerInk}"
-                                Width="18" Height="18" Stretch="Uniform" />
-                        </Button>
+                                ToolTip="Discard changes and exit editing"
+                                Height="38" Padding="14,0" Margin="8,0,0,0"
+                                Cursor="Hand" />
                       </Grid>
 
                       <Border CornerRadius="8" Margin="0,8,0,0" ClipToBounds="True"
@@ -1940,13 +2343,13 @@
                       <Grid Margin="0,12,0,0">
                         <Grid.ColumnDefinitions>
                           <ColumnDefinition Width="*" />
-                          <ColumnDefinition Width="136" />
+                          <ColumnDefinition Width="144" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Margin="0,0,8,0">
                           <DockPanel Margin="0,0,0,4" MinHeight="20">
                             <TextBlock Text="{Binding DateLabel}" Style="{StaticResource FieldLabel}" Margin="0" VerticalAlignment="Center" />
                           </DockPanel>
-                          <DatePicker SelectedDate="{Binding NewDate}" Height="34" />
+                          <views:DatePickerBox SelectedDate="{Binding NewDate, Mode=TwoWay}" Height="34" />
                         </StackPanel>
                         <StackPanel Grid.Column="1">
                           <DockPanel Margin="0,0,0,4" MinHeight="20" LastChildFill="False">
@@ -1959,7 +2362,7 @@
                               <StackPanel Orientation="Horizontal">
                                 <Path Data="{StaticResource Icon.Add}" Fill="{StaticResource Primary}"
                                       Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" />
-                                <TextBlock Text="Add" Foreground="{StaticResource Primary}"
+                                <TextBlock Text="Add time" Foreground="{StaticResource Primary}"
                                            FontSize="11.5" FontWeight="SemiBold" Margin="2,0,0,0" VerticalAlignment="Center" />
                               </StackPanel>
                             </Button>
@@ -1987,7 +2390,7 @@
                               <views:TimePickerBox DockPanel.Dock="Right"
                                                    TimeText="{Binding TimeText, Mode=TwoWay}"
                                                    Use24HourClock="{Binding DataContext.Use24HourClock, RelativeSource={RelativeSource AncestorType=ItemsControl}, Mode=OneWay}"
-                                                   Width="136" />
+                                                   Width="144" />
                               <TextBlock Text="Also at" Style="{StaticResource Caption}"
                                          HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" />
                             </DockPanel>
@@ -2019,13 +2422,55 @@
                                   Visibility="{Binding IsRepeating, Converter={StaticResource BoolToVis}}" />
                       </Grid>
 
+                      <Grid ClipToBounds="True">
+                        <Grid.LayoutTransform>
+                          <ScaleTransform ScaleY="0" />
+                        </Grid.LayoutTransform>
+                        <Grid.Style>
+                          <Style TargetType="Grid">
+                            <Setter Property="Opacity" Value="0" />
+                            <Setter Property="IsHitTestVisible" Value="False" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsRepeating}" Value="True">
+                                <Setter Property="IsHitTestVisible" Value="True" />
+                                <DataTrigger.EnterActions>
+                                  <BeginStoryboard>
+                                    <Storyboard>
+                                      <DoubleAnimation Storyboard.TargetProperty="(FrameworkElement.LayoutTransform).(ScaleTransform.ScaleY)"
+                                                       To="1" Duration="0:0:0.18">
+                                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                      </DoubleAnimation>
+                                      <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                       To="1" Duration="0:0:0.16">
+                                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                      </DoubleAnimation>
+                                    </Storyboard>
+                                  </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                  <BeginStoryboard>
+                                    <Storyboard>
+                                      <DoubleAnimation Storyboard.TargetProperty="(FrameworkElement.LayoutTransform).(ScaleTransform.ScaleY)"
+                                                       To="0" Duration="0:0:0.14">
+                                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                                      </DoubleAnimation>
+                                      <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                       To="0" Duration="0:0:0.11">
+                                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                                      </DoubleAnimation>
+                                    </Storyboard>
+                                  </BeginStoryboard>
+                                </DataTrigger.ExitActions>
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Grid.Style>
                       <Border Background="{StaticResource Ground}"
                               BorderBrush="{StaticResource Border}"
                               BorderThickness="1"
                               CornerRadius="8"
                               Padding="10,8"
-                              Margin="0,8,0,0"
-                              Visibility="{Binding IsRepeating, Converter={StaticResource BoolToVis}}">
+                              Margin="0,8,0,0">
                         <StackPanel>
                           <!-- Weekly day bubbles: [M] [T] [W] [T] [F] [S] [S] + quick presets -->
                           <StackPanel Visibility="{Binding ShowDayBubbles, Converter={StaticResource BoolToVis}}">
@@ -2112,11 +2557,11 @@
                                       SelectedValuePath="Mode"
                                       DisplayMemberPath="Label" />
 
-                            <DatePicker Grid.Column="2"
-                                        Width="132" Height="32" FontSize="12.5"
-                                        Margin="6,0,0,0"
-                                        SelectedDate="{Binding Until}"
-                                        Visibility="{Binding IsEndOnDate, Converter={StaticResource BoolToVis}}" />
+                            <views:DatePickerBox Grid.Column="2"
+                                                 Width="140" Height="32" FontSize="12.5"
+                                                 Margin="6,0,0,0"
+                                                 SelectedDate="{Binding Until, Mode=TwoWay}"
+                                                 Visibility="{Binding IsEndOnDate, Converter={StaticResource BoolToVis}}" />
 
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="6,0,0,0"
                                         Visibility="{Binding IsEndAfterOccurrences, Converter={StaticResource BoolToVis}}">
@@ -2130,6 +2575,7 @@
                           </Grid>
                         </StackPanel>
                       </Border>
+                      </Grid>
 
                       <!-- Only offered when the server can honour it. -->
                       <StackPanel Margin="0,12,0,0"
@@ -2154,9 +2600,51 @@
                           </Border>
                         </DockPanel>
 
+                        <Grid ClipToBounds="True">
+                          <Grid.LayoutTransform>
+                            <ScaleTransform ScaleY="0" />
+                          </Grid.LayoutTransform>
+                          <Grid.Style>
+                            <Style TargetType="Grid">
+                              <Setter Property="Opacity" Value="0" />
+                              <Setter Property="IsHitTestVisible" Value="False" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowOnChosenPcs}" Value="True">
+                                  <Setter Property="IsHitTestVisible" Value="True" />
+                                  <DataTrigger.EnterActions>
+                                    <BeginStoryboard>
+                                      <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetProperty="(FrameworkElement.LayoutTransform).(ScaleTransform.ScaleY)"
+                                                         To="1" Duration="0:0:0.18">
+                                          <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                         To="1" Duration="0:0:0.16">
+                                          <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                      </Storyboard>
+                                    </BeginStoryboard>
+                                  </DataTrigger.EnterActions>
+                                  <DataTrigger.ExitActions>
+                                    <BeginStoryboard>
+                                      <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetProperty="(FrameworkElement.LayoutTransform).(ScaleTransform.ScaleY)"
+                                                         To="0" Duration="0:0:0.14">
+                                          <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                        <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                         To="0" Duration="0:0:0.11">
+                                          <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseIn" /></DoubleAnimation.EasingFunction>
+                                        </DoubleAnimation>
+                                      </Storyboard>
+                                    </BeginStoryboard>
+                                  </DataTrigger.ExitActions>
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Grid.Style>
                         <Border BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="8"
-                                Background="{StaticResource Surface}" Margin="0,8,0,0"
-                                Visibility="{Binding ShowOnChosenPcs, Converter={StaticResource BoolToVis}}">
+                                Background="{StaticResource Surface}" Margin="0,8,0,0">
                           <ItemsControl ItemsSource="{Binding Targets}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate>
@@ -2178,6 +2666,7 @@
                             </ItemsControl.ItemTemplate>
                           </ItemsControl>
                         </Border>
+                        </Grid>
                       </StackPanel>
                     </StackPanel>
                   </ScrollViewer>
@@ -2219,63 +2708,77 @@
                       <DockPanel Margin="0,14,0,0">
                         <TextBlock Text="Text" Style="{StaticResource Subtle}" DockPanel.Dock="Left"
                                    VerticalAlignment="Center" />
-                        <ItemsControl ItemsSource="{Binding TextSwatches}" HorizontalAlignment="Right">
-                          <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
-                          </ItemsControl.ItemsPanel>
-                          <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                              <Button Command="{Binding DataContext.PickTextColourCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                      CommandParameter="{Binding Colour}" Margin="4,0,0,0" Padding="0"
-                                      Width="26" Height="26">
-                                <Button.Template>
-                                  <ControlTemplate TargetType="Button">
-                                    <Border x:Name="Ring" CornerRadius="13" BorderThickness="1"
-                                            BorderBrush="{StaticResource Border}"
-                                            Background="{Binding Colour, Converter={StaticResource ColourToBrush}}" />
-                                    <ControlTemplate.Triggers>
-                                      <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                        <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource Primary}" />
-                                        <Setter TargetName="Ring" Property="BorderThickness" Value="3" />
-                                      </DataTrigger>
-                                    </ControlTemplate.Triggers>
-                                  </ControlTemplate>
-                                </Button.Template>
-                              </Button>
-                            </DataTemplate>
-                          </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                          <ItemsControl ItemsSource="{Binding TextSwatches}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <Button Command="{Binding DataContext.PickTextColourCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                        CommandParameter="{Binding Colour}" Margin="4,0,0,0" Padding="0"
+                                        Width="26" Height="26">
+                                  <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                      <Border x:Name="Ring" CornerRadius="13" BorderThickness="1"
+                                              BorderBrush="{StaticResource Border}"
+                                              Background="{Binding Colour, Converter={StaticResource ColourToBrush}}" />
+                                      <ControlTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                          <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource Primary}" />
+                                          <Setter TargetName="Ring" Property="BorderThickness" Value="3" />
+                                        </DataTrigger>
+                                      </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                  </Button.Template>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <views:ColourPickerButton Margin="6,0,0,0"
+                                                    PickerTitle="Text colour"
+                                                    ColourHex="{Binding ReminderForeground, Mode=TwoWay}"
+                                                    IsCustomSelected="{Binding IsCustomTextColour, Mode=OneWay}"
+                                                    ToolTip="Choose a custom text colour" />
+                        </StackPanel>
                       </DockPanel>
 
                       <DockPanel Margin="0,10,0,0">
                         <TextBlock Text="Background" Style="{StaticResource Subtle}" DockPanel.Dock="Left"
                                    VerticalAlignment="Center" />
-                        <ItemsControl ItemsSource="{Binding BackgroundSwatches}" HorizontalAlignment="Right">
-                          <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
-                          </ItemsControl.ItemsPanel>
-                          <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                              <Button Command="{Binding DataContext.PickBackgroundColourCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                      CommandParameter="{Binding Colour}" Margin="4,0,0,0" Padding="0"
-                                      Width="26" Height="26">
-                                <Button.Template>
-                                  <ControlTemplate TargetType="Button">
-                                    <Border x:Name="Ring" CornerRadius="13" BorderThickness="1"
-                                            BorderBrush="{StaticResource Border}"
-                                            Background="{Binding Colour, Converter={StaticResource ColourToBrush}}" />
-                                    <ControlTemplate.Triggers>
-                                      <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                        <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource Primary}" />
-                                        <Setter TargetName="Ring" Property="BorderThickness" Value="3" />
-                                      </DataTrigger>
-                                    </ControlTemplate.Triggers>
-                                  </ControlTemplate>
-                                </Button.Template>
-                              </Button>
-                            </DataTemplate>
-                          </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                          <ItemsControl ItemsSource="{Binding BackgroundSwatches}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <Button Command="{Binding DataContext.PickBackgroundColourCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                        CommandParameter="{Binding Colour}" Margin="4,0,0,0" Padding="0"
+                                        Width="26" Height="26">
+                                  <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                      <Border x:Name="Ring" CornerRadius="13" BorderThickness="1"
+                                              BorderBrush="{StaticResource Border}"
+                                              Background="{Binding Colour, Converter={StaticResource ColourToBrush}}" />
+                                      <ControlTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                          <Setter TargetName="Ring" Property="BorderBrush" Value="{StaticResource Primary}" />
+                                          <Setter TargetName="Ring" Property="BorderThickness" Value="3" />
+                                        </DataTrigger>
+                                      </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                  </Button.Template>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <views:ColourPickerButton Margin="6,0,0,0"
+                                                    PickerTitle="Background colour"
+                                                    ColourHex="{Binding ReminderBackground, Mode=TwoWay}"
+                                                    IsCustomSelected="{Binding IsCustomBackgroundColour, Mode=OneWay}"
+                                                    ToolTip="Choose a custom background colour" />
+                        </StackPanel>
                       </DockPanel>
 
                       <Border CornerRadius="10" Padding="16,12" Margin="0,14,0,0"
@@ -2306,16 +2809,23 @@
                       <StackPanel Grid.Column="1" Margin="14,0,12,0" VerticalAlignment="Center">
                         <TextBlock Text="This PC's name" Style="{StaticResource Body}" />
                         <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
-                                   Text="How it appears on your phone and other PCs." />
+                                   Text="{Binding DeviceSettingsStatus}" />
                       </StackPanel>
-                      <TextBox Grid.Column="2" Text="{Binding PcName, UpdateSourceTrigger=PropertyChanged}"
-                               Width="136" Height="34" MaxLength="128" VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBox Text="{Binding PcName, UpdateSourceTrigger=PropertyChanged}"
+                                 Width="136" Height="34" MaxLength="128" VerticalAlignment="Center"
+                                 LostFocus="OnSettingsPcNameLostFocus">
+                          <TextBox.InputBindings>
+                            <KeyBinding Key="Return" Command="{Binding RenameThisPcCommand}" />
+                          </TextBox.InputBindings>
+                        </TextBox>
+                        <Button Content="Save" Command="{Binding RenameThisPcCommand}"
+                                IsEnabled="{Binding IsPcNameChanged}"
+                                Height="34" Padding="12,0" Margin="6,0,0,0"
+                                VerticalAlignment="Center" Cursor="Hand" />
+                      </StackPanel>
                     </Grid>
                   </Border>
-
-                  <Button Content="Save this PC's name" Command="{Binding RenameThisPcCommand}"
-                          Height="36" Margin="0,8,0,0"
-                          Visibility="{Binding IsPcNameChanged, Converter={StaticResource BoolToVis}}" />
 
                   <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                     <DockPanel>
@@ -2347,21 +2857,6 @@
                     </DockPanel>
                   </Border>
 
-                  <Border Style="{StaticResource Card}" Margin="0,14,0,0">
-                    <DockPanel>
-                      <Path Data="{StaticResource Icon.EventRepeat}" Fill="{StaticResource InkSoft}"
-                            Width="22" Height="22" Stretch="Uniform" DockPanel.Dock="Left"
-                            VerticalAlignment="Center" />
-                      <CheckBox Style="{StaticResource LargeSwitch}" IsChecked="{Binding HideRecurring}"
-                                DockPanel.Dock="Right" VerticalAlignment="Center" />
-                      <StackPanel Margin="14,0,14,0">
-                        <TextBlock Text="Hide Recurring Reminders" Style="{StaticResource Body}" />
-                        <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
-                                   Text="Hide recurring reminders from the reminders list." />
-                      </StackPanel>
-                    </DockPanel>
-                  </Border>
-
                   <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Caption}"
                              Foreground="{StaticResource DangerInk}" Margin="0,8,0,0" TextWrapping="Wrap"
                              Visibility="{Binding StatusMessage, Converter={StaticResource TextToVis}}" />
@@ -2373,7 +2868,7 @@
                 <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,14">
                   <StackPanel>
                     <StackPanel>
-                      <TextBlock Text="Commands" Style="{StaticResource CardTitle}" />
+                      <TextBlock Text="Remote commands for this PC" Style="{StaticResource CardTitle}" />
                       <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap"
                                  Text="Choose what this PC accepts and which commands ask for your password. Preferences set here apply only to this PC and take priority over mobile and other devices' settings." />
                     </StackPanel>
@@ -2385,9 +2880,9 @@
                         <ColumnDefinition Width="124" />
                       </Grid.ColumnDefinitions>
                       <TextBlock Text="COMMAND" Style="{StaticResource ColumnLabel}" VerticalAlignment="Bottom" />
-                      <TextBlock Grid.Column="1" Text="ACCEPTED" Style="{StaticResource ColumnLabel}"
+                      <TextBlock Grid.Column="1" Text="ALLOW" Style="{StaticResource ColumnLabel}"
                                  HorizontalAlignment="Center" VerticalAlignment="Bottom" TextAlignment="Center" TextWrapping="Wrap" />
-                      <TextBlock Grid.Column="2" Text="ASKS FOR PASSWORD" Style="{StaticResource ColumnLabel}"
+                      <TextBlock Grid.Column="2" Text="REQUIRE PASSWORD" Style="{StaticResource ColumnLabel}"
                                  HorizontalAlignment="Center" VerticalAlignment="Bottom" TextAlignment="Center" TextWrapping="Wrap" />
                     </Grid>
 
@@ -2549,9 +3044,13 @@
                                   <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding IsSelected, Mode=OneWay}"
                                             IsHitTestVisible="False" />
                                 </Button>
-                                <TextBlock Text="{Binding DisplayLabel}" Style="{StaticResource Subtle}"
-                                           Foreground="{StaticResource Ink}" VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                  <Ellipse Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,8,0"
+                                           Fill="{Binding ColorHex, Converter={StaticResource ColourToBrush}}" />
+                                  <TextBlock Text="{Binding DisplayLabel}" Style="{StaticResource Subtle}"
+                                             Foreground="{StaticResource Ink}" VerticalAlignment="Center"
+                                             TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
                               </DockPanel>
                             </Border>
                           </DataTemplate>
@@ -2622,7 +3121,7 @@
                         </Path>
                         <StackPanel Margin="12,0,12,0">
                           <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="Activity" Style="{StaticResource CardTitle}" />
+                            <TextBlock Text="Command history" Style="{StaticResource CardTitle}" />
                             <Border Style="{StaticResource Pill}" Background="{StaticResource Track}"
                                     Margin="8,0,0,0" Padding="7,1">
                               <TextBlock Text="{Binding ActivityCount}" Style="{StaticResource PillText}"
@@ -2690,7 +3189,7 @@
 
                       <ScrollViewer Margin="0,12,0,0" VerticalScrollBarVisibility="Auto" MaxHeight="360">
                         <StackPanel Background="Transparent">
-                          <TextBlock Text="there is no recent activity avilable "
+                          <TextBlock Text="No recent command activity."
                                      Style="{StaticResource Caption}"
                                      Foreground="{StaticResource InkSoft}"
                                      HorizontalAlignment="Center"
@@ -2750,6 +3249,20 @@
                 <Path Data="{StaticResource Icon.Schedule}" Fill="{StaticResource Primary}"
                       Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <TextBlock Text="Reminder Details" Style="{StaticResource CardTitle}" VerticalAlignment="Center" />
+                <Border Background="{StaticResource Track}" BorderBrush="{StaticResource Border}"
+                        BorderThickness="1" CornerRadius="10" Padding="7,2" Margin="10,0,0,0"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsFromGoogleCalendar, Converter={StaticResource BoolToVis}}">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="{StaticResource Icon.GoogleCalendar}" Width="12" Height="12"
+                           Margin="0,0,5,0" VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <Ellipse Width="6" Height="6" Margin="0,0,5,0" VerticalAlignment="Center"
+                             Fill="{Binding GoogleCalendarColorHex, Converter={StaticResource ColourToBrush}}" />
+                    <TextBlock Text="Google Calendar" FontSize="11" FontWeight="SemiBold"
+                               Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Border>
               </StackPanel>
 
               <Button Click="OnEventDetailCloseClick" DockPanel.Dock="Right"
@@ -2761,77 +3274,80 @@
             </DockPanel>
 
             <!-- Action Buttons pinned at bottom -->
-            <Grid DockPanel.Dock="Bottom" Margin="0,12,0,0">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Command="{Binding DataContext.ToggleActiveEventCompleteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        Visibility="{Binding IsRecurring, Converter={StaticResource NotBoolToVis}}"
-                        Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand">
-                  <Button.Style>
-                    <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
-                      <Setter Property="Content" Value="Mark as Complete" />
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsCompleted}" Value="True">
-                          <Setter Property="Content" Value="Reopen Reminder" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Button.Style>
-                </Button>
+            <WrapPanel x:Name="EventDetailFooterPanel" DockPanel.Dock="Bottom" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,12,0,0">
+              <WrapPanel.RenderTransform>
+                <TranslateTransform x:Name="EventDetailFooterTranslate" Y="0" />
+              </WrapPanel.RenderTransform>
+              <Button Command="{Binding DataContext.ToggleActiveEventCompleteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                      Visibility="{Binding IsRecurring, Converter={StaticResource NotBoolToVis}}"
+                      Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand">
+                <Button.Style>
+                  <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                    <Setter Property="Content" Value="Mark as Complete" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                        <Setter Property="Content" Value="Mark as Incomplete" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Button.Style>
+              </Button>
 
-                <Button Command="{Binding DataContext.EditActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        Content="Edit" Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand" />
+              <Button Command="{Binding DataContext.EditActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                      Content="Edit reminder" Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand" />
 
-                <Button Command="{Binding DataContext.CancelFutureActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        Content="Cancel future"
-                        Visibility="{Binding CanCancelFuture, Converter={StaticResource BoolToVis}}"
-                        Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand"
-                        Foreground="{StaticResource WarnInk}"
-                        ToolTip="Stop all future occurrences while keeping past history" />
+              <Button Command="{Binding DataContext.CancelFutureActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                      Content="End series"
+                      Visibility="{Binding CanCancelFuture, Converter={StaticResource BoolToVis}}"
+                      Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand"
+                      Foreground="{StaticResource WarnInk}"
+                      ToolTip="Stop all future occurrences while keeping past history" />
 
-                <Button Command="{Binding DataContext.DeleteActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                        Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand"
-                        Foreground="{StaticResource DangerInk}">
-                  <Button.Style>
-                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                      <Setter Property="Content" Value="Delete" />
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsRecurring}" Value="True">
-                          <Setter Property="Content" Value="Delete series" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Button.Style>
-                </Button>
-              </WrapPanel>
-
-              <Button Grid.Column="1" Click="OnEventDetailCloseClick" Content="Close"
-                      VerticalAlignment="Center" Padding="14,0" Height="34" Margin="0,2,0,2" Cursor="Hand" />
-            </Grid>
+              <Button Command="{Binding DataContext.DeleteActiveEventCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                      Padding="14,0" Height="34" Margin="0,2,8,2" Cursor="Hand"
+                      Foreground="{StaticResource DangerInk}">
+                <Button.Style>
+                  <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                    <Setter Property="Content" Value="Delete" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsRecurring}" Value="True">
+                        <Setter Property="Content" Value="Delete series" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Button.Style>
+              </Button>
+            </WrapPanel>
 
             <ScrollViewer VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           Padding="0,0,4,0">
               <StackPanel Background="Transparent">
                 <!-- Reminder Body / Title with dynamic scroll region for long notes -->
-                <ScrollViewer MaxHeight="132"
+                <ScrollViewer x:Name="EventDetailBodySection" MaxHeight="132"
                               Margin="0,0,0,14"
                               Padding="0,0,4,0"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled">
+                  <ScrollViewer.RenderTransform>
+                    <TranslateTransform x:Name="EventDetailBodyTranslate" Y="0" />
+                  </ScrollViewer.RenderTransform>
                   <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold"
                              Background="Transparent"
                              Foreground="{StaticResource Ink}" TextWrapping="Wrap" />
                 </ScrollViewer>
 
             <!-- Schedule Hero Card + Compact Info Tiles -->
-            <StackPanel Margin="0,0,0,16">
+            <StackPanel x:Name="EventDetailTilesSection" Margin="0,0,0,16">
+              <StackPanel.RenderTransform>
+                <TranslateTransform x:Name="EventDetailTilesTranslate" Y="0" />
+              </StackPanel.RenderTransform>
               <Border Background="{StaticResource PrimaryTint}" BorderBrush="#DBEAFE" BorderThickness="1"
                       CornerRadius="10" Padding="12,10" Margin="0,0,0,8">
                 <DockPanel>
+                  <Border DockPanel.Dock="Left" Width="4" CornerRadius="2" Margin="0,1,10,1"
+                          Background="{Binding GoogleCalendarColorHex, Converter={StaticResource ColourToBrush}}"
+                          Visibility="{Binding IsFromGoogleCalendar, Converter={StaticResource BoolToVis}}" />
                   <Border Width="34" Height="34" CornerRadius="8" Background="{StaticResource Surface}"
                           BorderBrush="#DBEAFE" BorderThickness="1" DockPanel.Dock="Left" VerticalAlignment="Center">
                     <Grid>
@@ -2845,11 +3361,54 @@
                             Visibility="{Binding IsRecurring, Converter={StaticResource NotBoolToVis}}" />
                     </Grid>
                   </Border>
+                  <Button DockPanel.Dock="Right"
+                          Command="{Binding DataContext.OpenActiveEventInGoogleCalendarCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                          Visibility="{Binding HasGoogleCalendarUrl, Converter={StaticResource BoolToVis}}"
+                          ToolTip="Open this event directly in Google Calendar"
+                          Height="30" Padding="10,0" Margin="8,0,0,0" VerticalAlignment="Center"
+                          Background="{StaticResource Surface}" BorderBrush="{StaticResource Border}"
+                          BorderThickness="1" Cursor="Hand">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <Image Source="{StaticResource Icon.GoogleCalendar}" Width="13" Height="13"
+                             Margin="0,0,6,0" VerticalAlignment="Center"
+                             RenderOptions.BitmapScalingMode="HighQuality" />
+                      <TextBlock Text="Open ↗" FontSize="12" FontWeight="SemiBold"
+                                 Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
                   <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="{Binding TimeAndDate}" Style="{StaticResource Body}"
                                FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextWrapping="Wrap" />
                     <TextBlock Text="{Binding Recurrence}" Style="{StaticResource Caption}"
                                FontSize="12" Foreground="{StaticResource InkSoft}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+
+              <!-- Snooze Details Card (shows exact next ring time + when snoozed) -->
+              <Border Background="{StaticResource WarnTint}" BorderBrush="{StaticResource WarnDot}" BorderThickness="1"
+                      CornerRadius="10" Padding="12,9" Margin="0,0,0,8"
+                      Visibility="{Binding IsSnoozedBadgeVisible, Converter={StaticResource BoolToVis}}">
+                <DockPanel>
+                  <Button DockPanel.Dock="Right"
+                          Command="{Binding DataContext.CancelActiveEventSnoozeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                          Content="Cancel snooze"
+                          Height="28" Padding="10,0" FontSize="11.5" FontWeight="SemiBold"
+                          Margin="10,0,0,0" VerticalAlignment="Center"
+                          Background="{StaticResource Surface}" BorderBrush="{StaticResource WarnDot}"
+                          Foreground="{StaticResource WarnInk}" BorderThickness="1" Cursor="Hand" />
+                  <Border Width="28" Height="28" CornerRadius="7" Background="{StaticResource Surface}"
+                          BorderBrush="{StaticResource WarnDot}" BorderThickness="1"
+                          DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <Path Data="{StaticResource Icon.Schedule}" Fill="{StaticResource WarnInk}"
+                          Width="14" Height="14" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SnoozedUntilText}" FontSize="12.5" FontWeight="SemiBold"
+                               Foreground="{StaticResource WarnInk}" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding SnoozedAtText}" FontSize="11.5"
+                               Foreground="{StaticResource WarnInk}" Opacity="0.88" Margin="0,1,0,0" TextWrapping="Wrap" />
                   </StackPanel>
                 </DockPanel>
               </Border>
@@ -2943,6 +3502,9 @@
             <!-- Occurrences Breakdown for Recurring Reminders -->
             <StackPanel x:Name="OccurrencesSectionPanel" Background="Transparent"
                         Visibility="{Binding IsRecurring, Converter={StaticResource BoolToVis}}" Margin="0,0,0,16">
+              <StackPanel.RenderTransform>
+                <TranslateTransform x:Name="OccurrencesSectionTranslate" Y="0" />
+              </StackPanel.RenderTransform>
               <DockPanel Margin="0,0,0,8">
                 <TextBlock Text="Occurrences" Style="{StaticResource SectionLabel}" VerticalAlignment="Center" />
                 <TextBlock Text="Manage individual events" Style="{StaticResource Caption}" Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" Margin="8,0,0,0" />
@@ -2983,47 +3545,64 @@
                               <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <!-- Checkbox / Toggle Complete -->
+                            <!-- Occurrence completion toggle circle -->
                             <Button Command="{Binding DataContext.ToggleOccurrenceCompleteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                     CommandParameter="{Binding}"
-                                    Width="24" Height="24" Padding="0" Margin="0,0,8,0"
+                                    Width="22" Height="22" Padding="0" Margin="0,0,8,0"
                                     Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                    VerticalAlignment="Center">
-                              <Path Data="{StaticResource Icon.CheckCircle}" Width="16" Height="16" Stretch="Uniform">
-                                <Path.Style>
-                                  <Style TargetType="Path">
-                                    <Setter Property="Fill" Value="{StaticResource InkDisabled}" />
+                                    VerticalAlignment="Center"
+                                    ToolTip="Mark this occurrence as complete or incomplete">
+                              <Border Width="18" Height="18" CornerRadius="9" BorderThickness="1.5">
+                                <Border.Style>
+                                  <Style TargetType="Border">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderBrush" Value="{StaticResource InkDisabled}" />
                                     <Style.Triggers>
                                       <DataTrigger Binding="{Binding IsCompleted}" Value="True">
-                                        <Setter Property="Fill" Value="{StaticResource OnlineDot}" />
+                                        <Setter Property="Background" Value="{StaticResource OnlineDot}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource OnlineDot}" />
                                       </DataTrigger>
                                       <DataTrigger Binding="{Binding IsSkipped}" Value="True">
-                                        <Setter Property="Fill" Value="{StaticResource Danger}" />
+                                        <Setter Property="Background" Value="{StaticResource Track}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource InkFaint}" />
                                       </DataTrigger>
                                     </Style.Triggers>
                                   </Style>
-                                </Path.Style>
-                              </Path>
+                                </Border.Style>
+                                <Grid>
+                                  <Path Data="{StaticResource Icon.Check}" Fill="White"
+                                        Width="10" Height="10" Stretch="Uniform"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}" />
+                                  <Rectangle Width="8" Height="1.5" RadiusX="0.75" RadiusY="0.75"
+                                             Fill="{StaticResource InkSoft}"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                                             Visibility="{Binding IsSkipped, Converter={StaticResource BoolToVis}}" />
+                                </Grid>
+                              </Border>
                             </Button>
 
                             <!-- Info / Content -->
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                               <WrapPanel Orientation="Horizontal">
                                 <TextBlock Text="{Binding DateLabel}" FontWeight="SemiBold" FontSize="11.5" Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
-                                <Border Margin="6,0,0,0" Padding="4,1" CornerRadius="3" Background="{StaticResource DangerTint}" VerticalAlignment="Center"
+                                <Border Margin="6,0,0,0" Padding="5,1" CornerRadius="3" Background="{StaticResource Track}" VerticalAlignment="Center"
                                         Visibility="{Binding IsSkipped, Converter={StaticResource BoolToVis}}">
-                                  <TextBlock Text="Stopped" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource DangerInk}" />
+                                  <TextBlock Text="Skipped" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource InkSoft}" />
                                 </Border>
-                                <Border Margin="6,0,0,0" Padding="4,1" CornerRadius="3" Background="{StaticResource OnlineTint}" VerticalAlignment="Center"
+                                <Border Margin="6,0,0,0" Padding="5,1" CornerRadius="3" Background="{StaticResource OnlineTint}" VerticalAlignment="Center"
                                         Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}">
                                   <TextBlock Text="Done" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource OnlineInk}" />
                                 </Border>
-                                <Border Margin="6,0,0,0" Padding="4,1" CornerRadius="3" Background="{StaticResource WarnTint}" BorderBrush="{StaticResource WarnDot}" BorderThickness="1" VerticalAlignment="Center"
+                                <Border Margin="6,0,0,0" Padding="5,1" CornerRadius="3" Background="{StaticResource WarnTint}" BorderBrush="{StaticResource WarnDot}" BorderThickness="1" VerticalAlignment="Center"
+                                        ToolTip="{Binding SnoozeToolTip}"
                                         Visibility="{Binding IsSnoozed, Converter={StaticResource BoolToVis}}">
                                   <TextBlock Text="{Binding SnoozeLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource WarnInk}" />
                                 </Border>
-                                <TextBlock Text="(edited)" FontSize="10" Foreground="{StaticResource InkSoft}" Margin="6,0,0,0"
-                                           Visibility="{Binding HasCustomText, Converter={StaticResource BoolToVis}}" VerticalAlignment="Center" />
+                                <Border Margin="6,0,0,0" Padding="5,1" CornerRadius="3" Background="{StaticResource PrimaryTint}" VerticalAlignment="Center"
+                                        Visibility="{Binding HasCustomText, Converter={StaticResource BoolToVis}}">
+                                  <TextBlock Text="Edited" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource Primary}" />
+                                </Border>
                               </WrapPanel>
 
                               <!-- View mode text -->
@@ -3047,50 +3626,53 @@
                               </Grid>
                             </StackPanel>
 
-                            <!-- Action buttons -->
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
-                              <!-- Edit Button -->
+                            <!-- Labeled action buttons -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                               <Button Command="{Binding DataContext.StartEditOccurrenceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                       CommandParameter="{Binding}"
+                                      Content="Edit"
+                                      Style="{StaticResource LinkButton}"
                                       ToolTip="Edit text for this occurrence"
-                                      Width="24" Height="24" Padding="0" Margin="0,0,2,0"
-                                      Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                      Visibility="{Binding IsEditing, Converter={StaticResource NotBoolToVis}}">
-                                <Path Data="{StaticResource Icon.Edit}" Fill="{StaticResource InkSoft}" Width="13" Height="13" Stretch="Uniform" />
-                              </Button>
+                                      Padding="5,2" FontSize="11.5"
+                                      Visibility="{Binding IsEditing, Converter={StaticResource NotBoolToVis}}" />
 
-                              <!-- Reset Custom Text Button -->
                               <StackPanel Orientation="Horizontal"
                                           Visibility="{Binding IsEditing, Converter={StaticResource NotBoolToVis}}">
                                 <Button Command="{Binding DataContext.ResetOccurrenceTextCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                         CommandParameter="{Binding}"
-                                        ToolTip="Undo custom text for this occurrence"
-                                        Width="24" Height="24" Padding="0" Margin="0,0,2,0"
-                                        Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                        Visibility="{Binding HasCustomText, Converter={StaticResource BoolToVis}}">
-                                  <Path Data="{StaticResource Icon.Undo}" Fill="{StaticResource Primary}" Width="13" Height="13" Stretch="Uniform" />
-                                </Button>
+                                        Content="Reset"
+                                        Style="{StaticResource LinkButton}"
+                                        ToolTip="Reset to the series text"
+                                        Padding="5,2" FontSize="11.5" Margin="2,0,0,0"
+                                        Visibility="{Binding HasCustomText, Converter={StaticResource BoolToVis}}" />
                               </StackPanel>
 
-                              <!-- Stop / Skip Button -->
+                              <Button Command="{Binding DataContext.UnsnoozeOccurrenceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      CommandParameter="{Binding}"
+                                      Content="Unsnooze"
+                                      Style="{StaticResource LinkButton}"
+                                      Foreground="{StaticResource WarnInk}"
+                                      ToolTip="Cancel snooze for this occurrence"
+                                      Padding="5,2" FontSize="11.5" Margin="2,0,0,0"
+                                      Visibility="{Binding IsSnoozed, Converter={StaticResource BoolToVis}}" />
+
                               <Button Command="{Binding DataContext.StopOccurrenceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                       CommandParameter="{Binding}"
-                                      ToolTip="Stop this occurrence from happening"
-                                      Width="24" Height="24" Padding="0" Margin="0,0,2,0"
-                                      Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                      Visibility="{Binding IsSkipped, Converter={StaticResource NotBoolToVis}}">
-                                <Path Data="{StaticResource Icon.Close}" Fill="{StaticResource DangerInk}" Width="12" Height="12" Stretch="Uniform" />
-                              </Button>
+                                      Content="Skip"
+                                      Style="{StaticResource LinkButton}"
+                                      Foreground="{StaticResource DangerInk}"
+                                      ToolTip="Skip this occurrence"
+                                      Padding="5,2" FontSize="11.5" Margin="2,0,0,0"
+                                      Visibility="{Binding IsSkipped, Converter={StaticResource NotBoolToVis}}" />
 
-                              <!-- Restore Button -->
                               <Button Command="{Binding DataContext.RestoreOccurrenceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                       CommandParameter="{Binding}"
-                                      ToolTip="Restore stopped occurrence"
-                                      Width="24" Height="24" Padding="0"
-                                      Background="Transparent" BorderThickness="0" Cursor="Hand"
-                                      Visibility="{Binding IsSkipped, Converter={StaticResource BoolToVis}}">
-                                <Path Data="{StaticResource Icon.Refresh}" Fill="{StaticResource OnlineInk}" Width="12" Height="12" Stretch="Uniform" />
-                              </Button>
+                                      Content="Restore"
+                                      Style="{StaticResource LinkButton}"
+                                      Foreground="{StaticResource OnlineInk}"
+                                      ToolTip="Restore skipped occurrence"
+                                      Padding="5,2" FontSize="11.5" Margin="2,0,0,0"
+                                      Visibility="{Binding IsSkipped, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
                           </Grid>
                         </Border>

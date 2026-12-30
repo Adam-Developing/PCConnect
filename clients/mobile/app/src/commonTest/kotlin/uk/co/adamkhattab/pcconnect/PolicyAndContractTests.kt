@@ -43,6 +43,8 @@ import uk.co.adamkhattab.pcconnect.ui.filterRemindersByQuery
 import uk.co.adamkhattab.pcconnect.ui.formatNaturalTime
 import uk.co.adamkhattab.pcconnect.ui.hasUnsavedReminderDraftChanges
 import uk.co.adamkhattab.pcconnect.ui.isActiveReminder
+import uk.co.adamkhattab.pcconnect.ui.occursOn
+import uk.co.adamkhattab.pcconnect.ui.parseHexColorOrNull
 import uk.co.adamkhattab.pcconnect.ui.resolveIsDarkTheme
 import uk.co.adamkhattab.pcconnect.ui.rruleFor
 import uk.co.adamkhattab.pcconnect.ui.scheduleSummary
@@ -1036,6 +1038,53 @@ class GoogleCalendarContractTest {
         )
         assertTrue(updateJson.contains("\"selectedCalendarIds\":[\"primary\"]"))
         assertFalse(updateJson.contains("syncEnabled"))
+    }
+
+    @Test
+    fun decodes_reminder_google_calendar_metadata_and_parses_hex_colors() {
+        val payload = """
+            {
+              "id": "rem-gcal-1",
+              "body": "Design Review",
+              "dueAt": "2026-12-29T10:00:00Z",
+              "dueLocalTime": "10:00",
+              "timezone": "Europe/London",
+              "isCompleted": false,
+              "createdAt": "2026-12-29T09:00:00Z",
+              "updatedAt": "2026-12-29T09:00:00Z",
+              "source": "google_calendar",
+              "externalUrl": "https://calendar.google.com/calendar/event?eid=123",
+              "colorHex": "#0B8043"
+            }
+        """.trimIndent()
+
+        val reminder = json.decodeFromString<Reminder>(payload)
+        assertTrue(reminder.isFromGoogleCalendar)
+        assertEquals("https://calendar.google.com/calendar/event?eid=123", reminder.externalUrl)
+        assertEquals("#0B8043", reminder.colorHex)
+
+        assertEquals(Color(0xFF0B8043), parseHexColorOrNull("#0B8043"))
+        assertEquals(Color(0xFFAABBCC), parseHexColorOrNull("#abc"))
+        assertEquals(null, parseHexColorOrNull("invalid"))
+
+        assertEquals(
+            listOf("rem-gcal-1"),
+            filterRemindersByQuery(listOf(reminder), "google calendar", emptyList(), true, TimeZone.UTC, Instant.parse("2026-12-29T08:00:00Z")).map { it.id },
+        )
+    }
+
+    @Test
+    fun monthly_bymonthday_and_ordinal_byday_rules_match_and_describe() {
+        val start = LocalDate(2026, Month.OCTOBER, 1)
+        assertTrue(occursOn("FREQ=MONTHLY;BYMONTHDAY=15", start, LocalDate(2026, Month.OCTOBER, 15)))
+        assertFalse(occursOn("FREQ=MONTHLY;BYMONTHDAY=15", start, LocalDate(2026, Month.OCTOBER, 16)))
+        assertTrue(occursOn("FREQ=MONTHLY;BYDAY=2TU", start, LocalDate(2026, Month.OCTOBER, 13)))
+        assertFalse(occursOn("FREQ=MONTHLY;BYDAY=2TU", start, LocalDate(2026, Month.OCTOBER, 20)))
+        assertTrue(occursOn("FREQ=MONTHLY;BYDAY=-1FR", start, LocalDate(2026, Month.OCTOBER, 30)))
+        assertFalse(occursOn("FREQ=MONTHLY;BYDAY=-1FR", start, LocalDate(2026, Month.OCTOBER, 23)))
+
+        assertTrue(describeRecurrence("FREQ=MONTHLY;BYDAY=2TU", LocalDate(2026, Month.OCTOBER, 13), LocalTime(9, 0), is24Hour = true)?.contains("2nd Tuesday") == true)
+        assertTrue(describeRecurrence("FREQ=MONTHLY;BYDAY=-1FR", LocalDate(2026, Month.OCTOBER, 30), LocalTime(9, 0), is24Hour = true)?.contains("last Friday") == true)
     }
 }
 

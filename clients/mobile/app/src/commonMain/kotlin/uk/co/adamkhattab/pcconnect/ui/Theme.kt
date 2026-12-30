@@ -32,6 +32,19 @@ fun resolveIsDarkTheme(themeMode: ThemeMode, systemInDarkTheme: Boolean): Boolea
     ThemeMode.Dark -> true
 }
 
+internal val GoogleCalendarDefaultColor = Color(0xFF4285F4)
+
+internal fun parseHexColorOrNull(hex: String?): Color? {
+    val raw = hex?.trim()?.removePrefix("#") ?: return null
+    val normalized = when (raw.length) {
+        3 -> buildString(6) { raw.forEach { c -> append(c); append(c) } }
+        6 -> raw
+        else -> return null
+    }
+    val rgb = normalized.toLongOrNull(16) ?: return null
+    return Color(0xFF000000L or rgb)
+}
+
 @Immutable
 internal data class PcPalette(
     val isDark: Boolean,

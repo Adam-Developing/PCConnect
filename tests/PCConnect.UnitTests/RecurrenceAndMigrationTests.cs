@@ -291,6 +291,21 @@ public class CompanionRecurrenceTests
 
         Recurrence.OccursOn("FREQ=MONTHLY", start, new DateOnly(2026, 10, 26)).ShouldBeTrue();
         Recurrence.OccursOn("FREQ=MONTHLY", start, new DateOnly(2026, 10, 27)).ShouldBeFalse();
+
+        // Monthly BYMONTHDAY and ordinal BYDAY
+        Recurrence.OccursOn("FREQ=MONTHLY;BYMONTHDAY=15", start, new DateOnly(2026, 10, 15)).ShouldBeTrue();
+        Recurrence.OccursOn("FREQ=MONTHLY;BYMONTHDAY=15", start, new DateOnly(2026, 10, 16)).ShouldBeFalse();
+        Recurrence.OccursOn("FREQ=MONTHLY;BYDAY=2TU", start, new DateOnly(2026, 10, 13)).ShouldBeTrue(); // 2nd Tue Oct 2026
+        Recurrence.OccursOn("FREQ=MONTHLY;BYDAY=2TU", start, new DateOnly(2026, 10, 20)).ShouldBeFalse();
+        Recurrence.OccursOn("FREQ=MONTHLY;BYDAY=-1FR", start, new DateOnly(2026, 10, 30)).ShouldBeTrue(); // Last Fri Oct 2026
+        Recurrence.OccursOn("FREQ=MONTHLY;BYDAY=-1FR", start, new DateOnly(2026, 10, 23)).ShouldBeFalse();
+
+        Recurrence.Describe("FREQ=MONTHLY;BYMONTHDAY=15", new DateTimeOffset(2026, 10, 15, 9, 0, 0, TimeSpan.Zero), use24Hour: true)
+            .ShouldContain("15th");
+        Recurrence.Describe("FREQ=MONTHLY;BYDAY=2TU", new DateTimeOffset(2026, 10, 13, 9, 0, 0, TimeSpan.Zero), use24Hour: true)
+            .ShouldContain("2nd Tuesday");
+        Recurrence.Describe("FREQ=MONTHLY;BYDAY=-1FR", new DateTimeOffset(2026, 10, 30, 9, 0, 0, TimeSpan.Zero), use24Hour: true)
+            .ShouldContain("last Friday");
     }
 
     [Fact]

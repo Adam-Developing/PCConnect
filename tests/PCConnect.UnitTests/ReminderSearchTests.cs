@@ -99,22 +99,21 @@ public sealed class ReminderSearchTests : IDisposable
     }
 
     [Fact]
-    public void Search_finds_completed_and_hidden_recurring_reminders()
+    public void Search_finds_completed_and_recurring_reminders()
     {
         SeedData();
         _vm.ShowCompletedReminders = false;
-        _vm.HideRecurring = true;
         _vm.RebuildRows();
 
-        // Sanity: without search, completed and recurring are hidden
-        _vm.Rows.Select(r => r.Id).ShouldBe(["rem-1"]);
+        // Sanity: without search, completed is hidden while recurring is always visible
+        _vm.Rows.Select(r => r.Id).ShouldBe(["rem-1", "rem-3"]);
 
         // Searching finds completed one-time reminder
         _vm.SearchQuery = "vat";
         _vm.Rows.Select(r => r.Id).ShouldBe(["rem-2"]);
         _vm.ListSummary.ShouldBe("1 match");
 
-        // Searching finds recurring reminder even when HideRecurring is true
+        // Searching finds recurring reminder
         _vm.SearchQuery = "stand-up";
         _vm.ShowRecurringSection.ShouldBeTrue();
         _vm.Rows.Select(r => r.Id).ShouldBe(["rem-3"]);

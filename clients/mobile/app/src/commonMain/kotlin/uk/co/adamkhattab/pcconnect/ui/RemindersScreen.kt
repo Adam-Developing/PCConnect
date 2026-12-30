@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -144,6 +147,7 @@ internal fun filterRemindersByQuery(
             AppViewModel.formatInstant(reminder.dueAt, is24Hour = is24Hour, zone = zone),
             AppViewModel.formatDay(reminder.dueAt, zone = zone),
             statusText,
+            if (reminder.isFromGoogleCalendar) "google calendar" else "",
         ).joinToString(" ").lowercase()
 
         tokens.all { token -> haystack.contains(token) }
@@ -371,6 +375,14 @@ private fun ReminderSearchBar(
     }
 }
 
+private data class ReminderSections(
+    val today: List<Reminder>,
+    val overdue: List<Reminder>,
+    val upcoming: List<Reminder>,
+    val recurring: List<Reminder>,
+    val done: List<Reminder>,
+)
+
 @Composable
 private fun RemindersListView(
     reminders: List<Reminder>,
@@ -379,114 +391,155 @@ private fun RemindersListView(
     onInspect: (Reminder) -> Unit,
     onEdit: (Reminder) -> Unit,
 ) {
-    // 1. One-time reminders due today
-    val today = reminders.filter { it.rrule.isNullOrBlank() && !it.isCompleted && AppViewModel.isToday(it.dueAt) }
+    val sections = remember(reminders) {
+        val today = mutableListOf<Reminder>()
+        val overdue = mutableListOf<Reminder>()
+        val upcoming = mutableListOf<Reminder>()
+        val recurring = mutableListOf<Reminder>()
+        val done = mutableListOf<Reminder>()
 
-    // 2. Overdue one-time reminders (from past days, not today)
-    val overdue = reminders.filter { it.rrule.isNullOrBlank() && !it.isCompleted && AppViewModel.isPast(it.dueAt) && !AppViewModel.isToday(it.dueAt) }
+        val now = Clock.System.now()
+        val zone = TimeZone.currentSystemDefault()
+        val todayDate = TimeSupport.today(zone)
 
-    // 3. Upcoming one-time reminders
-    val upcoming = reminders.filter { it.rrule.isNullOrBlank() && !it.isCompleted && !AppViewModel.isPast(it.dueAt) && !AppViewModel.isToday(it.dueAt) }
+        for (r in reminders) {
+            if (r.rrule.isNullOrBlank()) {
+                if (r.isCompleted) {
+                    done.add(r)
+                } else {
+                    val instant = TimeSupport.parseInstantOrNull(r.dueAt)
+                    val date = instant?.toLocalDateTime(zone)?.date
+                    when {
+                        date == todayDate -> today.add(r)
+                        instant != null && instant.isBefore(now) -> overdue.add(r)
+                        else -> upcoming.add(r)
+                    }
+                }
+            } else {
+                if (r.hasHitEndDate(now)) {
+                    done.add(r)
+                } else {
+                    recurring.add(r)
+                }
+            }
+        }
 
-    // 4. Recurring reminders (active, have not hit end date)
-    val recurring = reminders.filter { !it.rrule.isNullOrBlank() && !it.hasHitEndDate() }
+        done.sortByDescending { it.completedAt ?: it.dueAt }
+        ReminderSections(
+            today = today,
+            overdue = overdue,
+            upcoming = upcoming,
+            recurring = recurring,
+            done = done,
+        )
+    }
 
-    // 5. Done: completed one-time reminders PLUS recurring that hit end date
-    val done = reminders.filter {
-        (it.rrule.isNullOrBlank() && it.isCompleted) || (!it.rrule.isNullOrBlank() && it.hasHitEndDate())
-    }.sortedByDescending { it.completedAt ?: it.dueAt }
+    val todayLabel = remember {
+        TimeSupport.today().let {
+            "${it.dayOfWeek.shortDisplayName} ${it.dayOfMonth} ${it.month.shortDisplayName}"
+        }
+    }
 
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         if (isSearching) {
-            item {
+            item(key = "search:summary", contentType = "summary") {
                 Text(
                     if (reminders.size == 1) "1 matching reminder" else "${reminders.size} matching reminders",
                     color = PcColors.InkSoft,
                     style = PcType.Caption.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 14.dp),
                 )
             }
         }
 
-        if (today.isNotEmpty()) {
-            item {
-                ReminderGroup(
-                    title = "Today",
-                    trailing = TimeSupport.today().let {
-                        "${it.dayOfWeek.shortDisplayName} ${it.dayOfMonth} ${it.month.shortDisplayName}"
-                    },
-                    reminders = today,
-                    showDay = false,
-                    isRecurringGroup = false,
-                    onToggle = onToggle,
-                    onInspect = onInspect,
-                    onEdit = onEdit,
-                )
-            }
+        var hasRenderedSection = false
+
+        if (sections.today.isNotEmpty()) {
+            reminderGroupItems(
+                sectionKey = "today",
+                title = "Today",
+                trailing = todayLabel,
+                reminders = sections.today,
+                showDay = false,
+                isRecurringGroup = false,
+                topSpacing = if (hasRenderedSection) 18.dp else 0.dp,
+                onToggle = onToggle,
+                onInspect = onInspect,
+                onEdit = onEdit,
+            )
+            hasRenderedSection = true
         }
 
-        if (overdue.isNotEmpty()) {
-            item {
-                ReminderGroup(
-                    title = "Overdue",
-                    reminders = overdue,
-                    showDay = true,
-                    isRecurringGroup = false,
-                    onToggle = onToggle,
-                    onInspect = onInspect,
-                    onEdit = onEdit,
-                )
-            }
+        if (sections.overdue.isNotEmpty()) {
+            reminderGroupItems(
+                sectionKey = "overdue",
+                title = "Overdue",
+                reminders = sections.overdue,
+                showDay = true,
+                isRecurringGroup = false,
+                topSpacing = if (hasRenderedSection) 18.dp else 0.dp,
+                onToggle = onToggle,
+                onInspect = onInspect,
+                onEdit = onEdit,
+            )
+            hasRenderedSection = true
         }
 
-        if (upcoming.isNotEmpty()) {
-            item {
-                ReminderGroup(
-                    title = "Upcoming",
-                    reminders = upcoming,
-                    showDay = true,
-                    isRecurringGroup = false,
-                    onToggle = onToggle,
-                    onInspect = onInspect,
-                    onEdit = onEdit,
-                )
-            }
+        if (sections.upcoming.isNotEmpty()) {
+            reminderGroupItems(
+                sectionKey = "upcoming",
+                title = "Upcoming",
+                reminders = sections.upcoming,
+                showDay = true,
+                isRecurringGroup = false,
+                topSpacing = if (hasRenderedSection) 18.dp else 0.dp,
+                onToggle = onToggle,
+                onInspect = onInspect,
+                onEdit = onEdit,
+            )
+            hasRenderedSection = true
         }
 
-        if (recurring.isNotEmpty()) {
-            item {
-                ReminderGroup(
-                    title = "Recurring",
-                    trailing = "${recurring.size} active",
-                    reminders = recurring,
-                    showDay = false,
-                    isRecurringGroup = true,
-                    onToggle = onToggle,
-                    onInspect = onInspect,
-                    onEdit = onEdit,
-                )
-            }
+        if (sections.recurring.isNotEmpty()) {
+            reminderGroupItems(
+                sectionKey = "recurring",
+                title = "Recurring",
+                trailing = "${sections.recurring.size} active",
+                reminders = sections.recurring,
+                showDay = false,
+                isRecurringGroup = true,
+                topSpacing = if (hasRenderedSection) 18.dp else 0.dp,
+                onToggle = onToggle,
+                onInspect = onInspect,
+                onEdit = onEdit,
+            )
+            hasRenderedSection = true
         }
 
-        if (done.isNotEmpty()) {
-            item {
-                ReminderGroup(
-                    title = "Done",
-                    reminders = done,
-                    showDay = true,
-                    isRecurringGroup = false,
-                    onToggle = onToggle,
-                    onInspect = onInspect,
-                    onEdit = onEdit,
-                )
-            }
+        if (sections.done.isNotEmpty()) {
+            reminderGroupItems(
+                sectionKey = "done",
+                title = "Done",
+                reminders = sections.done,
+                showDay = true,
+                isRecurringGroup = false,
+                topSpacing = if (hasRenderedSection) 18.dp else 0.dp,
+                onToggle = onToggle,
+                onInspect = onInspect,
+                onEdit = onEdit,
+            )
         }
     }
 }
+
+private data class ParsedCalendarReminder(
+    val reminder: Reminder,
+    val seriesStart: LocalDate,
+    val untilDate: LocalDate?,
+)
 
 private enum class CalendarViewMode {
     Days,
@@ -507,6 +560,38 @@ private fun RemindersCalendarView(
     var viewMode by remember { mutableStateOf(CalendarViewMode.Days) }
     var pickerYear by remember(viewMonth) { mutableIntStateOf(viewMonth.year) }
     var decadeStart by remember(pickerYear) { mutableIntStateOf((pickerYear / 12) * 12) }
+
+    val zone = TimeZone.currentSystemDefault()
+    val parsedReminders = remember(reminders, zone) {
+        reminders.mapNotNull { r ->
+            val seriesStart = TimeSupport.parseInstantOrNull(r.dueAt)
+                ?.toLocalDateTime(zone)?.date ?: return@mapNotNull null
+            val untilDate = r.recurrenceUntil?.let {
+                TimeSupport.parseInstantOrNull(it)?.toLocalDateTime(zone)?.date
+            }
+            ParsedCalendarReminder(r, seriesStart, untilDate)
+        }
+    }
+
+    val filteredCalendarReminders = remember(parsedReminders, viewMonth, selectedDate) {
+        val filterDate = selectedDate
+        if (filterDate != null) {
+            parsedReminders.mapNotNull { entry ->
+                if (entry.untilDate != null && filterDate > entry.untilDate) return@mapNotNull null
+                if (occursOn(entry.reminder.rrule, entry.seriesStart, filterDate)) entry.reminder else null
+            }
+        } else {
+            val daysInMonth = viewMonth.lengthOfMonth()
+            parsedReminders.mapNotNull { entry ->
+                val matches = (1..daysInMonth).any { day ->
+                    val date = viewMonth.atDay(day)
+                    if (entry.untilDate != null && date > entry.untilDate) false
+                    else occursOn(entry.reminder.rrule, entry.seriesStart, date)
+                }
+                if (matches) entry.reminder else null
+            }
+        }
+    }
 
     val density = LocalDensity.current
     val swipeThresholdPx = with(density) { 40.dp.toPx() }
@@ -751,6 +836,19 @@ private fun RemindersCalendarView(
                                             val totalSlots = ((startOffset + daysInMonth + 6) / 7) * 7
                                             val today = TimeSupport.today()
 
+                                            val eventDaysInMonth = remember(parsedReminders, currentMonth) {
+                                                buildSet {
+                                                    for (day in 1..daysInMonth) {
+                                                        val date = currentMonth.atDay(day)
+                                                        val hasAny = parsedReminders.any { entry ->
+                                                            if (entry.untilDate != null && date > entry.untilDate) return@any false
+                                                            occursOn(entry.reminder.rrule, entry.seriesStart, date)
+                                                        }
+                                                        if (hasAny) add(day)
+                                                    }
+                                                }
+                                            }
+
                                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 for (week in 0 until totalSlots / 7) {
                                                     Row(
@@ -765,18 +863,7 @@ private fun RemindersCalendarView(
                                                                 val date = currentMonth.atDay(dayNum)
                                                                 val isCurrent = date == today
                                                                 val isPicked = date == selectedDate
-
-                                                                // Check if any reminder occurs on this day
-                                                                val hasEvents = reminders.any { r ->
-                                                                    val seriesStart = TimeSupport.parseInstantOrNull(r.dueAt)
-                                                                        ?.toLocalDateTime(TimeZone.currentSystemDefault())?.date ?: return@any false
-
-                                                                    val untilDate = r.recurrenceUntil?.let {
-                                                                        TimeSupport.parseInstantOrNull(it)?.toLocalDateTime(TimeZone.currentSystemDefault())?.date
-                                                                    }
-                                                                    if (untilDate != null && date > untilDate) return@any false
-                                                                    occursOn(r.rrule, seriesStart, date)
-                                                                }
+                                                                val hasEvents = dayNum in eventDaysInMonth
 
                                                                 Box(
                                                                     Modifier
@@ -903,43 +990,15 @@ private fun RemindersCalendarView(
         }
 
         // Reminders for selected day (or whole month)
-        item {
-            val filterDate = selectedDate
-            val filteredReminders = if (filterDate != null) {
-                reminders.filter { r ->
-                    val seriesStart = TimeSupport.parseInstantOrNull(r.dueAt)
-                        ?.toLocalDateTime(TimeZone.currentSystemDefault())?.date ?: return@filter false
+        val filterDate = selectedDate
+        val calTitle = if (filterDate != null) {
+            "Reminders on ${AppViewModel.describeDay(filterDate)}"
+        } else {
+            "All reminders in ${viewMonth.month.fullDisplayName}"
+        }
 
-                    val untilDate = r.recurrenceUntil?.let {
-                        TimeSupport.parseInstantOrNull(it)?.toLocalDateTime(TimeZone.currentSystemDefault())?.date
-                    }
-                    if (untilDate != null && filterDate > untilDate) return@filter false
-                    occursOn(r.rrule, seriesStart, filterDate)
-                }
-            } else {
-                reminders.filter { r ->
-                    val seriesStart = TimeSupport.parseInstantOrNull(r.dueAt)
-                        ?.toLocalDateTime(TimeZone.currentSystemDefault())?.date ?: return@filter false
-
-                    val untilDate = r.recurrenceUntil?.let {
-                        TimeSupport.parseInstantOrNull(it)?.toLocalDateTime(TimeZone.currentSystemDefault())?.date
-                    }
-                    val daysInMonth = viewMonth.lengthOfMonth()
-                    (1..daysInMonth).any { day ->
-                        val date = viewMonth.atDay(day)
-                        if (untilDate != null && date > untilDate) false
-                        else occursOn(r.rrule, seriesStart, date)
-                    }
-                }
-            }
-
-            val title = if (filterDate != null) {
-                "Reminders on ${AppViewModel.describeDay(filterDate)}"
-            } else {
-                "All reminders in ${viewMonth.month.fullDisplayName}"
-            }
-
-            if (filteredReminders.isEmpty()) {
+        if (filteredCalendarReminders.isEmpty()) {
+            item(key = "calendar:empty", contentType = "empty") {
                 PcCard(Modifier.fillMaxWidth()) {
                     Column(
                         Modifier.padding(24.dp).fillMaxWidth(),
@@ -952,17 +1011,19 @@ private fun RemindersCalendarView(
                         )
                     }
                 }
-            } else {
-                ReminderGroup(
-                    title = title,
-                    reminders = filteredReminders,
-                    showDay = filterDate == null,
-                    isRecurringGroup = false,
-                    onToggle = onToggle,
-                    onInspect = onInspect,
-                    onEdit = onEdit,
-                )
             }
+        } else {
+            reminderGroupItems(
+                sectionKey = "calendar",
+                title = calTitle,
+                reminders = filteredCalendarReminders,
+                showDay = filterDate == null,
+                isRecurringGroup = false,
+                topSpacing = 0.dp,
+                onToggle = onToggle,
+                onInspect = onInspect,
+                onEdit = onEdit,
+            )
         }
     }
 }
@@ -1118,29 +1179,74 @@ private fun CalendarYearsGrid(
     }
 }
 
-@Composable
-private fun ReminderGroup(
+private fun LazyListScope.reminderGroupItems(
+    sectionKey: String,
     title: String,
     reminders: List<Reminder>,
     showDay: Boolean,
     isRecurringGroup: Boolean = false,
+    topSpacing: androidx.compose.ui.unit.Dp = 0.dp,
     onToggle: (Reminder) -> Unit,
     onInspect: (Reminder) -> Unit,
     onEdit: (Reminder) -> Unit,
     trailing: String? = null,
 ) {
-    Column {
+    item(key = "$sectionKey:header", contentType = "groupHeader") {
         Row(
-            Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 10.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 2.dp, end = 2.dp, top = topSpacing, bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom,
         ) {
             SectionLabel(title, Modifier.weight(1f).padding(end = 8.dp))
             if (trailing != null) Caption(trailing)
         }
+    }
 
-        PcCard(Modifier.fillMaxWidth().animateContentSize(tween(200))) {
-            reminders.forEachIndexed { index, reminder ->
+    val lastIndex = reminders.lastIndex
+    itemsIndexed(
+        items = reminders,
+        key = { _, reminder -> "$sectionKey:${reminder.id}" },
+        contentType = { _, _ -> "reminderRow" },
+    ) { index, reminder ->
+        val isFirst = index == 0
+        val isLast = index == lastIndex
+        val outerTop = if (isFirst) 14.dp else 0.dp
+        val outerBottom = if (isLast) 14.dp else 0.dp
+        val innerTop = if (isFirst) 13.dp else 0.dp
+        val innerBottom = if (isLast) 13.dp else 0.dp
+        val outerShape = RoundedCornerShape(
+            topStart = outerTop,
+            topEnd = outerTop,
+            bottomStart = outerBottom,
+            bottomEnd = outerBottom,
+        )
+        val innerShape = RoundedCornerShape(
+            topStart = innerTop,
+            topEnd = innerTop,
+            bottomStart = innerBottom,
+            bottomEnd = innerBottom,
+        )
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(outerShape)
+                .background(PcColors.Border)
+                .padding(
+                    start = 1.dp,
+                    end = 1.dp,
+                    top = if (isFirst) 1.dp else 0.dp,
+                    bottom = if (isLast) 1.dp else 0.dp,
+                ),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(innerShape)
+                    .background(PcColors.Surface),
+            ) {
                 if (index > 0) RowDivider()
                 ReminderRow(
                     reminder = reminder,
@@ -1167,14 +1273,48 @@ private fun ReminderRow(
     val done = if (isRecurring) reminder.hasHitEndDate() else reminder.isCompleted
     val is24Hour = rememberIs24HourFormat()
 
+    val subtitle = remember(reminder.id, reminder.rrule, reminder.dueAt, reminder.completedAt, isRecurring, done, is24Hour) {
+        val parts = mutableListOf<String>()
+        if (isRecurring) {
+            describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour)?.let { parts.add(it) }
+            if (reminder.completedAt != null) {
+                parts.add("Last ran: ${AppViewModel.formatInstant(reminder.completedAt, is24Hour)}")
+            }
+        } else if (done && reminder.completedAt != null) {
+            parts.add("Done ${AppViewModel.formatLogTime(reminder.completedAt, is24Hour)}")
+        }
+        parts.joinToString(" · ")
+    }
+    val timeText = remember(reminder.dueAt, is24Hour) {
+        AppViewModel.formatTime(reminder.dueAt, is24Hour)
+    }
+    val dayText = remember(reminder.dueAt, showDay, isRecurring) {
+        if (showDay && !isRecurring) AppViewModel.formatDay(reminder.dueAt) else null
+    }
+    val accentColor = remember(reminder.colorHex) {
+        parseHexColorOrNull(reminder.colorHex) ?: GoogleCalendarDefaultColor
+    }
+
     Row(
         Modifier
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (reminder.isFromGoogleCalendar) {
+            Box(
+                Modifier
+                    .width(3.5.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 2.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (done) accentColor.copy(alpha = 0.45f) else accentColor),
+            )
+        }
+
         if (isRecurring) {
             val ended = reminder.hasHitEndDate()
             Box(
@@ -1206,33 +1346,32 @@ private fun ReminderRow(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            val details = mutableListOf<String>()
-
-            if (isRecurring) {
-                // Recurrence info (e.g. "Every Thursday at 2 pm", "Every 8 October at 3 pm")
-                describeRecurrence(reminder.rrule, reminder.dueAt, is24Hour)?.let { details.add(it) }
-
-                // Last ran info for recurring reminders (never show start date)
-                if (reminder.completedAt != null) {
-                    details.add("Last ran: ${AppViewModel.formatInstant(reminder.completedAt, is24Hour)}")
-                }
-            } else if (done && reminder.completedAt != null) {
-                details.add("Done ${AppViewModel.formatLogTime(reminder.completedAt, is24Hour)}")
-            }
-
-            if (details.isNotEmpty()) {
+            if (subtitle.isNotEmpty()) {
                 Spacer(Modifier.height(2.dp))
-                Caption(details.joinToString(" · "))
+                Caption(subtitle)
             }
         }
 
         Column(horizontalAlignment = Alignment.End) {
-            Text(
-                AppViewModel.formatTime(reminder.dueAt, is24Hour),
-                color = if (done) PcColors.InkFaint else PcColors.Ink,
-                style = PcType.MonoTime,
-            )
-            if (showDay && !isRecurring) Caption(AppViewModel.formatDay(reminder.dueAt))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (reminder.isFromGoogleCalendar) {
+                    PcIcon(
+                        PcIcons.GoogleCalendar,
+                        "From Google Calendar",
+                        size = 13.dp,
+                        tint = Color.Unspecified,
+                    )
+                }
+                Text(
+                    timeText,
+                    color = if (done) PcColors.InkFaint else PcColors.Ink,
+                    style = PcType.MonoTime,
+                )
+            }
+            if (dayText != null) Caption(dayText)
         }
 
         Box(
@@ -1280,7 +1419,12 @@ internal fun ReminderDetailDialog(
     onDelete: () -> Unit,
 ) {
     val is24Hour = rememberIs24HourFormat()
+    val uriHandler = LocalUriHandler.current
     val isRecurring = !reminder.rrule.isNullOrBlank()
+    val googleAccentColor = remember(reminder.colorHex) {
+        parseHexColorOrNull(reminder.colorHex) ?: GoogleCalendarDefaultColor
+    }
+    val googleUrl = reminder.externalUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
     val scope = rememberCoroutineScope()
 
     var occurrences by remember(reminder.id) { mutableStateOf<List<ReminderOccurrenceResponse>>(emptyList()) }
@@ -1371,7 +1515,43 @@ internal fun ReminderDetailDialog(
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(reminder.body, color = PcColors.Ink, style = PcType.Heading)
-                StatusPill(text = statusLabel, ink = statusInk, background = statusBg, dot = statusDot)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StatusPill(text = statusLabel, ink = statusInk, background = statusBg, dot = statusDot)
+                    if (reminder.isFromGoogleCalendar) {
+                        Row(
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(PcShapes.Pill)
+                                .background(PcColors.Track)
+                                .padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            PcIcon(
+                                PcIcons.GoogleCalendar,
+                                contentDescription = null,
+                                size = 14.dp,
+                                tint = Color.Unspecified,
+                            )
+                            Box(
+                                Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(googleAccentColor),
+                            )
+                            Text(
+                                "Google Calendar",
+                                color = PcColors.InkSoft,
+                                style = PcType.Label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         },
         text = {
@@ -1405,6 +1585,7 @@ internal fun ReminderDetailDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
                         .clip(PcShapes.Control)
                         .background(PcColors.PrimaryTint)
                         .border(1.dp, PcColors.Primary.copy(alpha = 0.16f), PcShapes.Control)
@@ -1412,6 +1593,15 @@ internal fun ReminderDetailDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (reminder.isFromGoogleCalendar) {
+                        Box(
+                            Modifier
+                                .width(4.dp)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(googleAccentColor),
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .size(36.dp)
@@ -1450,6 +1640,16 @@ internal fun ReminderDetailDialog(
                             )
                         }
                     }
+                }
+
+                if (googleUrl != null) {
+                    QuietButton(
+                        text = "Open in Google Calendar",
+                        onClick = { runCatching { uriHandler.openUri(googleUrl) } },
+                        icon = PcIcons.GoogleCalendar,
+                        iconTint = Color.Unspecified,
+                        height = 42.dp,
+                    )
                 }
 
                 // Compact visual metadata tiles (Timezone intentionally omitted)

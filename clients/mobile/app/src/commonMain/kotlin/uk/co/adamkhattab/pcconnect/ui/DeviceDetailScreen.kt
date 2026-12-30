@@ -5,9 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -368,18 +371,42 @@ private fun ReminderLine(reminder: Reminder, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            AppViewModel.formatTime(reminder.dueAt, is24Hour),
+        if (reminder.isFromGoogleCalendar) {
+            Box(
+                Modifier
+                    .width(3.5.dp)
+                    .fillMaxHeight()
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+                    .background(parseHexColorOrNull(reminder.colorHex) ?: GoogleCalendarDefaultColor),
+            )
+        }
+
+        Row(
             Modifier.widthIn(min = 42.dp),
-            color = PcColors.InkSoft,
-            style = PcType.MonoTime.copy(fontSize = 13.sp),
-            maxLines = 1,
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (reminder.isFromGoogleCalendar) {
+                PcIcon(
+                    PcIcons.GoogleCalendar,
+                    contentDescription = "From Google Calendar",
+                    size = 13.dp,
+                    tint = Color.Unspecified,
+                )
+            }
+            Text(
+                AppViewModel.formatTime(reminder.dueAt, is24Hour),
+                color = PcColors.InkSoft,
+                style = PcType.MonoTime.copy(fontSize = 13.sp),
+                maxLines = 1,
+            )
+        }
 
         Column(Modifier.weight(1f)) {
             Text(reminder.body, color = PcColors.Ink, style = PcType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)

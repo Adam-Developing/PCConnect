@@ -398,6 +398,12 @@ private fun GoogleCalendarCard(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 PcCheck(checked = cal.isSelected)
+                                Box(
+                                    Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(parseHexColorOrNull(cal.colorHex) ?: GoogleCalendarDefaultColor),
+                                )
                                 Text(
                                     if (cal.isPrimary) "${cal.summary} (Primary)" else cal.summary,
                                     color = PcColors.Ink,

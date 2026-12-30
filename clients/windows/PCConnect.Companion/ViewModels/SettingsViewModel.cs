@@ -36,6 +36,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         this.devices = devices;
         this.logger = logger;
         this.devices.Refreshed += () => UiDispatcher.Run(RebuildActivity);
+        this.settings.TimeFormatChanged += () => UiDispatcher.Run(() =>
+        {
+            if (Use24HourClock != this.settings.Use24HourClock)
+            {
+                Use24HourClock = this.settings.Use24HourClock;
+            }
+        });
     }
 
     /// <summary>The presets, taken from the design's reminder-colour swatches.</summary>
@@ -58,6 +65,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly SemaphoreSlim _gcalUpdateLock = new(1, 1);
 
     public event Func<Task>? RemindersRefreshRequested;
+    public event Action<bool>? GoogleCalendarConnectionChanged;
 
     [ObservableProperty]
     private bool _isGoogleCalendarConfigured;
@@ -100,19 +108,22 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     partial void OnUse24HourClockChanged(bool value)
     {
-        settings.Use24HourClock = value;
-    }
-
-    [ObservableProperty]
-    private bool _hideRecurring;
-
-    partial void OnHideRecurringChanged(bool value)
-    {
-        settings.HideRecurring = value;
+        if (!_isLoading)
+        {
+            settings.Use24HourClock = value;
+        }
     }
 
     [ObservableProperty]
     private bool _isActivityOpen;
+
+    partial void OnIsActivityOpenChanged(bool value)
+    {
+        if (!_isLoading)
+        {
+            settings.IsActivityOpen = value;
+        }
+    }
 
     [ObservableProperty]
     private string _statusMessage = string.Empty;
@@ -139,6 +150,12 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public ObservableCollection<Swatch> BackgroundSwatches { get; } = [];
 
+    public bool IsCustomTextColour =>
+        !TextPresets.Any(p => string.Equals(p, ReminderForeground, StringComparison.OrdinalIgnoreCase));
+
+    public bool IsCustomBackgroundColour =>
+        !BackgroundPresets.Any(p => string.Equals(p, ReminderBackground, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Every command, with whether this PC accepts it.</summary>
     public ObservableCollection<CommandRow> Commands { get; } = [];
 
@@ -159,7 +176,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             _savedPcName = settings.PcName;
             StartWithWindows = startup.IsEnabled;
             Use24HourClock = settings.Use24HourClock;
-            HideRecurring = settings.HideRecurring;
+            IsActivityOpen = settings.IsActivityOpen;
         }
         finally
         {
@@ -266,13 +283,19 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     partial void OnReminderBackgroundChanged(string value)
     {
-        settings.ReminderBackground = value;
+        if (!_isLoading)
+        {
+            settings.ReminderBackground = value;
+        }
         RebuildSwatches();
     }
 
     partial void OnReminderForegroundChanged(string value)
     {
-        settings.ReminderForeground = value;
+        if (!_isLoading)
+        {
+            settings.ReminderForeground = value;
+        }
         RebuildSwatches();
     }
 
@@ -289,6 +312,16 @@ public sealed partial class SettingsViewModel : ObservableObject
             // did nothing.
             StatusMessage = "Windows would not let PCConnect change its startup setting.";
             logger.LogWarning("Could not set the Run key to {Value}", value);
+            var previousLoading = _isLoading;
+            _isLoading = true;
+            try
+            {
+                StartWithWindows = startup.IsEnabled;
+            }
+            finally
+            {
+                _isLoading = previousLoading;
+            }
         }
         else
         {
@@ -300,6 +333,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         Sync(TextSwatches, TextPresets, ReminderForeground);
         Sync(BackgroundSwatches, BackgroundPresets, ReminderBackground);
+        OnPropertyChanged(nameof(IsCustomTextColour));
+        OnPropertyChanged(nameof(IsCustomBackgroundColour));
     }
 
     private static void Sync(ObservableCollection<Swatch> target, IReadOnlyList<string> presets, string selected)
@@ -580,6 +615,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         GoogleCalendarError = string.Empty;
         GoogleCalendarSyncEnabled = true;
         GoogleCalendars.Clear();
+        GoogleCalendarConnectionChanged?.Invoke(false);
     }
 
     public void RefreshFormattedTimes()
@@ -591,7 +627,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    private void ApplyGoogleCalendarStatus(GoogleCalendarStatusResponse status)
+    public void ApplyGoogleCalendarStatus(GoogleCalendarStatusResponse status)
     {
         _lastGoogleCalendarStatus = status;
         IsGoogleCalendarConfigured = status.IsConfigured;
@@ -599,6 +635,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         GoogleCalendarEmail = status.GoogleEmail ?? string.Empty;
         GoogleCalendarSyncEnabled = status.SyncEnabled;
         GoogleCalendarError = status.LastSyncError ?? string.Empty;
+        GoogleCalendarConnectionChanged?.Invoke(status.IsConnected);
 
         if (!status.IsConnected)
         {
@@ -625,7 +662,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         GoogleCalendars.Clear();
         foreach (var cal in status.Calendars)
         {
-            GoogleCalendars.Add(new GoogleCalendarRow(cal.Id, cal.Summary, cal.IsPrimary, cal.IsSelected));
+            GoogleCalendars.Add(new GoogleCalendarRow(cal.Id, cal.Summary, cal.IsPrimary, cal.IsSelected, cal.ColorHex));
         }
     }
 
@@ -882,13 +919,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 }
 
-public sealed partial class GoogleCalendarRow(string id, string summary, bool isPrimary, bool isSelected) : ObservableObject
+public sealed partial class GoogleCalendarRow(string id, string summary, bool isPrimary, bool isSelected, string? colorHex = null) : ObservableObject
 {
     public string Id { get; } = id;
 
     public string Summary { get; } = summary;
 
     public bool IsPrimary { get; } = isPrimary;
+
+    public string ColorHex { get; } = string.IsNullOrWhiteSpace(colorHex) ? "#4285F4" : colorHex;
 
     public string DisplayLabel => IsPrimary ? $"{Summary} (Primary)" : Summary;
 

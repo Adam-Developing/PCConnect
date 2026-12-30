@@ -15,7 +15,7 @@ namespace PCConnect.Client;
 /// </summary>
 public sealed class PcConnectRealtimeClient(
     PcConnectClient api,
-    ILogger<PcConnectRealtimeClient> logger) : IAsyncDisposable
+    ILogger<PcConnectRealtimeClient> logger) : IAsyncDisposable, IDisposable
 {
     private readonly FallbackPollingPolicy _policy = new();
     private HubConnection? _connection;
@@ -333,12 +333,30 @@ public sealed class PcConnectRealtimeClient(
         await api.HeartbeatAsync(deviceId, osVersion, ct);
     }
 
+    public void Dispose()
+    {
+        var conn = Interlocked.Exchange(ref _connection, null);
+        if (conn is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await conn.DisposeAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Best-effort cleanup when disposed synchronously by a DI container.
+                }
+            });
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        if (_connection is not null)
+        var conn = Interlocked.Exchange(ref _connection, null);
+        if (conn is not null)
         {
-            var conn = _connection;
-            _connection = null;
             await conn.DisposeAsync();
         }
     }

@@ -14,8 +14,66 @@ public sealed record ReminderSnoozeInfo(
     public DateTimeOffset SnoozedUntil => SnoozedAt + Duration;
     public string FormattedDuration => FormatDuration(Duration);
 
+    public string FormatSnoozedUntilBadge(bool use24HourClock, DateOnly? todayOverride = null) =>
+        $"Snoozed until {FormatTargetMoment(SnoozedUntil, use24HourClock, todayOverride)}";
+
+    public string FormatSnoozedUntilFull(bool use24HourClock, DateOnly? todayOverride = null)
+    {
+        var local = SnoozedUntil.ToLocalTime();
+        var day = DateOnly.FromDateTime(local.Date);
+        var today = todayOverride ?? DateOnly.FromDateTime(DateTime.Today);
+        var time = TimeFormatting.FormatTime(local, use24HourClock);
+
+        var datePart = day == today ? $"Today ({local.ToString("ddd d MMM", System.Globalization.CultureInfo.CurrentCulture)})"
+            : day == today.AddDays(1) ? $"Tomorrow ({local.ToString("ddd d MMM", System.Globalization.CultureInfo.CurrentCulture)})"
+            : local.ToString("dddd d MMMM yyyy", System.Globalization.CultureInfo.CurrentCulture);
+
+        return $"Rings next: {datePart} · {time}";
+    }
+
+    public string FormatSnoozedAtSummary(bool use24HourClock, DateOnly? todayOverride = null)
+    {
+        var local = SnoozedAt.ToLocalTime();
+        var day = DateOnly.FromDateTime(local.Date);
+        var today = todayOverride ?? DateOnly.FromDateTime(DateTime.Today);
+        var time = TimeFormatting.FormatTime(local, use24HourClock);
+
+        var dayLabel = day == today ? "today"
+            : day == today.AddDays(-1) ? "yesterday"
+            : local.ToString("ddd d MMM", System.Globalization.CultureInfo.CurrentCulture);
+
+        return $"Snoozed {dayLabel} at {time} (for {FormattedDuration})";
+    }
+
+    public string FormatSnoozeToolTip(bool use24HourClock, DateOnly? todayOverride = null) =>
+        $"{FormatSnoozedUntilFull(use24HourClock, todayOverride)}\n{FormatSnoozedAtSummary(use24HourClock, todayOverride)}";
+
+    public static string FormatTargetMoment(DateTimeOffset target, bool use24HourClock, DateOnly? todayOverride = null)
+    {
+        var local = target.ToLocalTime();
+        var day = DateOnly.FromDateTime(local.Date);
+        var today = todayOverride ?? DateOnly.FromDateTime(DateTime.Today);
+        var time = TimeFormatting.FormatTime(local, use24HourClock);
+
+        return day == today ? time
+            : day == today.AddDays(1) ? $"Tomorrow, {time}"
+            : $"{local.ToString("ddd d MMM", System.Globalization.CultureInfo.CurrentCulture)}, {time}";
+    }
+
     public static string FormatDuration(TimeSpan duration)
     {
+        if (duration.TotalDays >= 7 && Math.Abs(duration.TotalDays % 7) < 0.01)
+        {
+            var weeks = (int)Math.Round(duration.TotalDays / 7);
+            return weeks == 1 ? "1 week" : $"{weeks} weeks";
+        }
+
+        if (duration.TotalHours >= 24)
+        {
+            var days = (int)Math.Round(duration.TotalDays);
+            return days == 1 ? "1 day" : $"{days} days";
+        }
+
         if (duration.TotalMinutes < 60)
         {
             var mins = (int)Math.Round(duration.TotalMinutes);
@@ -34,9 +92,13 @@ public sealed record ReminderSnoozeInfo(
 /// </summary>
 public sealed class ReminderSnoozeService
 {
+    private static readonly TimeSpan MaxTimerHop = TimeSpan.FromHours(12);
+    private static readonly TimeSpan TimerTolerance = TimeSpan.FromMilliseconds(150);
+
     private readonly CompanionSettings? _settings;
     private readonly Func<TimeSpan, Action, IDisposable> _timerFactory;
-    private readonly Dictionary<string, (ReminderSnoozeInfo Info, IDisposable Timer)> _snoozes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (ReminderSnoozeInfo Info, IDisposable Timer, string? BatchId)> _snoozes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<ReminderSnoozeInfo> _expiredOnStartup = [];
 
     public bool IsBatchUpdating { get; private set; }
 
@@ -56,10 +118,176 @@ public sealed class ReminderSnoozeService
     {
         _settings = settings;
         _timerFactory = timerFactory ?? DefaultCreateTimer;
+        RestorePersistedSnoozes();
     }
 
     public static string OccurrenceKey(string reminderId, DateTimeOffset dueAt) =>
         $"{reminderId}@{dueAt.ToUniversalTime().ToUnixTimeSeconds() / 60}";
+
+    public IReadOnlyList<ReminderSnoozeInfo> ConsumeExpiredStartupSnoozes()
+    {
+        if (_expiredOnStartup.Count == 0)
+        {
+            return [];
+        }
+
+        var snapshot = _expiredOnStartup.ToList();
+        _expiredOnStartup.Clear();
+        return snapshot;
+    }
+
+    private void RestorePersistedSnoozes()
+    {
+        if (_settings is null || _settings.ActiveSnoozes.Count == 0)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.Now;
+        var activeSingle = new List<(string Key, ReminderSnoozeInfo Info)>();
+        var activeBatches = new Dictionary<string, List<(string Key, ReminderSnoozeInfo Info)>>(StringComparer.OrdinalIgnoreCase);
+        var prunedAny = false;
+
+        foreach (var saved in _settings.ActiveSnoozes)
+        {
+            if (string.IsNullOrWhiteSpace(saved.ReminderId) || saved.DurationMinutes <= 0)
+            {
+                prunedAny = true;
+                continue;
+            }
+
+            var duration = TimeSpan.FromMinutes(saved.DurationMinutes);
+            var info = new ReminderSnoozeInfo(saved.ReminderId, saved.Body, saved.DueAt, duration, saved.SnoozedAt);
+
+            if (saved.SnoozedUntil <= now)
+            {
+                _expiredOnStartup.Add(info);
+                prunedAny = true;
+                continue;
+            }
+
+            var key = OccurrenceKey(saved.ReminderId, saved.DueAt);
+            if (!string.IsNullOrWhiteSpace(saved.BatchId))
+            {
+                if (!activeBatches.TryGetValue(saved.BatchId, out var list))
+                {
+                    list = [];
+                    activeBatches[saved.BatchId] = list;
+                }
+                list.Add((key, info));
+            }
+            else
+            {
+                activeSingle.Add((key, info));
+            }
+        }
+
+        foreach (var (key, info) in activeSingle)
+        {
+            var remaining = info.SnoozedUntil - now;
+            if (remaining <= TimeSpan.Zero)
+            {
+                _expiredOnStartup.Add(info);
+                prunedAny = true;
+                continue;
+            }
+
+            var capturedKey = key;
+            var capturedInfo = info;
+            var timer = _timerFactory(remaining, () =>
+            {
+                if (_snoozes.Remove(capturedKey))
+                {
+                    PersistActiveSnoozes();
+                    ReminderUnsnoozed?.Invoke(capturedInfo.ReminderId);
+                    ReminderSnoozeExpired?.Invoke(capturedInfo);
+                }
+            });
+            _snoozes[capturedKey] = (capturedInfo, timer, null);
+        }
+
+        foreach (var (batchId, entries) in activeBatches)
+        {
+            var remaining = entries.Max(e => e.Info.SnoozedUntil) - now;
+            if (remaining <= TimeSpan.Zero)
+            {
+                foreach (var entry in entries)
+                {
+                    _expiredOnStartup.Add(entry.Info);
+                }
+                prunedAny = true;
+                continue;
+            }
+
+            var batchKeys = entries.Select(static e => e.Key).ToList();
+            var sharedTimer = _timerFactory(remaining, () => OnBatchTimerExpired(batchKeys));
+            foreach (var (key, info) in entries)
+            {
+                var handle = new SharedBatchMemberTimer(key, batchKeys, _snoozes, sharedTimer);
+                _snoozes[key] = (info, handle, batchId);
+            }
+        }
+
+        if (prunedAny)
+        {
+            PersistActiveSnoozes();
+        }
+    }
+
+    private void PersistActiveSnoozes()
+    {
+        if (_settings is null)
+        {
+            return;
+        }
+
+        var entries = _snoozes.Values
+            .Select(static v => new PersistedSnoozeEntry(
+                v.Info.ReminderId,
+                v.Info.Body,
+                v.Info.DueAt,
+                v.Info.Duration.TotalMinutes,
+                v.Info.SnoozedAt,
+                v.Info.SnoozedUntil,
+                v.BatchId))
+            .ToArray();
+
+        _settings.SaveActiveSnoozes(entries);
+    }
+
+    private void OnBatchTimerExpired(List<string> batchKeys)
+    {
+        var expired = new List<ReminderSnoozeInfo>(batchKeys.Count);
+        var unsnoozedReminderIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var key in batchKeys)
+        {
+            if (_snoozes.Remove(key, out var entry))
+            {
+                expired.Add(entry.Info);
+                unsnoozedReminderIds.Add(entry.Info.ReminderId);
+            }
+        }
+
+        if (expired.Count > 0)
+        {
+            PersistActiveSnoozes();
+        }
+
+        foreach (var remId in unsnoozedReminderIds)
+        {
+            ReminderUnsnoozed?.Invoke(remId);
+        }
+
+        if (expired.Count == 1)
+        {
+            ReminderSnoozeExpired?.Invoke(expired[0]);
+        }
+        else if (expired.Count > 1)
+        {
+            ReminderBatchSnoozeExpired?.Invoke(expired);
+        }
+    }
 
     public void ClearDismissed(string reminderId) => ClearDismissedBatch([reminderId]);
 
@@ -107,6 +335,11 @@ public sealed class ReminderSnoozeService
                     removedAny = true;
                 }
             }
+
+            if (removedAny)
+            {
+                PersistActiveSnoozes();
+            }
         }
         finally
         {
@@ -123,7 +356,7 @@ public sealed class ReminderSnoozeService
     {
         ClearDismissed(reminderId);
         var key = OccurrenceKey(reminderId, dueAt);
-        CancelOccurrenceSnooze(reminderId, dueAt);
+        CancelOccurrenceSnooze(reminderId, dueAt, persist: false);
 
         var info = new ReminderSnoozeInfo(reminderId, body, dueAt, duration, DateTimeOffset.Now);
 
@@ -131,12 +364,14 @@ public sealed class ReminderSnoozeService
         {
             if (_snoozes.Remove(key))
             {
+                PersistActiveSnoozes();
                 ReminderUnsnoozed?.Invoke(reminderId);
                 ReminderSnoozeExpired?.Invoke(info);
             }
         });
 
-        _snoozes[key] = (info, timer);
+        _snoozes[key] = (info, timer, null);
+        PersistActiveSnoozes();
         ReminderSnoozed?.Invoke(info);
     }
 
@@ -155,6 +390,7 @@ public sealed class ReminderSnoozeService
         }
 
         var now = DateTimeOffset.Now;
+        var batchId = Guid.NewGuid().ToString("N");
         var batchKeys = new List<string>(items.Count);
         var batchInfos = new List<ReminderSnoozeInfo>(items.Count);
 
@@ -165,7 +401,7 @@ public sealed class ReminderSnoozeService
 
             foreach (var (reminderId, body, dueAt) in items)
             {
-                CancelOccurrenceSnooze(reminderId, dueAt);
+                CancelOccurrenceSnooze(reminderId, dueAt, persist: false);
 
                 var key = OccurrenceKey(reminderId, dueAt);
                 var info = new ReminderSnoozeInfo(reminderId, body, dueAt, duration, now);
@@ -173,40 +409,15 @@ public sealed class ReminderSnoozeService
                 batchInfos.Add(info);
             }
 
-            var sharedTimer = _timerFactory(duration, () =>
-            {
-                var expired = new List<ReminderSnoozeInfo>(batchKeys.Count);
-                var unsnoozedReminderIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                foreach (var key in batchKeys)
-                {
-                    if (_snoozes.Remove(key, out var entry))
-                    {
-                        expired.Add(entry.Info);
-                        unsnoozedReminderIds.Add(entry.Info.ReminderId);
-                    }
-                }
-
-                foreach (var remId in unsnoozedReminderIds)
-                {
-                    ReminderUnsnoozed?.Invoke(remId);
-                }
-
-                if (expired.Count == 1)
-                {
-                    ReminderSnoozeExpired?.Invoke(expired[0]);
-                }
-                else if (expired.Count > 1)
-                {
-                    ReminderBatchSnoozeExpired?.Invoke(expired);
-                }
-            });
+            var sharedTimer = _timerFactory(duration, () => OnBatchTimerExpired(batchKeys));
 
             for (var i = 0; i < batchKeys.Count; i++)
             {
                 var handle = new SharedBatchMemberTimer(batchKeys[i], batchKeys, _snoozes, sharedTimer);
-                _snoozes[batchKeys[i]] = (batchInfos[i], handle);
+                _snoozes[batchKeys[i]] = (batchInfos[i], handle, batchId);
             }
+
+            PersistActiveSnoozes();
 
             foreach (var info in batchInfos)
             {
@@ -282,12 +493,19 @@ public sealed class ReminderSnoozeService
         return matches;
     }
 
-    public void CancelOccurrenceSnooze(string reminderId, DateTimeOffset dueAt)
+    public void CancelOccurrenceSnooze(string reminderId, DateTimeOffset dueAt) =>
+        CancelOccurrenceSnooze(reminderId, dueAt, persist: true);
+
+    private void CancelOccurrenceSnooze(string reminderId, DateTimeOffset dueAt, bool persist)
     {
         var key = OccurrenceKey(reminderId, dueAt);
         if (_snoozes.Remove(key, out var entry))
         {
             entry.Timer.Dispose();
+            if (persist)
+            {
+                PersistActiveSnoozes();
+            }
             ReminderUnsnoozed?.Invoke(reminderId);
         }
     }
@@ -312,6 +530,7 @@ public sealed class ReminderSnoozeService
             }
         }
 
+        PersistActiveSnoozes();
         ReminderUnsnoozed?.Invoke(reminderId);
     }
 
@@ -327,37 +546,78 @@ public sealed class ReminderSnoozeService
             if (_snoozes.Remove(key, out var entry))
             {
                 entry.Timer.Dispose();
+                PersistActiveSnoozes();
                 ReminderUnsnoozed?.Invoke(reminderId);
                 ReminderSnoozeExpired?.Invoke(entry.Info);
             }
         }
     }
 
-    private static TimerHandle DefaultCreateTimer(TimeSpan interval, Action onTick)
+    private static MultiHopTimerHandle DefaultCreateTimer(TimeSpan interval, Action onTick)
     {
         var dispatcher = Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
-        var timer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher)
-        {
-            Interval = interval
-        };
+        return new MultiHopTimerHandle(dispatcher, DateTimeOffset.Now + interval, onTick);
+    }
 
-        void Handler(object? sender, EventArgs e)
+    private sealed class MultiHopTimerHandle : IDisposable
+    {
+        private readonly DateTimeOffset _targetUntil;
+        private readonly Action _onTick;
+        private readonly DispatcherTimer _timer;
+        private bool _disposed;
+
+        public MultiHopTimerHandle(Dispatcher dispatcher, DateTimeOffset targetUntil, Action onTick)
         {
-            timer.Stop();
-            timer.Tick -= Handler;
-            onTick();
+            _targetUntil = targetUntil;
+            _onTick = onTick;
+            _timer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
+            _timer.Tick += OnTimerTick;
+            ScheduleNextHop();
         }
 
-        timer.Tick += Handler;
-        timer.Start();
+        private void ScheduleNextHop()
+        {
+            if (_disposed) return;
 
-        return new TimerHandle(timer, Handler);
+            var remaining = _targetUntil - DateTimeOffset.Now;
+            var hop = remaining <= TimeSpan.FromMilliseconds(1)
+                ? TimeSpan.FromMilliseconds(1)
+                : remaining > MaxTimerHop
+                    ? MaxTimerHop
+                    : remaining;
+
+            _timer.Interval = hop;
+            _timer.Start();
+        }
+
+        private void OnTimerTick(object? sender, EventArgs e)
+        {
+            _timer.Stop();
+            if (_disposed) return;
+
+            if (DateTimeOffset.Now < _targetUntil - TimerTolerance)
+            {
+                ScheduleNextHop();
+                return;
+            }
+
+            Dispose();
+            _onTick();
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _timer.Stop();
+            _timer.Tick -= OnTimerTick;
+        }
     }
 
     private sealed class SharedBatchMemberTimer(
         string memberKey,
         IReadOnlyList<string> allBatchKeys,
-        Dictionary<string, (ReminderSnoozeInfo Info, IDisposable Timer)> activeSnoozes,
+        Dictionary<string, (ReminderSnoozeInfo Info, IDisposable Timer, string? BatchId)> activeSnoozes,
         IDisposable sharedTimer) : IDisposable
     {
         private bool _disposed;
@@ -382,19 +642,6 @@ public sealed class ReminderSnoozeService
             {
                 sharedTimer.Dispose();
             }
-        }
-    }
-
-    private sealed class TimerHandle(DispatcherTimer timer, EventHandler handler) : IDisposable
-    {
-        private bool _disposed;
-
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            timer.Stop();
-            timer.Tick -= handler;
         }
     }
 }

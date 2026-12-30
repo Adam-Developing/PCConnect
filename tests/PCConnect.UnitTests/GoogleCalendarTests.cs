@@ -8,6 +8,8 @@ using PCConnect.Companion.ViewModels;
 using PCConnect.Core.Contracts;
 using PCConnect.DbMigrator;
 using PCConnect.Infrastructure.Contexts.Integrations;
+using PCConnect.Infrastructure.Jobs;
+using PCConnect.Infrastructure.Recurrence;
 using Shouldly;
 
 namespace PCConnect.UnitTests;
@@ -268,6 +270,246 @@ public sealed class GoogleCalendarTests
             "PATCH /v2/integrations/google-calendar",
             "DELETE /v2/integrations/google-calendar",
         ]);
+    }
+
+    [Fact]
+    public void Migration_0020_is_embedded_non_destructive_and_reversible()
+    {
+        var migration = Migrator.Load().SingleOrDefault(m => m.Version == "0020");
+        migration.ShouldNotBeNull();
+        migration.Name.ShouldBe("0020_google_calendar_event_metadata");
+        migration.IsDestructive.ShouldBeFalse();
+        migration.Up.ShouldContain("background_color");
+        migration.Up.ShouldContain("event_html_link");
+        migration.Up.ShouldContain("event_color");
+        migration.Down.ShouldContain("DROP COLUMN IF EXISTS event_color");
+    }
+
+    [Fact]
+    public void Hex_color_and_html_link_sanitization_behave_safely()
+    {
+        GoogleCalendarReminderMapper.NormalizeHexColor("#abc").ShouldBe("#AABBCC");
+        GoogleCalendarReminderMapper.NormalizeHexColor("#1a73e8").ShouldBe("#1A73E8");
+        GoogleCalendarReminderMapper.NormalizeHexColor("not-a-color").ShouldBeNull();
+        GoogleCalendarReminderMapper.NormalizeHexColor(null).ShouldBeNull();
+
+        GoogleCalendarReminderMapper.ResolveEventColorHex("11", "#000000").ShouldBe("#D50000");
+        GoogleCalendarReminderMapper.ResolveEventColorHex(null, "#0b8043").ShouldBe("#0B8043");
+        GoogleCalendarReminderMapper.ResolveEventColorHex("999", "invalid").ShouldBe("#4285F4");
+
+        GoogleCalendarReminderMapper.SanitizeHtmlLink("https://www.google.com/calendar/event?eid=123")
+            .ShouldBe("https://www.google.com/calendar/event?eid=123");
+        GoogleCalendarReminderMapper.SanitizeHtmlLink("http://example.com/event").ShouldBeNull();
+        GoogleCalendarReminderMapper.SanitizeHtmlLink("javascript:alert(1)").ShouldBeNull();
+        GoogleCalendarReminderMapper.SanitizeHtmlLink("").ShouldBeNull();
+    }
+
+    [Fact]
+    public void ResolveCalendarPageTriggers_preserves_recurring_master_and_maps_deleted_renamed_and_moved_exceptions()
+    {
+        var expander = new RecurrenceExpander(NullLogger<RecurrenceExpander>.Instance);
+        var windowStart = DateTimeOffset.Parse("2026-12-07T00:00:00Z"); // Monday
+        var windowEnd = DateTimeOffset.Parse("2026-12-20T23:59:59Z");
+
+        var master = new GoogleCalendarEventDto(
+            Id: "master-1",
+            ETag: "etag-m",
+            Status: "confirmed",
+            Summary: "Team Sync",
+            StartDateTime: "2026-12-07T10:00:00Z",
+            StartDate: null,
+            StartTimeZone: "Etc/UTC",
+            UseDefaultReminders: false,
+            ReminderOverrides: [new("popup", 15)],
+            SelfResponseStatus: "accepted",
+            HtmlLink: "https://calendar.google.com/calendar/event?eid=master",
+            ColorId: "7",
+            Recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261231T235959Z"]);
+
+        // Mon 7 Dec: normal
+        var inst1 = new GoogleCalendarEventDto(
+            Id: "master-1_20261207T100000Z",
+            ETag: "e1",
+            Status: "confirmed",
+            Summary: "Team Sync",
+            StartDateTime: "2026-12-07T10:00:00Z",
+            StartDate: null,
+            StartTimeZone: "Etc/UTC",
+            UseDefaultReminders: false,
+            ReminderOverrides: [new("popup", 15)],
+            SelfResponseStatus: "accepted",
+            RecurringEventId: "master-1",
+            OriginalStartDateTime: "2026-12-07T10:00:00Z");
+
+        // Wed 9 Dec: renamed
+        var inst2Renamed = inst1 with
+        {
+            Id = "master-1_20261209T100000Z",
+            Summary = "Team Sync (Retro)",
+            StartDateTime = "2026-12-09T10:00:00Z",
+            OriginalStartDateTime = "2026-12-09T10:00:00Z",
+        };
+
+        // Mon 14 Dec: moved to Tue 15 Dec 11:00
+        var inst3Moved = inst1 with
+        {
+            Id = "master-1_20261214T100000Z",
+            StartDateTime = "2026-12-15T11:00:00Z",
+            OriginalStartDateTime = "2026-12-14T10:00:00Z",
+        };
+
+        // Wed 16 Dec: missing from page => deleted single occurrence => skipped override
+
+        var page = new GoogleCalendarEventsPageDto(
+            DefaultReminders: [],
+            Events: [inst1, inst2Renamed, inst3Moved],
+            RecurringMasters: new Dictionary<string, GoogleCalendarEventDto> { ["master-1"] = master });
+
+        var triggers = GoogleCalendarReminderMapper.ResolveCalendarPageTriggers(
+            page, "Etc/UTC", "#33B679", "Etc/UTC", expander, windowStart, windowEnd);
+
+        var masterTrigger = triggers.Single(t => t.GoogleEventId == "master-1");
+        masterTrigger.Rrule.ShouldBe("FREQ=WEEKLY;BYDAY=MO,WE");
+        masterTrigger.RecurrenceUntil.ShouldNotBeNull();
+        masterTrigger.ColorHex.ShouldBe("#039BE5");
+        masterTrigger.HtmlLink.ShouldBe("https://calendar.google.com/calendar/event?eid=master");
+        masterTrigger.DueAtUtc.ShouldBe(DateTimeOffset.Parse("2026-12-07T09:45:00Z"));
+        masterTrigger.OccurrenceOverrides.ShouldNotBeNull();
+
+        // Renamed Wed 9 Dec => CustomBody override
+        masterTrigger.OccurrenceOverrides.ShouldContain(o =>
+            o.OccursAtUtc == DateTimeOffset.Parse("2026-12-09T09:45:00Z") &&
+            !o.IsSkipped &&
+            o.CustomBody == "Team Sync (Retro) (in 15 min)");
+
+        // Moved Mon 14 Dec => skipped original + standalone exception on Tue 15 Dec
+        masterTrigger.OccurrenceOverrides.ShouldContain(o =>
+            o.OccursAtUtc == DateTimeOffset.Parse("2026-12-14T09:45:00Z") &&
+            o.IsSkipped);
+
+        // Deleted Wed 16 Dec => skipped override
+        masterTrigger.OccurrenceOverrides.ShouldContain(o =>
+            o.OccursAtUtc == DateTimeOffset.Parse("2026-12-16T09:45:00Z") &&
+            o.IsSkipped);
+
+        var movedStandalone = triggers.Single(t => t.GoogleEventId == "master-1_20261214T100000Z");
+        movedStandalone.Rrule.ShouldBeNull();
+        movedStandalone.DueAtUtc.ShouldBe(DateTimeOffset.Parse("2026-12-15T10:45:00Z"));
+    }
+
+    [Fact]
+    public void WorkerOptions_google_calendar_sync_interval_is_under_two_minutes()
+    {
+        var opts = new WorkerOptions();
+        opts.GoogleCalendarSyncSeconds.ShouldBe(30);
+        opts.GoogleCalendarSyncSeconds.ShouldBeLessThan(120);
+    }
+
+    [Fact]
+    public async Task RemindersViewModel_RefreshCommand_syncs_google_calendar_before_loading_reminders_and_ignores_not_connected()
+    {
+        var calls = new List<string>();
+        var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var returnNotConnected = false;
+
+        using var http = new HttpClient(new StubHandler(req =>
+        {
+            calls.Add($"{req.Method} {req.RequestUri!.AbsolutePath}");
+            if (req.Method == HttpMethod.Post && req.RequestUri.AbsolutePath == "/v2/integrations/google-calendar/sync")
+            {
+                if (returnNotConnected)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.NotFound)
+                    {
+                        Content = new StringContent("""{"error":{"code":"google_calendar.not_connected","message":"Not connected"}}""", Encoding.UTF8, "application/json"),
+                    };
+                }
+
+                var status = new GoogleCalendarStatusResponse(true, true, "adam@example.com", true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, 1, []);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new GoogleCalendarSyncResponse(0, 0, 0, DateTimeOffset.UtcNow, status), jsonOpts), Encoding.UTF8, "application/json"),
+                };
+            }
+
+            if (req.Method == HttpMethod.Get && req.RequestUri.AbsolutePath == "/v2/reminders")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new Page<ReminderResponse>([], null), jsonOpts), Encoding.UTF8, "application/json"),
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+            };
+        }));
+
+        var client = new PcConnectClient(http, new PcConnectClientOptions(), new InMemoryTokenStore());
+        var devices = new DevicesViewModel(client, NullLogger<DevicesViewModel>.Instance);
+        var vm = new RemindersViewModel(client, devices, NullLogger<RemindersViewModel>.Instance);
+
+        await vm.RefreshCommand.ExecuteAsync(null);
+        var syncIdx = calls.IndexOf("POST /v2/integrations/google-calendar/sync");
+        var remindersIdx = calls.IndexOf("GET /v2/reminders");
+        syncIdx.ShouldBeGreaterThanOrEqualTo(0);
+        remindersIdx.ShouldBeGreaterThan(syncIdx);
+
+        calls.Clear();
+        returnNotConnected = true;
+        await vm.RefreshCommand.ExecuteAsync(null);
+        var syncIdx2 = calls.IndexOf("POST /v2/integrations/google-calendar/sync");
+        var remindersIdx2 = calls.IndexOf("GET /v2/reminders");
+        syncIdx2.ShouldBeGreaterThanOrEqualTo(0);
+        remindersIdx2.ShouldBeGreaterThan(syncIdx2);
+        vm.StatusMessage.ShouldNotContain("not connected", Case.Insensitive);
+    }
+
+    [Fact]
+    public void ReminderRow_and_EventDetailModal_expose_google_calendar_metadata()
+    {
+        var due = DateTimeOffset.UtcNow.AddHours(1);
+        var gcalReminder = new ReminderResponse(
+            Id: "rem-gc",
+            Body: "Calendar Sync Event",
+            DueAt: due,
+            DueLocalTime: "10:00",
+            Timezone: "Europe/London",
+            Rrule: null,
+            RecurrenceUntil: null,
+            IsCompleted: false,
+            CompletedAt: null,
+            CreatedAt: due,
+            UpdatedAt: due,
+            DeviceIds: null,
+            Source: "google_calendar",
+            ExternalUrl: "https://calendar.google.com/calendar/event?eid=abc",
+            ColorHex: "#0B8043");
+
+        using var http = new HttpClient();
+        var api = new PcConnectClient(http, new PcConnectClientOptions(), new InMemoryTokenStore());
+        var devices = new DevicesViewModel(api, NullLogger<DevicesViewModel>.Instance);
+        var reminders = new RemindersViewModel(api, devices, NullLogger<RemindersViewModel>.Instance);
+        reminders.Items.Add(gcalReminder);
+        reminders.RebuildRows();
+
+        var row = reminders.Rows.Single();
+        row.IsFromGoogleCalendar.ShouldBeTrue();
+        row.GoogleCalendarColorHex.ShouldBe("#0B8043");
+        row.GoogleCalendarUrl.ShouldBe("https://calendar.google.com/calendar/event?eid=abc");
+
+        var modal = new EventDetailModalViewModel
+        {
+            Id = row.Id,
+            Title = row.Body,
+            IsFromGoogleCalendar = row.IsFromGoogleCalendar,
+            GoogleCalendarColorHex = row.GoogleCalendarColorHex ?? "#4285F4",
+            GoogleCalendarUrl = row.GoogleCalendarUrl,
+        };
+        modal.IsFromGoogleCalendar.ShouldBeTrue();
+        modal.HasGoogleCalendarUrl.ShouldBeTrue();
+        modal.GoogleCalendarUrl.ShouldBe("https://calendar.google.com/calendar/event?eid=abc");
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler

@@ -163,7 +163,13 @@ data class Reminder(
     val createdAt: String,
     val updatedAt: String,
     val deviceIds: List<String>? = null,
+    val source: String? = null,
+    val externalUrl: String? = null,
+    val colorHex: String? = null,
 ) {
+    val isFromGoogleCalendar: Boolean
+        get() = source.equals("google_calendar", ignoreCase = true)
+
     fun showsOn(deviceId: String): Boolean = deviceIds?.contains(deviceId) ?: true
 }
 
@@ -249,6 +255,7 @@ data class GoogleCalendarItem(
     val timeZone: String? = null,
     val isPrimary: Boolean = false,
     val isSelected: Boolean = false,
+    val colorHex: String? = null,
 )
 
 @Serializable
@@ -313,7 +320,14 @@ data class CommandStatusEvent(
 data class DevicePresenceEvent(val deviceId: String, val isOnline: Boolean)
 
 @Serializable
-data class ReminderDueEvent(val reminderId: String, val body: String, val dueAt: String)
+data class ReminderDueEvent(
+    val reminderId: String,
+    val body: String,
+    val dueAt: String,
+    val source: String? = null,
+    val externalUrl: String? = null,
+    val colorHex: String? = null,
+)
 
 @Serializable
 data class ReminderChangedEvent(
@@ -383,4 +397,6 @@ object ErrorCodes {
     const val RATE_LIMITED = "request.rate_limited"
     const val DEVICE_REVOKED = "device.revoked"
     const val COMMAND_TYPE_NOT_ALLOWED = "command.type_not_allowed"
+    const val GOOGLE_CALENDAR_NOT_CONNECTED = "google_calendar.not_connected"
+    const val GOOGLE_CALENDAR_NOT_CONFIGURED = "google_calendar.not_configured"
 }

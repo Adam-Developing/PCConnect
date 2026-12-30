@@ -28,6 +28,8 @@ import java.io.IOException
 import java.security.KeyStore
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -166,41 +168,89 @@ class AndroidKeystoreKeyValueStorage(context: Context) : KeyValueStorage {
 
 class AndroidKeystoreOfflineStorage(context: Context) : ReminderOfflineStore.Storage {
     private val file = File(context.applicationContext.filesDir, FILE_NAME)
+    private val ioLock = Any()
+    private var hasCachedValue = false
+    private var latestPayload: String? = null
+    private var writeGeneration = 0L
 
     override fun read(): String? {
-        if (!file.exists()) return null
-        return runCatching {
-            decryptWithKey(file.readText(Charsets.UTF_8), getOrCreateKeystoreKey(KEY_ALIAS))
-        }.getOrNull()
+        synchronized(ioLock) {
+            if (hasCachedValue) return latestPayload
+        }
+        val loaded = if (!file.exists()) {
+            null
+        } else {
+            runCatching {
+                decryptWithKey(file.readText(Charsets.UTF_8), getOrCreateKeystoreKey(KEY_ALIAS))
+            }.getOrNull()
+        }
+        synchronized(ioLock) {
+            if (!hasCachedValue) {
+                hasCachedValue = true
+                latestPayload = loaded
+            }
+            return latestPayload
+        }
     }
 
     override fun write(payload: String) {
-        val encrypted = encryptWithKey(payload, getOrCreateKeystoreKey(KEY_ALIAS))
-        val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-        tmp.writeText(encrypted, Charsets.UTF_8)
-        if (!tmp.renameTo(file)) {
-            file.writeText(encrypted, Charsets.UTF_8)
-            tmp.delete()
+        val generation: Long
+        synchronized(ioLock) {
+            hasCachedValue = true
+            latestPayload = payload
+            writeGeneration++
+            generation = writeGeneration
+        }
+        offlineWriteExecutor.execute {
+            val shouldWrite = synchronized(ioLock) { generation == writeGeneration }
+            if (!shouldWrite) return@execute
+            runCatching {
+                val encrypted = encryptWithKey(payload, getOrCreateKeystoreKey(KEY_ALIAS))
+                val stillLatest = synchronized(ioLock) { generation == writeGeneration }
+                if (!stillLatest) return@execute
+                val tmp = File(file.parentFile, "$FILE_NAME.tmp")
+                tmp.writeText(encrypted, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(encrypted, Charsets.UTF_8)
+                    tmp.delete()
+                }
+            }
         }
     }
 
     override fun clear() {
-        runCatching { if (file.exists()) file.delete() }
+        synchronized(ioLock) {
+            hasCachedValue = true
+            latestPayload = null
+            writeGeneration++
+        }
+        offlineWriteExecutor.execute {
+            runCatching { if (file.exists()) file.delete() }
+        }
     }
 
     private companion object {
         const val FILE_NAME = "reminders_offline.enc"
         const val KEY_ALIAS = "pcconnect.offline.v2"
+        val offlineWriteExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "pcconnect-offline-store").apply { isDaemon = true }
+        }
     }
 }
 
 private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 private const val TRANSFORMATION = "AES/GCM/NoPadding"
 private const val TAG_BITS = 128
+private val cachedSecretKeys = ConcurrentHashMap<String, SecretKey>()
 
 private fun getOrCreateKeystoreKey(alias: String): SecretKey {
+    cachedSecretKeys[alias]?.let { return it }
+
     val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+    (keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let {
+        cachedSecretKeys[alias] = it.secretKey
+        return it.secretKey
+    }
 
     val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
     generator.init(
@@ -213,7 +263,7 @@ private fun getOrCreateKeystoreKey(alias: String): SecretKey {
             .setRandomizedEncryptionRequired(true)
             .build(),
     )
-    return generator.generateKey()
+    return generator.generateKey().also { cachedSecretKeys[alias] = it }
 }
 
 private fun encryptWithKey(value: String, key: SecretKey): String {

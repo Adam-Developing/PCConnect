@@ -25,7 +25,7 @@ public sealed class WorkerOptions
 
     public int ReminderTickSeconds { get; set; } = 5;
 
-    public int GoogleCalendarSyncSeconds { get; set; } = 120;
+    public int GoogleCalendarSyncSeconds { get; set; } = 30;
 
     public int RecurrenceHorizonMinutes { get; set; } = 60;
 
@@ -154,7 +154,13 @@ public sealed class ReminderSchedulerJob(
             // decides whether the reminder is for the screen it is sitting on.
             await realtime.ReminderDueAsync(reminder.UserPublicId,
                 new ReminderDueEvent(
-                    reminder.PublicId.ToString(), reminder.Body, reminder.DueAt, reminder.DeviceIds), ct);
+                    reminder.PublicId.ToString(),
+                    reminder.Body,
+                    reminder.DueAt,
+                    reminder.DeviceIds,
+                    reminder.Source,
+                    reminder.ExternalUrl,
+                    reminder.ColorHex), ct);
         }
 
         if (due.Count > 0)
@@ -176,7 +182,8 @@ public sealed class GoogleCalendarSyncJob(
     protected override async Task RunOnceAsync(IServiceProvider scope, CancellationToken ct)
     {
         var gcal = scope.GetRequiredService<GoogleCalendarService>();
-        var synced = await gcal.SyncDueAccountsAsync(50, TimeSpan.FromSeconds(90), ct);
+        var minAge = TimeSpan.FromSeconds(Math.Max(15, options.Value.GoogleCalendarSyncSeconds - 5));
+        var synced = await gcal.SyncDueAccountsAsync(50, minAge, ct);
 
         if (synced > 0)
         {

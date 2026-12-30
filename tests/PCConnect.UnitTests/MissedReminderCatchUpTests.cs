@@ -289,6 +289,10 @@ public sealed class MissedReminderCatchUpTests : IDisposable
         row10m.SnoozedLabel.ShouldBe("Snoozed for 10 mins");
         row10m.SelectedSnoozeShortLabel.ShouldBe("Snooze 10 mins");
 
+        row10m.SnoozedAt = due.AddMinutes(-10);
+        row10m.SnoozedLabel.ShouldStartWith("Snoozed ");
+        row10m.SnoozedLabel.ShouldContain("(10 mins)");
+
         row10m.SelectedSnooze = TimeSpan.FromHours(1);
         row10m.SelectedSnoozeShortLabel.ShouldBe("Snooze 1 hour");
     }

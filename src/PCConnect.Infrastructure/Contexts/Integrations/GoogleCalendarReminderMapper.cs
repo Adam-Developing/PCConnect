@@ -1,8 +1,14 @@
 using System.Globalization;
 using PCConnect.Core.Domain;
 using PCConnect.Infrastructure.Contexts.Reminders;
+using PCConnect.Infrastructure.Recurrence;
 
 namespace PCConnect.Infrastructure.Contexts.Integrations;
+
+public sealed record GoogleCalendarOccurrenceOverride(
+    DateTimeOffset OccursAtUtc,
+    bool IsSkipped,
+    string? CustomBody);
 
 public sealed record ResolvedGoogleCalendarTrigger(
     string GoogleEventId,
@@ -12,21 +18,113 @@ public sealed record ResolvedGoogleCalendarTrigger(
     DateTimeOffset DueAtUtc,
     TimeSpan DueLocalTime,
     string Timezone,
-    string Body);
+    string Body,
+    string? HtmlLink = null,
+    string? ColorHex = null,
+    string? Rrule = null,
+    DateTimeOffset? RecurrenceUntil = null,
+    IReadOnlyList<GoogleCalendarOccurrenceOverride>? OccurrenceOverrides = null);
 
 /// <summary>
-/// Maps a Google Calendar event and its calendar's default reminders into one
-/// or more PCConnect reminder triggers based on each "Remind me X before"
-/// offset. Events with no notification configured fall back to 0 minutes
-/// before (the event's start time).
+/// Maps Google Calendar events and their calendars' default reminders into
+/// PCConnect reminder triggers based on each "Remind me X before" offset.
+/// Recurring master events are preserved as native PCConnect RRULE series with
+/// per-occurrence overrides for deleted, moved, or renamed instances.
+/// Events with no notification configured fall back to 0 minutes before
+/// (the event's start time).
 /// </summary>
 public static class GoogleCalendarReminderMapper
 {
+    public const string DefaultGoogleCalendarColorHex = "#4285F4";
+
+    private static readonly Dictionary<string, string> EventColorPalette = new(StringComparer.Ordinal)
+    {
+        ["1"] = "#7986CB",  // Lavender
+        ["2"] = "#33B679",  // Sage
+        ["3"] = "#8E24AA",  // Grape
+        ["4"] = "#E67C73",  // Flamingo
+        ["5"] = "#F6BF26",  // Banana
+        ["6"] = "#F4511E",  // Tangerine
+        ["7"] = "#039BE5",  // Peacock
+        ["8"] = "#616161",  // Graphite
+        ["9"] = "#3F51B5",  // Blueberry
+        ["10"] = "#0B8043", // Basil
+        ["11"] = "#D50000", // Tomato
+    };
+
+    private static readonly string[] WeekdayCodes = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+
+    private static readonly HashSet<string> SupportedFrequencies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY",
+    };
+
+    private static readonly HashSet<string> UnsupportedRuleKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "BYSETPOS", "BYHOUR", "BYMINUTE", "BYSECOND", "BYYEARDAY", "BYWEEKNO",
+    };
+
+    public static string? NormalizeHexColor(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim();
+        if (!trimmed.StartsWith('#'))
+        {
+            return null;
+        }
+
+        var hex = trimmed[1..];
+        if (hex.Length == 3 && hex.All(IsHexDigit))
+        {
+            return string.Concat(
+                "#",
+                char.ToUpperInvariant(hex[0]), char.ToUpperInvariant(hex[0]),
+                char.ToUpperInvariant(hex[1]), char.ToUpperInvariant(hex[1]),
+                char.ToUpperInvariant(hex[2]), char.ToUpperInvariant(hex[2]));
+        }
+
+        if (hex.Length == 6 && hex.All(IsHexDigit))
+        {
+            return "#" + hex.ToUpperInvariant();
+        }
+
+        return null;
+    }
+
+    public static string ResolveEventColorHex(string? eventColorId, string? calendarBackgroundColor)
+    {
+        if (!string.IsNullOrWhiteSpace(eventColorId) &&
+            EventColorPalette.TryGetValue(eventColorId.Trim(), out var mapped))
+        {
+            return mapped;
+        }
+
+        return NormalizeHexColor(calendarBackgroundColor) ?? DefaultGoogleCalendarColorHex;
+    }
+
+    public static string? SanitizeHtmlLink(string? htmlLink)
+    {
+        if (string.IsNullOrWhiteSpace(htmlLink))
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(htmlLink.Trim(), UriKind.Absolute, out var uri) &&
+               string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            ? uri.AbsoluteUri
+            : null;
+    }
+
     public static IReadOnlyList<ResolvedGoogleCalendarTrigger> ResolveTriggers(
         GoogleCalendarEventDto ev,
         IReadOnlyList<GoogleEventReminderDto> calendarDefaults,
         string? calendarTimeZone,
-        string? userTimeZone)
+        string? userTimeZone,
+        string? calendarBackgroundColor = null)
     {
         if (string.Equals(ev.Status, "cancelled", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(ev.SelfResponseStatus, "declined", StringComparison.OrdinalIgnoreCase))
@@ -42,6 +140,8 @@ public static class GoogleCalendarReminderMapper
 
         var offsets = ResolveOffsets(ev, calendarDefaults, isAllDay);
         var title = string.IsNullOrWhiteSpace(ev.Summary) ? "(No title)" : ev.Summary.Trim();
+        var htmlLink = SanitizeHtmlLink(ev.HtmlLink);
+        var colorHex = ResolveEventColorHex(ev.ColorId, calendarBackgroundColor);
 
         var triggers = new List<ResolvedGoogleCalendarTrigger>(offsets.Count);
         foreach (var minutesBefore in offsets)
@@ -58,10 +158,391 @@ public static class GoogleCalendarReminderMapper
                 dueAtUtc,
                 dueLocalTime,
                 timezone,
-                body));
+                body,
+                htmlLink,
+                colorHex));
         }
 
         return triggers;
+    }
+
+    public static IReadOnlyList<ResolvedGoogleCalendarTrigger> ResolveCalendarPageTriggers(
+        GoogleCalendarEventsPageDto page,
+        string? calendarTimeZone,
+        string? calendarBackgroundColor,
+        string? userTimeZone,
+        RecurrenceExpander expander,
+        DateTimeOffset windowStartUtc,
+        DateTimeOffset windowEndUtc)
+    {
+        var results = new List<ResolvedGoogleCalendarTrigger>();
+        var groupedByMaster = new Dictionary<string, List<GoogleCalendarEventDto>>(StringComparer.Ordinal);
+
+        foreach (var ev in page.Events)
+        {
+            if (string.Equals(ev.Status, "cancelled", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ev.SelfResponseStatus, "declined", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(ev.RecurringEventId))
+            {
+                if (!groupedByMaster.TryGetValue(ev.RecurringEventId, out var list))
+                {
+                    list = [];
+                    groupedByMaster[ev.RecurringEventId] = list;
+                }
+                list.Add(ev);
+                continue;
+            }
+
+            if (ev.Recurrence is { Count: > 0 } &&
+                TryResolveRecurringSeriesTriggerSet(
+                    ev, [], page.DefaultReminders, calendarTimeZone, calendarBackgroundColor, userTimeZone,
+                    expander, windowStartUtc, windowEndUtc, out var standaloneSeries))
+            {
+                results.AddRange(standaloneSeries);
+            }
+            else
+            {
+                results.AddRange(ResolveTriggers(ev, page.DefaultReminders, calendarTimeZone, userTimeZone, calendarBackgroundColor));
+            }
+        }
+
+        foreach (var (masterId, instances) in groupedByMaster)
+        {
+            GoogleCalendarEventDto? master = null;
+            page.RecurringMasters?.TryGetValue(masterId, out master);
+
+            if (master is not null &&
+                !string.Equals(master.Status, "cancelled", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(master.SelfResponseStatus, "declined", StringComparison.OrdinalIgnoreCase) &&
+                master.Recurrence is { Count: > 0 } &&
+                TryResolveRecurringSeriesTriggerSet(
+                    master, instances, page.DefaultReminders, calendarTimeZone, calendarBackgroundColor, userTimeZone,
+                    expander, windowStartUtc, windowEndUtc, out var masterTriggers))
+            {
+                results.AddRange(masterTriggers);
+            }
+            else
+            {
+                // Master definition missing, cancelled, or uses an unsupported exotic rule:
+                // fall back to importing active instances individually.
+                foreach (var instance in instances)
+                {
+                    results.AddRange(ResolveTriggers(instance, page.DefaultReminders, calendarTimeZone, userTimeZone, calendarBackgroundColor));
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private static bool TryResolveRecurringSeriesTriggerSet(
+        GoogleCalendarEventDto master,
+        IReadOnlyList<GoogleCalendarEventDto> instances,
+        IReadOnlyList<GoogleEventReminderDto> calendarDefaults,
+        string? calendarTimeZone,
+        string? calendarBackgroundColor,
+        string? userTimeZone,
+        RecurrenceExpander expander,
+        DateTimeOffset windowStartUtc,
+        DateTimeOffset windowEndUtc,
+        out List<ResolvedGoogleCalendarTrigger> triggers)
+    {
+        triggers = [];
+        var timezone = ResolveIanaTimeZone(master.StartTimeZone, calendarTimeZone, userTimeZone);
+        if (!TryParseStart(master, timezone, out var masterStartUtc, out var isAllDay))
+        {
+            return false;
+        }
+
+        var masterOffsets = ResolveOffsets(master, calendarDefaults, isAllDay);
+        var masterTitle = string.IsNullOrWhiteSpace(master.Summary) ? "(No title)" : master.Summary.Trim();
+        var masterHtmlLink = SanitizeHtmlLink(master.HtmlLink);
+        var masterColorHex = ResolveEventColorHex(master.ColorId, calendarBackgroundColor);
+
+        var translatedRules = new Dictionary<int, (string Rrule, DateTimeOffset? UntilUtc, DateTimeOffset DueAtUtc)>();
+        foreach (var minutesBefore in masterOffsets)
+        {
+            var dueAtUtc = masterStartUtc.AddMinutes(-minutesBefore);
+            if (!TryTranslateMasterRecurrence(master.Recurrence, masterStartUtc, dueAtUtc, minutesBefore, timezone, expander, out var rrule, out var untilUtc))
+            {
+                return false;
+            }
+            translatedRules[minutesBefore] = (rrule, untilUtc, dueAtUtc);
+        }
+
+        var exceptionTriggers = new List<ResolvedGoogleCalendarTrigger>();
+        var exceptionInstanceIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var minutesBefore in masterOffsets)
+        {
+            var (rrule, untilUtc, dueAtUtc) = translatedRules[minutesBefore];
+            var masterBody = FormatBody(masterTitle, minutesBefore);
+            var dueLocalTime = ConvertToLocalTime(dueAtUtc, timezone);
+
+            var overrides = new List<GoogleCalendarOccurrenceOverride>();
+            if (instances.Count > 0)
+            {
+                var expandFrom = windowStartUtc > dueAtUtc ? windowStartUtc : dueAtUtc;
+                var expectedDueInstants = expandFrom <= windowEndUtc
+                    ? expander.Expand(rrule, dueAtUtc, timezone, expandFrom, windowEndUtc, untilUtc)
+                    : [];
+
+                var matchedOriginalMinutes = new HashSet<long>();
+                var overrideByMinute = new Dictionary<long, GoogleCalendarOccurrenceOverride>();
+
+                foreach (var inst in instances)
+                {
+                    var instTz = ResolveIanaTimeZone(inst.StartTimeZone, master.StartTimeZone, calendarTimeZone, userTimeZone);
+                    if (!TryParseStart(inst, instTz, out var instStartUtc, out var instAllDay))
+                    {
+                        continue;
+                    }
+
+                    var originalStartUtc = TryParseOriginalStart(inst, instTz, out var origUtc) ? origUtc : instStartUtc;
+                    var originalDueUtc = originalStartUtc.AddMinutes(-minutesBefore);
+                    var origMinuteKey = ToUtcMinuteKey(originalDueUtc);
+
+                    var instOffsets = ResolveOffsets(inst, calendarDefaults, instAllDay);
+                    var movedOrRescheduled = Math.Abs((instStartUtc - originalStartUtc).TotalMinutes) >= 1.0;
+                    var customOffsetChanged = !inst.UseDefaultReminders && !instOffsets.SequenceEqual(masterOffsets);
+
+                    if (movedOrRescheduled || customOffsetChanged)
+                    {
+                        matchedOriginalMinutes.Add(origMinuteKey);
+                        overrideByMinute[origMinuteKey] = new GoogleCalendarOccurrenceOverride(originalDueUtc, IsSkipped: true, CustomBody: null);
+                        if (exceptionInstanceIds.Add(inst.Id))
+                        {
+                            exceptionTriggers.AddRange(ResolveTriggers(inst, calendarDefaults, calendarTimeZone, userTimeZone, calendarBackgroundColor));
+                        }
+                        continue;
+                    }
+
+                    matchedOriginalMinutes.Add(origMinuteKey);
+                    var instTitle = string.IsNullOrWhiteSpace(inst.Summary) ? "(No title)" : inst.Summary.Trim();
+                    var instBody = FormatBody(instTitle, minutesBefore);
+                    if (!string.Equals(instBody, masterBody, StringComparison.Ordinal))
+                    {
+                        overrideByMinute[origMinuteKey] = new GoogleCalendarOccurrenceOverride(originalDueUtc, IsSkipped: false, CustomBody: instBody);
+                    }
+                }
+
+                // Any expected occurrence in the sync window that is missing from active instances
+                // was cancelled or declined in Google Calendar.
+                foreach (var expectedDueUtc in expectedDueInstants)
+                {
+                    var expectedKey = ToUtcMinuteKey(expectedDueUtc);
+                    if (!matchedOriginalMinutes.Contains(expectedKey) && !overrideByMinute.ContainsKey(expectedKey))
+                    {
+                        overrideByMinute[expectedKey] = new GoogleCalendarOccurrenceOverride(expectedDueUtc, IsSkipped: true, CustomBody: null);
+                    }
+                }
+
+                if (overrideByMinute.Count > 0)
+                {
+                    overrides.AddRange(overrideByMinute.Values.OrderBy(static o => o.OccursAtUtc));
+                }
+            }
+
+            triggers.Add(new ResolvedGoogleCalendarTrigger(
+                master.Id,
+                master.ETag,
+                minutesBefore,
+                masterStartUtc,
+                dueAtUtc,
+                dueLocalTime,
+                timezone,
+                masterBody,
+                masterHtmlLink,
+                masterColorHex,
+                rrule,
+                untilUtc,
+                overrides.Count > 0 ? overrides : null));
+        }
+
+        triggers.AddRange(exceptionTriggers);
+        return true;
+    }
+
+    public static bool TryTranslateMasterRecurrence(
+        IReadOnlyList<string>? recurrenceLines,
+        DateTimeOffset eventStartUtc,
+        DateTimeOffset dueAtUtc,
+        int minutesBefore,
+        string timezone,
+        RecurrenceExpander expander,
+        out string rrule,
+        out DateTimeOffset? recurrenceUntil)
+    {
+        rrule = string.Empty;
+        recurrenceUntil = null;
+
+        if (recurrenceLines is null || recurrenceLines.Count == 0)
+        {
+            return false;
+        }
+
+        string? rruleLine = null;
+        foreach (var line in recurrenceLines)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("RDATE", StringComparison.OrdinalIgnoreCase))
+            {
+                // Arbitrary extra dates cannot be represented as a single RRULE.
+                return false;
+            }
+
+            if (trimmed.StartsWith("RRULE:", StringComparison.OrdinalIgnoreCase))
+            {
+                rruleLine = trimmed["RRULE:".Length..].Trim();
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(rruleLine))
+        {
+            return false;
+        }
+
+        var parts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var segment in rruleLine.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var eq = segment.IndexOf('=');
+            if (eq <= 0 || eq == segment.Length - 1)
+            {
+                continue;
+            }
+
+            var key = segment[..eq].Trim().ToUpperInvariant();
+            var value = segment[(eq + 1)..].Trim();
+            if (UnsupportedRuleKeys.Contains(key))
+            {
+                return false;
+            }
+
+            parts[key] = value;
+        }
+
+        if (!parts.TryGetValue("FREQ", out var freqRaw) || !SupportedFrequencies.Contains(freqRaw))
+        {
+            return false;
+        }
+
+        var freq = freqRaw.ToUpperInvariant();
+        if (parts.TryGetValue("UNTIL", out var untilRaw))
+        {
+            if (!TryParseRruleUntil(untilRaw, timezone, out var eventUntilUtc))
+            {
+                return false;
+            }
+
+            recurrenceUntil = eventUntilUtc.AddMinutes(-minutesBefore);
+            parts.Remove("UNTIL");
+        }
+
+        parts.Remove("WKST");
+
+        var tz = FindTimeZoneOrUtc(timezone);
+        var eventLocal = TimeZoneInfo.ConvertTime(eventStartUtc, tz);
+        var triggerLocal = TimeZoneInfo.ConvertTime(dueAtUtc, tz);
+        var dayShift = DateOnly.FromDateTime(triggerLocal.Date).DayNumber - DateOnly.FromDateTime(eventLocal.Date).DayNumber;
+
+        if (dayShift != 0)
+        {
+            if (freq == "WEEKLY")
+            {
+                if (parts.TryGetValue("BYDAY", out var byDayRaw))
+                {
+                    var shiftedCodes = new List<string>();
+                    foreach (var token in byDayRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        var idx = Array.FindIndex(WeekdayCodes, c => c.Equals(token, StringComparison.OrdinalIgnoreCase));
+                        if (idx < 0)
+                        {
+                            return false;
+                        }
+
+                        var shiftedIdx = ((idx + (dayShift % 7)) % 7 + 7) % 7;
+                        shiftedCodes.Add(WeekdayCodes[shiftedIdx]);
+                    }
+                    parts["BYDAY"] = string.Join(",", shiftedCodes);
+                }
+            }
+            else if (freq == "YEARLY")
+            {
+                // Strip BYMONTH/BYMONTHDAY if they only echoed the event start date,
+                // letting the shifted DTSTART drive the trigger date.
+                if (parts.TryGetValue("BYMONTH", out var bmRaw))
+                {
+                    if (!int.TryParse(bmRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var bm) || bm != eventLocal.Month)
+                    {
+                        return false;
+                    }
+                    parts.Remove("BYMONTH");
+                }
+
+                if (parts.TryGetValue("BYMONTHDAY", out var bmdRaw))
+                {
+                    if (!int.TryParse(bmdRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var bmd) || bmd != eventLocal.Day)
+                    {
+                        return false;
+                    }
+                    parts.Remove("BYMONTHDAY");
+                }
+
+                if (parts.ContainsKey("BYDAY"))
+                {
+                    return false;
+                }
+            }
+            else if (freq == "MONTHLY")
+            {
+                if (parts.ContainsKey("BYDAY"))
+                {
+                    return false;
+                }
+
+                if (triggerLocal.Month != eventLocal.Month || triggerLocal.Day > 28)
+                {
+                    return false;
+                }
+
+                if (parts.ContainsKey("BYMONTHDAY"))
+                {
+                    parts["BYMONTHDAY"] = triggerLocal.Day.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+        }
+
+        var orderedSegments = new List<string> { $"FREQ={freq}" };
+        foreach (var key in new[] { "INTERVAL", "BYDAY", "BYMONTHDAY", "BYMONTH", "COUNT" })
+        {
+            if (parts.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val))
+            {
+                orderedSegments.Add($"{key}={val.ToUpperInvariant()}");
+            }
+        }
+
+        var candidate = string.Join(";", orderedSegments);
+        if (candidate.Length > 255)
+        {
+            return false;
+        }
+
+        if (!expander.TryValidate(candidate, dueAtUtc, out _))
+        {
+            return false;
+        }
+
+        rrule = candidate;
+        return true;
     }
 
     public static string FormatBody(string title, int minutesBefore)
@@ -150,23 +631,37 @@ public static class GoogleCalendarReminderMapper
         GoogleCalendarEventDto ev,
         string timezone,
         out DateTimeOffset eventStartUtc,
+        out bool isAllDay) =>
+        TryParseEventTime(ev.StartDateTime, ev.StartDate, timezone, out eventStartUtc, out isAllDay);
+
+    private static bool TryParseOriginalStart(
+        GoogleCalendarEventDto ev,
+        string timezone,
+        out DateTimeOffset originalStartUtc) =>
+        TryParseEventTime(ev.OriginalStartDateTime, ev.OriginalStartDate, timezone, out originalStartUtc, out _);
+
+    private static bool TryParseEventTime(
+        string? dateTimeStr,
+        string? dateStr,
+        string timezone,
+        out DateTimeOffset instantUtc,
         out bool isAllDay)
     {
-        if (!string.IsNullOrWhiteSpace(ev.StartDateTime) &&
+        if (!string.IsNullOrWhiteSpace(dateTimeStr) &&
             DateTimeOffset.TryParse(
-                ev.StartDateTime,
+                dateTimeStr,
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.RoundtripKind,
                 out var dto))
         {
-            eventStartUtc = dto.ToUniversalTime();
+            instantUtc = dto.ToUniversalTime();
             isAllDay = false;
             return true;
         }
 
-        if (!string.IsNullOrWhiteSpace(ev.StartDate) &&
+        if (!string.IsNullOrWhiteSpace(dateStr) &&
             DateOnly.TryParseExact(
-                ev.StartDate,
+                dateStr,
                 "yyyy-MM-dd",
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.None,
@@ -175,13 +670,39 @@ public static class GoogleCalendarReminderMapper
             var localMidnight = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
             var tz = FindTimeZoneOrUtc(timezone);
             var offset = tz.GetUtcOffset(localMidnight);
-            eventStartUtc = new DateTimeOffset(localMidnight, offset).ToUniversalTime();
+            instantUtc = new DateTimeOffset(localMidnight, offset).ToUniversalTime();
             isAllDay = true;
             return true;
         }
 
-        eventStartUtc = default;
+        instantUtc = default;
         isAllDay = false;
+        return false;
+    }
+
+    private static bool TryParseRruleUntil(string raw, string timezone, out DateTimeOffset untilUtc)
+    {
+        if (DateTimeOffset.TryParseExact(
+            raw,
+            "yyyyMMdd'T'HHmmss'Z'",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var exactUtc))
+        {
+            untilUtc = exactUtc;
+            return true;
+        }
+
+        if (DateOnly.TryParseExact(raw, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        {
+            var localEndOfDay = date.ToDateTime(new TimeOnly(23, 59, 59), DateTimeKind.Unspecified);
+            var tz = FindTimeZoneOrUtc(timezone);
+            var offset = tz.GetUtcOffset(localEndOfDay);
+            untilUtc = new DateTimeOffset(localEndOfDay, offset).ToUniversalTime();
+            return true;
+        }
+
+        untilUtc = default;
         return false;
     }
 
@@ -237,4 +758,12 @@ public static class GoogleCalendarReminderMapper
         var tz = FindTimeZoneOrUtc(timezone);
         return TimeZoneInfo.ConvertTime(instantUtc, tz).TimeOfDay;
     }
+
+    private static long ToUtcMinuteKey(DateTimeOffset dt) =>
+        dt.ToUniversalTime().ToUnixTimeSeconds() / 60;
+
+    private static bool IsHexDigit(char c) =>
+        (c >= '0' && c <= '9') ||
+        (c >= 'a' && c <= 'f') ||
+        (c >= 'A' && c <= 'F');
 }

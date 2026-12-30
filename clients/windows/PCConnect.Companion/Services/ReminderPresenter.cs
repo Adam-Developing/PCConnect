@@ -20,7 +20,11 @@ public sealed record DueAlertItem(
     string Body,
     DateTimeOffset DueAt,
     bool IsRecurring,
-    TimeSpan? SnoozedFor = null);
+    TimeSpan? SnoozedFor = null,
+    DateTimeOffset? SnoozedAt = null,
+    bool IsFromGoogleCalendar = false,
+    string? GoogleCalendarColorHex = null,
+    string? GoogleCalendarUrl = null);
 
 /// <summary>
 /// Shows the full-screen reminder overlay when one or more reminders are due —
@@ -125,10 +129,22 @@ public sealed class ReminderPresenter(
 
         snoozeService.ReminderSnoozeExpired += info => RunOnUi(() =>
         {
-            var isRecurring = IsRecurringReminder(info.ReminderId);
+            var rem = reminders.Items.FirstOrDefault(r => string.Equals(r.Id, info.ReminderId, StringComparison.OrdinalIgnoreCase));
+            var isRecurring = rem is not null && !string.IsNullOrEmpty(rem.Rrule);
+            var isGcal = string.Equals(rem?.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
             var key = OccurrenceKey(info.ReminderId, info.DueAt);
             _shownOccurrences.Add(key);
-            EnqueueAlerts([new DueAlertItem(key, info.ReminderId, info.Body, info.DueAt, isRecurring, info.Duration)], immediate: false);
+            EnqueueAlerts([new DueAlertItem(
+                key,
+                info.ReminderId,
+                info.Body,
+                info.DueAt,
+                isRecurring,
+                info.Duration,
+                info.SnoozedAt,
+                isGcal,
+                isGcal ? (string.IsNullOrWhiteSpace(rem?.ColorHex) ? "#4285F4" : rem.ColorHex) : null,
+                isGcal ? rem?.ExternalUrl : null)], immediate: false);
         });
 
         snoozeService.ReminderBatchSnoozeExpired += batch => RunOnUi(() =>
@@ -136,6 +152,8 @@ public sealed class ReminderPresenter(
             var alerts = new List<DueAlertItem>(batch.Count);
             foreach (var info in batch.OrderBy(b => b.DueAt))
             {
+                var rem = reminders.Items.FirstOrDefault(r => string.Equals(r.Id, info.ReminderId, StringComparison.OrdinalIgnoreCase));
+                var isGcal = string.Equals(rem?.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
                 var key = OccurrenceKey(info.ReminderId, info.DueAt);
                 _shownOccurrences.Add(key);
                 alerts.Add(new DueAlertItem(
@@ -143,8 +161,12 @@ public sealed class ReminderPresenter(
                     info.ReminderId,
                     info.Body,
                     info.DueAt,
-                    IsRecurringReminder(info.ReminderId),
-                    info.Duration));
+                    rem is not null && !string.IsNullOrEmpty(rem.Rrule),
+                    info.Duration,
+                    info.SnoozedAt,
+                    isGcal,
+                    isGcal ? (string.IsNullOrWhiteSpace(rem?.ColorHex) ? "#4285F4" : rem.ColorHex) : null,
+                    isGcal ? rem?.ExternalUrl : null));
             }
 
             if (alerts.Count > 0)
@@ -159,7 +181,7 @@ public sealed class ReminderPresenter(
             {
                 return dispatcher.InvokeAsync(() =>
                 {
-                    TryPresentRealtimeDue(due.ReminderId, due.Body, due.DueAt, due.DeviceIds);
+                    TryPresentRealtimeDue(due.ReminderId, due.Body, due.DueAt, due.DeviceIds, due.Source, due.ExternalUrl, due.ColorHex);
                 }).Task;
             }
 
@@ -270,6 +292,59 @@ public sealed class ReminderPresenter(
 
         var dueItems = new List<DueAlertItem>();
         var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var expired in snoozeService.ConsumeExpiredStartupSnoozes())
+        {
+            var rem = reminders.Items.FirstOrDefault(r =>
+                string.Equals(r.Id, expired.ReminderId, StringComparison.OrdinalIgnoreCase));
+            if (rem is null || !IsTargetedToThisPc(rem.DeviceIds))
+            {
+                continue;
+            }
+
+            var isRecurring = !string.IsNullOrEmpty(rem.Rrule);
+            var effectiveBody = string.IsNullOrWhiteSpace(expired.Body) ? rem.Body : expired.Body;
+            if (!isRecurring)
+            {
+                if (rem.IsCompleted)
+                {
+                    continue;
+                }
+            }
+            else if (reminders.TryGetOccurrence(rem.Id, expired.DueAt, out var cachedOcc) && cachedOcc is not null)
+            {
+                if (string.Equals(cachedOcc.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cachedOcc.Status, "skipped", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(cachedOcc.EffectiveBody))
+                {
+                    effectiveBody = cachedOcc.EffectiveBody;
+                }
+            }
+
+            var key = OccurrenceKey(expired.ReminderId, expired.DueAt);
+            if (_shownOccurrences.Contains(key) || !seenKeys.Add(key))
+            {
+                continue;
+            }
+
+            var isGcalExpired = string.Equals(rem.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
+            dueItems.Add(new DueAlertItem(
+                Key: key,
+                ReminderId: expired.ReminderId,
+                Body: effectiveBody,
+                DueAt: expired.DueAt,
+                IsRecurring: isRecurring,
+                SnoozedFor: expired.Duration,
+                SnoozedAt: expired.SnoozedAt,
+                IsFromGoogleCalendar: isGcalExpired,
+                GoogleCalendarColorHex: isGcalExpired ? (string.IsNullOrWhiteSpace(rem.ColorHex) ? "#4285F4" : rem.ColorHex) : null,
+                GoogleCalendarUrl: isGcalExpired ? rem.ExternalUrl : null));
+        }
+
         var localNow = nowUtc.ToLocalTime();
         var localToday = DateOnly.FromDateTime(localNow.Date);
         var localYesterday = localToday.AddDays(-1);
@@ -301,12 +376,16 @@ public sealed class ReminderPresenter(
                     continue;
                 }
 
+                var isGcalOneOff = string.Equals(r.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
                 dueItems.Add(new DueAlertItem(
                     Key: key,
                     ReminderId: r.Id,
                     Body: r.Body,
                     DueAt: r.DueAt,
-                    IsRecurring: false));
+                    IsRecurring: false,
+                    IsFromGoogleCalendar: isGcalOneOff,
+                    GoogleCalendarColorHex: isGcalOneOff ? (string.IsNullOrWhiteSpace(r.ColorHex) ? "#4285F4" : r.ColorHex) : null,
+                    GoogleCalendarUrl: isGcalOneOff ? r.ExternalUrl : null));
             }
             else if (!RemindersViewModel.HasRecurringSeriesEnded(r))
             {
@@ -355,12 +434,16 @@ public sealed class ReminderPresenter(
                             continue;
                         }
 
+                        var isGcalRec = string.Equals(r.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
                         dueItems.Add(new DueAlertItem(
                             Key: key,
                             ReminderId: r.Id,
                             Body: effectiveBody,
                             DueAt: effectiveDueAt,
-                            IsRecurring: true));
+                            IsRecurring: true,
+                            IsFromGoogleCalendar: isGcalRec,
+                            GoogleCalendarColorHex: isGcalRec ? (string.IsNullOrWhiteSpace(r.ColorHex) ? "#4285F4" : r.ColorHex) : null,
+                            GoogleCalendarUrl: isGcalRec ? r.ExternalUrl : null));
                     }
                 }
             }
@@ -415,7 +498,10 @@ public sealed class ReminderPresenter(
         string reminderId,
         string body,
         DateTimeOffset dueAt,
-        IReadOnlyList<string>? targetDeviceIds)
+        IReadOnlyList<string>? targetDeviceIds,
+        string? source = null,
+        string? externalUrl = null,
+        string? colorHex = null)
     {
         if (!IsTargetedToThisPc(targetDeviceIds))
         {
@@ -461,7 +547,19 @@ public sealed class ReminderPresenter(
             return;
         }
 
-        EnqueueAlerts([new DueAlertItem(key, reminderId, body, dueAt, isRecurring)], immediate: false);
+        var isGcalRt = string.Equals(source ?? rem?.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
+        var effectiveColorRt = isGcalRt
+            ? (!string.IsNullOrWhiteSpace(colorHex) ? colorHex
+                : !string.IsNullOrWhiteSpace(rem?.ColorHex) ? rem.ColorHex
+                : "#4285F4")
+            : null;
+        var effectiveUrlRt = isGcalRt ? (externalUrl ?? rem?.ExternalUrl) : null;
+
+        EnqueueAlerts([new DueAlertItem(
+            key, reminderId, body, dueAt, isRecurring,
+            IsFromGoogleCalendar: isGcalRt,
+            GoogleCalendarColorHex: effectiveColorRt,
+            GoogleCalendarUrl: effectiveUrlRt)], immediate: false);
     }
 
     private void PruneExternallyResolvedItems()
@@ -693,7 +791,10 @@ public sealed class ReminderPresenter(
                 {
                     RestorePreviousForegroundBeforeHide(window);
                 }
-            });
+            },
+            defaultSnooze: TimeSpan.FromMinutes(settings.DefaultSnoozeMinutes),
+            onDefaultSnoozeChanged: d =>
+                settings.DefaultSnoozeMinutes = Math.Max(1, (int)Math.Round(d.TotalMinutes)));
 
         window.Closed += (_, _) =>
         {

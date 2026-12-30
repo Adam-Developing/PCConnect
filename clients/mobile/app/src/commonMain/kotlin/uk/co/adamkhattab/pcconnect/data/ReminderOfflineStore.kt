@@ -132,13 +132,17 @@ class ReminderOfflineStore(
     }
 
     fun saveDevices(devices: List<Device>) = lock.withLock {
-        state = state.copy(devices = devices)
-        persistLocked()
+        if (state.devices != devices) {
+            state = state.copy(devices = devices)
+            persistLocked()
+        }
     }
 
     fun saveProfile(profile: Profile) = lock.withLock {
-        state = state.copy(profile = profile)
-        persistLocked()
+        if (state.profile != profile) {
+            state = state.copy(profile = profile)
+            persistLocked()
+        }
     }
 
     fun saveServerReminders(serverItems: List<Reminder>): List<Reminder> = lock.withLock {
@@ -170,19 +174,27 @@ class ReminderOfflineStore(
         }
 
         val sorted = merged.sortedBy { it.dueAt }
-        state = state.copy(reminders = sorted)
-        persistLocked()
+        if (state.reminders != sorted) {
+            state = state.copy(reminders = sorted)
+            persistLocked()
+        }
         sorted
     }
 
     fun upsertCachedReminder(reminder: Reminder) = lock.withLock {
-        state = state.copy(reminders = state.reminders.upsert(reminder))
-        persistLocked()
+        val updated = state.reminders.upsert(reminder)
+        if (state.reminders != updated) {
+            state = state.copy(reminders = updated)
+            persistLocked()
+        }
     }
 
     fun removeCachedReminder(reminderId: String) = lock.withLock {
-        state = state.copy(reminders = state.reminders.filterNot { it.id == reminderId })
-        persistLocked()
+        val updated = state.reminders.filterNot { it.id == reminderId }
+        if (updated.size != state.reminders.size) {
+            state = state.copy(reminders = updated)
+            persistLocked()
+        }
     }
 
     fun enqueueCreate(optimistic: Reminder, request: CreateReminderRequest) = lock.withLock {

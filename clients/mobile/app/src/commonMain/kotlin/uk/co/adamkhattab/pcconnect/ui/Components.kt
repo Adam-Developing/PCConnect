@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -56,8 +57,11 @@ import org.jetbrains.compose.resources.DrawableResource
 
 // ── clock preference ─────────────────────────────────────────────────────────
 
+internal val LocalIs24HourFormat = compositionLocalOf<Boolean?> { null }
+
 @Composable
-internal fun rememberIs24HourFormat(): Boolean = uk.co.adamkhattab.pcconnect.rememberIs24HourFormat()
+internal fun rememberIs24HourFormat(): Boolean =
+    LocalIs24HourFormat.current ?: uk.co.adamkhattab.pcconnect.rememberIs24HourFormat()
 
 // ── text ─────────────────────────────────────────────────────────────────────
 

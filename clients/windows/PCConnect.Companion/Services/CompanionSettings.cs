@@ -5,6 +5,15 @@ using PCConnect.Core.Domain;
 
 namespace PCConnect.Companion.Services;
 
+public sealed record PersistedSnoozeEntry(
+    string ReminderId,
+    string Body,
+    DateTimeOffset DueAt,
+    double DurationMinutes,
+    DateTimeOffset SnoozedAt,
+    DateTimeOffset SnoozedUntil,
+    string? BatchId = null);
+
 /// <summary>
 /// The settings a person changes in the app, kept beside the app rather than in
 /// its configuration file.
@@ -34,7 +43,6 @@ public sealed class CompanionSettings
 
     public event Action? Loaded;
     public event Action? TimeFormatChanged;
-    public event Action? RecurringFilterChanged;
 
     public CompanionSettings(ILogger<CompanionSettings> logger, string? customPath = null)
     {
@@ -119,18 +127,86 @@ public sealed class CompanionSettings
         }
     }
 
-    public bool HideRecurring
+    public int DefaultSnoozeMinutes
     {
-        get => _state.HideRecurring;
+        get => _state.DefaultSnoozeMinutes > 0 ? _state.DefaultSnoozeMinutes : 10;
         set
         {
-            if (_state.HideRecurring != value)
+            var normalized = value > 0 ? value : 10;
+            if (_state.DefaultSnoozeMinutes != normalized)
             {
-                _state = _state with { HideRecurring = value };
-                RecurringFilterChanged?.Invoke();
+                Update(_state with { DefaultSnoozeMinutes = normalized });
             }
         }
     }
+
+    public bool IsActivityOpen
+    {
+        get => _state.IsActivityOpen;
+        set
+        {
+            if (_state.IsActivityOpen != value)
+            {
+                Update(_state with { IsActivityOpen = value });
+            }
+        }
+    }
+
+    public string? SelectedOtherDeviceId
+    {
+        get => _state.SelectedOtherDeviceId;
+        set
+        {
+            if (!string.Equals(_state.SelectedOtherDeviceId, value, StringComparison.Ordinal))
+            {
+                Update(_state with { SelectedOtherDeviceId = value });
+            }
+        }
+    }
+
+    public string LastEmail
+    {
+        get => _state.LastEmail ?? string.Empty;
+        set
+        {
+            var normalized = value ?? string.Empty;
+            if (!string.Equals(_state.LastEmail, normalized, StringComparison.Ordinal))
+            {
+                Update(_state with { LastEmail = normalized });
+            }
+        }
+    }
+
+    public const int CurrentWindowPlacementVersion = 2;
+
+    public double? WindowLeft => _state.WindowLeft;
+
+    public double? WindowTop => _state.WindowTop;
+
+    public double? WindowWidth => _state.WindowWidth;
+
+    public double? WindowHeight => _state.WindowHeight;
+
+    public bool WindowMaximized => _state.WindowMaximized;
+
+    public int WindowPlacementVersion => _state.WindowPlacementVersion;
+
+    public void SaveWindowPlacement(
+        double? left,
+        double? top,
+        double? width,
+        double? height,
+        bool maximized,
+        int placementVersion = CurrentWindowPlacementVersion) =>
+        Update(_state with
+        {
+            WindowLeft = left,
+            WindowTop = top,
+            WindowWidth = width,
+            WindowHeight = height,
+            WindowMaximized = maximized,
+            WindowPlacementVersion = placementVersion,
+        });
 
     public bool HasCompletedFirstOpen
     {
@@ -148,6 +224,11 @@ public sealed class CompanionSettings
 
     public void SaveDismissedReminders(IEnumerable<string> value) =>
         Update(_state with { DismissedReminders = value.Distinct(StringComparer.OrdinalIgnoreCase).ToArray() });
+
+    public IReadOnlyList<PersistedSnoozeEntry> ActiveSnoozes => _state.ActiveSnoozes ?? Array.Empty<PersistedSnoozeEntry>();
+
+    public void SaveActiveSnoozes(IEnumerable<PersistedSnoozeEntry> value) =>
+        Update(_state with { ActiveSnoozes = value.ToArray() });
 
     public void Load()
     {
@@ -170,15 +251,13 @@ public sealed class CompanionSettings
                     DismissedReminders = (loaded.DismissedReminders ?? Array.Empty<string>())
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToArray(),
+                    ActiveSnoozes = loaded.ActiveSnoozes ?? Array.Empty<PersistedSnoozeEntry>(),
                     Use24HourClock = loaded.Use24HourClock,
-                    HideRecurring = false,
+                    DefaultSnoozeMinutes = loaded.DefaultSnoozeMinutes > 0 ? loaded.DefaultSnoozeMinutes : 10,
+                    IsActivityOpen = loaded.IsActivityOpen,
+                    LastEmail = loaded.LastEmail ?? string.Empty,
                     HasCompletedFirstOpen = loaded.HasCompletedFirstOpen || !string.IsNullOrWhiteSpace(loaded.ThisDeviceId),
                 };
-
-                if (loaded.HideRecurring)
-                {
-                    Persist(_state);
-                }
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -209,8 +288,7 @@ public sealed class CompanionSettings
         string json;
         try
         {
-            var persisted = state with { HideRecurring = false };
-            json = JsonSerializer.Serialize(persisted, Json);
+            json = JsonSerializer.Serialize(state, Json);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -263,6 +341,32 @@ public sealed class CompanionSettings
         }
     }
 
+    public void Flush()
+    {
+        string? pendingSnapshot;
+        Task activeTask;
+        lock (_persistGate)
+        {
+            pendingSnapshot = _pendingJson;
+            _pendingJson = null;
+            activeTask = _activeWriteTask;
+        }
+
+        try
+        {
+            activeTask.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (AggregateException)
+        {
+            // Errors are already logged by WriteJsonSnapshot.
+        }
+
+        if (pendingSnapshot is not null)
+        {
+            WriteJsonSnapshot(pendingSnapshot);
+        }
+    }
+
     private void WriteJsonSnapshot(string json)
     {
         try
@@ -290,10 +394,44 @@ public sealed class CompanionSettings
         a.PasswordRequiredCommandsNeedSync == b.PasswordRequiredCommandsNeedSync &&
         string.Equals(a.ThisDeviceId, b.ThisDeviceId, StringComparison.Ordinal) &&
         a.Use24HourClock == b.Use24HourClock &&
+        a.DefaultSnoozeMinutes == b.DefaultSnoozeMinutes &&
+        a.IsActivityOpen == b.IsActivityOpen &&
+        string.Equals(a.SelectedOtherDeviceId, b.SelectedOtherDeviceId, StringComparison.Ordinal) &&
+        string.Equals(a.LastEmail, b.LastEmail, StringComparison.Ordinal) &&
+        a.WindowLeft == b.WindowLeft &&
+        a.WindowTop == b.WindowTop &&
+        a.WindowWidth == b.WindowWidth &&
+        a.WindowHeight == b.WindowHeight &&
+        a.WindowMaximized == b.WindowMaximized &&
+        a.WindowPlacementVersion == b.WindowPlacementVersion &&
         a.HasCompletedFirstOpen == b.HasCompletedFirstOpen &&
         ArraysEqual(a.AllowedCommands, b.AllowedCommands, StringComparer.Ordinal) &&
         ArraysEqual(a.PasswordRequiredCommands, b.PasswordRequiredCommands, StringComparer.Ordinal) &&
-        ArraysEqual(a.DismissedReminders, b.DismissedReminders, StringComparer.OrdinalIgnoreCase);
+        ArraysEqual(a.DismissedReminders, b.DismissedReminders, StringComparer.OrdinalIgnoreCase) &&
+        SnoozeArraysEqual(a.ActiveSnoozes, b.ActiveSnoozes);
+
+    private static bool SnoozeArraysEqual(PersistedSnoozeEntry[]? a, PersistedSnoozeEntry[]? b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a is null || b is null || a.Length != b.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Length; i++)
+        {
+            if (a[i] != b[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool ArraysEqual(string[]? a, string[]? b, StringComparer comparer)
     {
@@ -340,9 +478,29 @@ public sealed class CompanionSettings
 
         public string[]? DismissedReminders { get; init; } = Array.Empty<string>();
 
+        public PersistedSnoozeEntry[]? ActiveSnoozes { get; init; } = Array.Empty<PersistedSnoozeEntry>();
+
         public bool Use24HourClock { get; init; } = true;
 
-        public bool HideRecurring { get; init; } = false;
+        public int DefaultSnoozeMinutes { get; init; } = 10;
+
+        public bool IsActivityOpen { get; init; } = false;
+
+        public string? SelectedOtherDeviceId { get; init; }
+
+        public string LastEmail { get; init; } = string.Empty;
+
+        public double? WindowLeft { get; init; }
+
+        public double? WindowTop { get; init; }
+
+        public double? WindowWidth { get; init; }
+
+        public double? WindowHeight { get; init; }
+
+        public bool WindowMaximized { get; init; } = false;
+
+        public int WindowPlacementVersion { get; init; } = 0;
 
         public bool HasCompletedFirstOpen { get; init; } = false;
     }

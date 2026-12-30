@@ -753,7 +753,8 @@ public sealed class ReminderCrudTests : IDisposable
             new ReminderOccurrenceResponse(2, "rem-hourly-gi", oneAmUtc, "completed", oneAmUtc, null, "gi"),
         ]);
 
-        // Select Yesterday on the calendar -> expands into 24 individual occurrence rows
+        // Select Yesterday on the calendar and show done occurrences -> expands into 24 individual occurrence rows
+        _vm.ShowCompletedReminders = true;
         _vm.BeginDaySelection(yesterday, extend: false, toggle: false);
         _vm.EndDaySelection();
 

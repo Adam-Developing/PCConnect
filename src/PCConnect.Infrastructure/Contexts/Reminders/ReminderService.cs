@@ -71,12 +71,14 @@ public sealed class ReminderService(
 
         // One query for the whole page. Asking per row is the N+1 that turns a
         // fifty-item list into fifty-one round trips.
-        var targets = await LoadTargetsAsync(connection, null, page.Select(r => r.Id).ToList(), ct);
+        var pageIds = page.Select(r => r.Id).ToList();
+        var targets = await LoadTargetsAsync(connection, null, pageIds, ct);
+        var gcalMeta = await LoadGoogleCalendarMetaAsync(connection, null, pageIds, ct);
 
         try
         {
             return new Page<ReminderResponse>(
-                page.Select(r => ToResponse(r, dek, targets.GetValueOrDefault(r.Id))).ToList(),
+                page.Select(r => ToResponse(r, dek, targets.GetValueOrDefault(r.Id), gcalMeta.GetValueOrDefault(r.Id))).ToList(),
                 hasMore ? Contexts.Commands.Cursor.Encode(page[^1].Id) : null);
         }
         finally
@@ -93,10 +95,11 @@ public sealed class ReminderService(
         var row = await LoadOwnedAsync(connection, null, caller.UserId, reminderId, ct);
         var dek = await TryLoadDataKeyAsync(connection, caller.UserId, ct);
         var targets = await LoadTargetsAsync(connection, null, [row.Id], ct);
+        var gcalMeta = await LoadGoogleCalendarMetaAsync(connection, null, [row.Id], ct);
 
         try
         {
-            return ToResponse(row, dek, targets.GetValueOrDefault(row.Id));
+            return ToResponse(row, dek, targets.GetValueOrDefault(row.Id), gcalMeta.GetValueOrDefault(row.Id));
         }
         finally
         {
@@ -252,7 +255,8 @@ public sealed class ReminderService(
                     await MaterialiseOccurrencesAsync(connection, tx, updated, ct);
                 }
 
-                return ToResponse(updated, dek, targetIds);
+                var gcalMeta = await LoadGoogleCalendarMetaAsync(connection, tx, [updated.Id], ct);
+                return ToResponse(updated, dek, targetIds, gcalMeta.GetValueOrDefault(updated.Id));
             }
             finally
             {
@@ -309,7 +313,14 @@ public sealed class ReminderService(
         if (claimed > 0)
         {
             await realtime.ReminderDueAsync(userPublicId,
-                new ReminderDueEvent(reminder.Id, reminder.Body, reminder.DueAt, reminder.DeviceIds), ct);
+                new ReminderDueEvent(
+                    reminder.Id,
+                    reminder.Body,
+                    reminder.DueAt,
+                    reminder.DeviceIds,
+                    reminder.Source,
+                    reminder.ExternalUrl,
+                    reminder.ColorHex), ct);
         }
     }
 
@@ -358,7 +369,8 @@ public sealed class ReminderService(
             try
             {
                 var targets = await LoadTargetsAsync(connection, tx, [updated.Id], ct);
-                return ToResponse(updated, dek, targets.GetValueOrDefault(updated.Id));
+                var gcalMeta = await LoadGoogleCalendarMetaAsync(connection, tx, [updated.Id], ct);
+                return ToResponse(updated, dek, targets.GetValueOrDefault(updated.Id), gcalMeta.GetValueOrDefault(updated.Id));
             }
             finally
             {
@@ -491,7 +503,8 @@ public sealed class ReminderService(
             try
             {
                 var targets = await LoadTargetsAsync(connection, tx, [updated.Id], ct);
-                return ("updated", (ReminderResponse?)ToResponse(updated, dek, targets.GetValueOrDefault(updated.Id)));
+                var gcalMeta = await LoadGoogleCalendarMetaAsync(connection, tx, [updated.Id], ct);
+                return ("updated", (ReminderResponse?)ToResponse(updated, dek, targets.GetValueOrDefault(updated.Id), gcalMeta.GetValueOrDefault(updated.Id)));
             }
             finally
             {
@@ -537,7 +550,8 @@ public sealed class ReminderService(
             try
             {
                 var targets = await LoadTargetsAsync(connection, tx, [restored.Id], ct);
-                return ToResponse(restored, dek, targets.GetValueOrDefault(restored.Id));
+                var gcalMeta = await LoadGoogleCalendarMetaAsync(connection, tx, [restored.Id], ct);
+                return ToResponse(restored, dek, targets.GetValueOrDefault(restored.Id), gcalMeta.GetValueOrDefault(restored.Id));
             }
             finally
             {
@@ -801,7 +815,8 @@ public sealed class ReminderService(
                     effectiveCustom ?? seriesBody);
 
                 var targets = await LoadTargetsAsync(connection, tx, [refreshedParent.Id], ct);
-                return (occurrenceResponse, ToResponse(refreshedParent, dek, targets.GetValueOrDefault(refreshedParent.Id)));
+                var gcalMeta = await LoadGoogleCalendarMetaAsync(connection, tx, [refreshedParent.Id], ct);
+                return (occurrenceResponse, ToResponse(refreshedParent, dek, targets.GetValueOrDefault(refreshedParent.Id), gcalMeta.GetValueOrDefault(refreshedParent.Id)));
             }
             finally
             {
@@ -911,7 +926,10 @@ public sealed class ReminderService(
         Guid UserPublicId,
         string Body,
         DateTimeOffset DueAt,
-        IReadOnlyList<string>? DeviceIds);
+        IReadOnlyList<string>? DeviceIds,
+        string? Source = null,
+        string? ExternalUrl = null,
+        string? ColorHex = null);
 
     /// <summary>
     /// Everything due in this tick, decrypted for delivery. Marked as notified in
@@ -975,8 +993,9 @@ public sealed class ReminderService(
             // key will not unwrap is looked up once per tick rather than once
             // per reminder.
             var keyCache = new Dictionary<long, byte[]?>();
-            var targets = await LoadTargetsAsync(connection, tx,
-                singles.Concat(occurrences).Select(r => r.ReminderId).Distinct().ToList(), ct);
+            var claimedIds = singles.Concat(occurrences).Select(r => r.ReminderId).Distinct().ToList();
+            var targets = await LoadTargetsAsync(connection, tx, claimedIds, ct);
+            var gcalMeta = await LoadGoogleCalendarMetaAsync(connection, tx, claimedIds, ct);
 
             foreach (var row in singles.Concat(occurrences))
             {
@@ -995,9 +1014,16 @@ public sealed class ReminderService(
                     keyCache[row.UserId] = dek;
                 }
 
-                results.Add(new DueReminder(row.PublicId, row.UserPublicId,
-                    DecryptBodyOrPlaceholder(dek, row.BodyCiphertext, row.UserId, row.PublicId), row.DueAtUtc,
-                    targets.GetValueOrDefault(row.ReminderId)));
+                var meta = gcalMeta.GetValueOrDefault(row.ReminderId);
+                results.Add(new DueReminder(
+                    row.PublicId,
+                    row.UserPublicId,
+                    DecryptBodyOrPlaceholder(dek, row.BodyCiphertext, row.UserId, row.PublicId),
+                    row.DueAtUtc,
+                    targets.GetValueOrDefault(row.ReminderId),
+                    meta is not null ? "google_calendar" : null,
+                    meta?.EventHtmlLink,
+                    meta is not null ? (meta.EventColor ?? "#4285F4") : null));
             }
 
             foreach (var key in keyCache.Values)
@@ -1038,7 +1064,7 @@ public sealed class ReminderService(
         }, ct);
     }
 
-    private async Task<int> MaterialiseOccurrencesAsync(
+    internal async Task<int> MaterialiseOccurrencesAsync(
         NpgsqlConnection connection, NpgsqlTransaction tx, ReminderRow row, CancellationToken ct)
     {
         if (row.Rrule is null)
@@ -1335,8 +1361,37 @@ public sealed class ReminderService(
         }
     }
 
+    internal sealed record GoogleSyncMetaRow
+    {
+        public long ReminderId { get; init; }
+        public string? EventHtmlLink { get; init; }
+        public string? EventColor { get; init; }
+    }
+
+    private static async Task<IReadOnlyDictionary<long, GoogleSyncMetaRow>> LoadGoogleCalendarMetaAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? tx, IReadOnlyList<long> reminderIds, CancellationToken ct)
+    {
+        if (reminderIds.Count == 0)
+        {
+            return new Dictionary<long, GoogleSyncMetaRow>();
+        }
+
+        var rows = await connection.QueryAsync<GoogleSyncMetaRow>(new CommandDefinition("""
+            SELECT reminder_id AS ReminderId,
+                   event_html_link AS EventHtmlLink,
+                   event_color AS EventColor
+              FROM google_calendar_synced_events
+             WHERE reminder_id = ANY(@Ids)
+            """, new { Ids = reminderIds.ToArray() }, tx, cancellationToken: ct));
+
+        return rows.ToDictionary(static r => r.ReminderId);
+    }
+
     private ReminderResponse ToResponse(
-        ReminderRow row, byte[]? dek, IReadOnlyList<string>? targetIds = null)
+        ReminderRow row,
+        byte[]? dek,
+        IReadOnlyList<string>? targetIds = null,
+        GoogleSyncMetaRow? gcalMeta = null)
     {
         var body = DecryptBodyOrPlaceholder(dek, row.BodyCiphertext, row.UserId, row.PublicId);
 
@@ -1352,7 +1407,10 @@ public sealed class ReminderService(
             row.CompletedAt,
             row.CreatedAt,
             row.UpdatedAt,
-            targetIds);
+            targetIds,
+            gcalMeta is not null ? "google_calendar" : null,
+            gcalMeta?.EventHtmlLink,
+            gcalMeta is not null ? (gcalMeta.EventColor ?? "#4285F4") : null);
     }
 
     private static void ZeroKey(byte[]? dek)

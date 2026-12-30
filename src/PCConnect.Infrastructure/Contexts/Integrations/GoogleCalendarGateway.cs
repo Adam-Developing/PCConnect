@@ -18,7 +18,8 @@ public sealed record GoogleCalendarListItemDto(
     string Id,
     string Summary,
     string? TimeZone,
-    bool IsPrimary);
+    bool IsPrimary,
+    string? BackgroundColor = null);
 
 public sealed record GoogleEventReminderDto(
     string Method,
@@ -34,11 +35,19 @@ public sealed record GoogleCalendarEventDto(
     string? StartTimeZone,
     bool UseDefaultReminders,
     IReadOnlyList<GoogleEventReminderDto> ReminderOverrides,
-    string? SelfResponseStatus);
+    string? SelfResponseStatus,
+    string? HtmlLink = null,
+    string? ColorId = null,
+    string? RecurringEventId = null,
+    string? OriginalStartDateTime = null,
+    string? OriginalStartDate = null,
+    string? OriginalStartTimeZone = null,
+    IReadOnlyList<string>? Recurrence = null);
 
 public sealed record GoogleCalendarEventsPageDto(
     IReadOnlyList<GoogleEventReminderDto> DefaultReminders,
-    IReadOnlyList<GoogleCalendarEventDto> Events);
+    IReadOnlyList<GoogleCalendarEventDto> Events,
+    IReadOnlyDictionary<string, GoogleCalendarEventDto>? RecurringMasters = null);
 
 public sealed class GoogleTokenRevokedException(string message) : Exception(message);
 
@@ -63,6 +72,12 @@ public interface IGoogleCalendarGateway
         DateTimeOffset timeMinUtc,
         DateTimeOffset timeMaxUtc,
         CancellationToken ct = default);
+
+    Task<GoogleCalendarEventDto?> GetEventAsync(
+        string accessToken,
+        string calendarId,
+        string eventId,
+        CancellationToken ct = default);
 }
 
 public sealed class GoogleCalendarHttpGateway(
@@ -75,6 +90,7 @@ public sealed class GoogleCalendarHttpGateway(
     private const string UserInfoEndpoint = "https://www.googleapis.com/oauth2/v2/userinfo";
     private const string CalendarListEndpoint = "https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&maxResults=250";
     private const int MaxEventPages = 4;
+    private const int MaxMasterLookups = 25;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -251,7 +267,8 @@ public sealed class GoogleCalendarHttpGateway(
                     ? (string.IsNullOrWhiteSpace(c.Summary) ? c.Id! : c.Summary!)
                     : c.SummaryOverride!,
                 string.IsNullOrWhiteSpace(c.TimeZone) ? null : c.TimeZone,
-                c.Primary == true))
+                c.Primary == true,
+                string.IsNullOrWhiteSpace(c.BackgroundColor) ? null : c.BackgroundColor))
             .ToList();
     }
 
@@ -330,17 +347,7 @@ public sealed class GoogleCalendarHttpGateway(
                         .Select(static r => new GoogleEventReminderDto(r.Method!, r.Minutes))
                         .ToList() ?? [];
 
-                    allEvents.Add(new GoogleCalendarEventDto(
-                        item.Id,
-                        item.Etag,
-                        item.Status ?? "confirmed",
-                        item.Summary,
-                        item.Start?.DateTime,
-                        item.Start?.Date,
-                        item.Start?.TimeZone,
-                        item.Reminders?.UseDefault ?? true,
-                        overrides,
-                        selfStatus));
+                    allEvents.Add(MapEventWire(item));
                 }
             }
 
@@ -352,7 +359,119 @@ public sealed class GoogleCalendarHttpGateway(
             pageToken = payload.NextPageToken;
         }
 
-        return new GoogleCalendarEventsPageDto(defaultReminders, allEvents);
+        IReadOnlyDictionary<string, GoogleCalendarEventDto>? recurringMasters = null;
+        var masterIds = allEvents
+            .Select(static e => e.RecurringEventId)
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .Select(static id => id!)
+            .Distinct(StringComparer.Ordinal)
+            .Take(MaxMasterLookups)
+            .ToList();
+
+        if (masterIds.Count > 0)
+        {
+            var masters = new System.Collections.Concurrent.ConcurrentDictionary<string, GoogleCalendarEventDto>(StringComparer.Ordinal);
+            using var gate = new SemaphoreSlim(4, 4);
+            var tasks = masterIds.Select(async masterId =>
+            {
+                await gate.WaitAsync(ct);
+                try
+                {
+                    var master = await GetEventAsync(accessToken, calendarId, masterId, ct);
+                    if (master is not null)
+                    {
+                        masters[masterId] = master;
+                    }
+                }
+                catch (GoogleTokenRevokedException)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Could not fetch recurring Google Calendar master event {EventId}", masterId);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            });
+
+            await Task.WhenAll(tasks);
+            if (!masters.IsEmpty)
+            {
+                recurringMasters = masters;
+            }
+        }
+
+        return new GoogleCalendarEventsPageDto(defaultReminders, allEvents, recurringMasters);
+    }
+
+    public async Task<GoogleCalendarEventDto?> GetEventAsync(
+        string accessToken,
+        string calendarId,
+        string eventId,
+        CancellationToken ct = default)
+    {
+        var url =
+            $"https://www.googleapis.com/calendar/v3/calendars/{Uri.EscapeDataString(calendarId)}" +
+            $"/events/{Uri.EscapeDataString(eventId)}";
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+
+        using var response = await http.SendAsync(request, ct);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            throw new GoogleTokenRevokedException("Google Calendar access token was rejected.");
+        }
+
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            return null;
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            logger.LogWarning(
+                "Google event fetch failed with HTTP {Status}",
+                (int)response.StatusCode);
+            throw new AppException(
+                ErrorCodes.GoogleCalendarUpstreamFailed,
+                "Could not fetch event details from Google Calendar right now.",
+                HttpStatusCode.BadGateway);
+        }
+
+        var item = await response.Content.ReadFromJsonAsync<EventWire>(JsonOptions, ct);
+        return item is null || string.IsNullOrWhiteSpace(item.Id) ? null : MapEventWire(item);
+    }
+
+    private static GoogleCalendarEventDto MapEventWire(EventWire item)
+    {
+        var selfStatus = item.Attendees?.FirstOrDefault(static a => a.Self == true)?.ResponseStatus;
+        var overrides = item.Reminders?.Overrides?
+            .Where(static r => r.Method is not null)
+            .Select(static r => new GoogleEventReminderDto(r.Method!, r.Minutes))
+            .ToList() ?? [];
+
+        return new GoogleCalendarEventDto(
+            item.Id!,
+            item.Etag,
+            item.Status ?? "confirmed",
+            item.Summary,
+            item.Start?.DateTime,
+            item.Start?.Date,
+            item.Start?.TimeZone,
+            item.Reminders?.UseDefault ?? true,
+            overrides,
+            selfStatus,
+            item.HtmlLink,
+            item.ColorId,
+            item.RecurringEventId,
+            item.OriginalStartTime?.DateTime,
+            item.OriginalStartTime?.Date,
+            item.OriginalStartTime?.TimeZone,
+            item.Recurrence);
     }
 
     private sealed class TokenWireResponse
@@ -395,6 +514,9 @@ public sealed class GoogleCalendarHttpGateway(
 
         [JsonPropertyName("primary")]
         public bool? Primary { get; init; }
+
+        [JsonPropertyName("backgroundColor")]
+        public string? BackgroundColor { get; init; }
     }
 
     private sealed class EventsListWireResponse
@@ -431,6 +553,21 @@ public sealed class GoogleCalendarHttpGateway(
 
         [JsonPropertyName("attendees")]
         public List<AttendeeWire>? Attendees { get; init; }
+
+        [JsonPropertyName("htmlLink")]
+        public string? HtmlLink { get; init; }
+
+        [JsonPropertyName("colorId")]
+        public string? ColorId { get; init; }
+
+        [JsonPropertyName("recurringEventId")]
+        public string? RecurringEventId { get; init; }
+
+        [JsonPropertyName("originalStartTime")]
+        public EventTimeWire? OriginalStartTime { get; init; }
+
+        [JsonPropertyName("recurrence")]
+        public List<string>? Recurrence { get; init; }
     }
 
     private sealed class EventTimeWire

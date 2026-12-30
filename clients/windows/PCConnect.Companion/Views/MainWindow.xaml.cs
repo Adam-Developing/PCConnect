@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -16,6 +17,28 @@ public partial class MainWindow : Window
     private CompanionPage _lastPage = CompanionPage.ThisPc;
     private CalendarViewMode _lastCalendarViewMode = CalendarViewMode.Days;
     private DateOnly? _lastViewMonth;
+    private PCConnect.Companion.Services.CompanionSettings? _settings;
+    private ShellViewModel? _subscribedShell;
+    private RemindersScrollAnchorSnapshot? _pendingScrollAnchor;
+    private bool _isAdjustingRemindersScroll;
+    private readonly Dictionary<ScrollViewer, SmoothScrollState> _smoothScrollStates = [];
+    private bool _isSmoothScrollHooked;
+    private long _lastRenderTimestamp;
+
+    private sealed class SmoothScrollState
+    {
+        public double CurrentOffset { get; set; }
+        public double TargetOffset { get; set; }
+        public double LastAppliedOffset { get; set; }
+    }
+
+    private sealed record RemindersScrollAnchorSnapshot(
+        bool HadNoRows,
+        bool WasOffsetZero,
+        string? PrimaryKey,
+        double PrimaryViewportY,
+        string? FallbackKey,
+        double FallbackViewportY);
 
     public MainWindow()
     {
@@ -23,27 +46,55 @@ public partial class MainWindow : Window
 
         DataContextChanged += (_, _) =>
         {
+            if (_subscribedShell is not null)
+            {
+                _subscribedShell.Reminders.BeforeRowsChanged -= OnBeforeRemindersRowsChanged;
+                _subscribedShell.Reminders.AfterRowsChanged -= OnAfterRemindersRowsChanged;
+                _subscribedShell.EventDetailOpenRequested -= OpenEventDetailModal;
+                _subscribedShell.EventDetailCloseRequested -= CloseEventDetailModal;
+                _subscribedShell.PropertyChanged -= OnShellPropertyChanged;
+                _subscribedShell.Reminders.PropertyChanged -= OnRemindersPropertyChanged;
+                _subscribedShell.Devices.PropertyChanged -= OnDevicesPropertyChanged;
+                _subscribedShell = null;
+            }
+
             if (DataContext is ShellViewModel shell)
             {
+                _subscribedShell = shell;
                 // The step-up prompt is a window, so the view owns it; the view
                 // model only knows that something must confirm (ADR-0011).
                 shell.Devices.RequestStepUpPassword = RequestStepUpPasswordAsync;
                 shell.Reminders.RequestReopenChoice = RequestReopenChoiceAsync;
-                shell.Reminders.RowsReset += () => RemindersScrollViewer.ScrollToTop();
+                shell.Reminders.BeforeRowsChanged += OnBeforeRemindersRowsChanged;
+                shell.Reminders.AfterRowsChanged += OnAfterRemindersRowsChanged;
                 shell.EventDetailOpenRequested += OpenEventDetailModal;
                 shell.EventDetailCloseRequested += CloseEventDetailModal;
 
                 shell.PropertyChanged += OnShellPropertyChanged;
                 shell.Reminders.PropertyChanged += OnRemindersPropertyChanged;
+                shell.Devices.PropertyChanged += OnDevicesPropertyChanged;
                 _lastPage = shell.Page;
                 _lastCalendarViewMode = shell.Reminders.ViewMode;
                 _lastViewMonth = shell.Reminders.ViewMonth;
+
+                if (shell.Devices.IsLogOpen)
+                {
+                    OpenDeviceActivityModal();
+                }
             }
         };
 
         Loaded += (_, _) =>
         {
             if (DataContext is ShellViewModel shell)
+            {
+                UpdateNavPill(shell.Page, animate: false);
+            }
+        };
+
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible && DataContext is ShellViewModel shell)
             {
                 UpdateNavPill(shell.Page, animate: false);
             }
@@ -80,9 +131,9 @@ public partial class MainWindow : Window
                 {
                     remindersShell.Reminders.ClearSearchCommand.Execute(null);
                 }
-                else if (remindersShell.Reminders.HasCheckedRows)
+                else if (remindersShell.Reminders.IsSelectionMode || remindersShell.Reminders.HasCheckedRows)
                 {
-                    remindersShell.Reminders.ClearCheckedRowsCommand.Execute(null);
+                    remindersShell.Reminders.ExitSelectionModeCommand.Execute(null);
                 }
                 else
                 {
@@ -525,15 +576,269 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnDevicesPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(DevicesViewModel.IsLogOpen) && DataContext is ShellViewModel shell)
+        {
+            if (shell.Devices.IsLogOpen)
+            {
+                OpenDeviceActivityModal();
+            }
+            else
+            {
+                CloseDeviceActivityModal();
+            }
+        }
+    }
+
+    private void OnBeforeRemindersRowsChanged(RowsChangeKind kind)
+    {
+        if (DataContext is not ShellViewModel shell || RemindersScrollViewer is null || NonRecurringItemsControl is null || RecurringItemsControl is null)
+        {
+            _pendingScrollAnchor = null;
+            return;
+        }
+
+        if (kind == RowsChangeKind.ResetToTop)
+        {
+            _pendingScrollAnchor = null;
+            return;
+        }
+
+        var (primaryKey, primaryY) = CaptureTopVisibleRowAnchor(RemindersScrollViewer, NonRecurringItemsControl, RecurringItemsControl);
+        var (fallbackKey, fallbackY) = CaptureFallbackActiveRowAnchor(RemindersScrollViewer, NonRecurringItemsControl, RecurringItemsControl);
+
+        _pendingScrollAnchor = new RemindersScrollAnchorSnapshot(
+            HadNoRows: shell.Reminders.NoRows,
+            WasOffsetZero: RemindersScrollViewer.VerticalOffset <= 1.0,
+            PrimaryKey: primaryKey,
+            PrimaryViewportY: primaryY,
+            FallbackKey: fallbackKey,
+            FallbackViewportY: fallbackY);
+    }
+
+    private void OnAfterRemindersRowsChanged(RowsChangeKind kind)
+    {
+        if (RemindersScrollViewer is null || NonRecurringItemsControl is null || RecurringItemsControl is null)
+        {
+            _pendingScrollAnchor = null;
+            return;
+        }
+
+        var snapshot = _pendingScrollAnchor;
+        _pendingScrollAnchor = null;
+
+        _isAdjustingRemindersScroll = true;
+        try
+        {
+            if (kind == RowsChangeKind.ResetToTop)
+            {
+                CancelSmoothScroll(RemindersScrollViewer);
+                RemindersScrollViewer.ScrollToTop();
+                return;
+            }
+
+            RemindersScrollViewer.UpdateLayout();
+
+            var restored = false;
+            double appliedDelta = 0.0;
+
+            if (snapshot is not null)
+            {
+                if (snapshot.PrimaryKey is not null)
+                {
+                    restored = TryRestoreRowAnchor(
+                        RemindersScrollViewer,
+                        snapshot.PrimaryKey,
+                        snapshot.PrimaryViewportY,
+                        out appliedDelta,
+                        NonRecurringItemsControl,
+                        RecurringItemsControl);
+                }
+
+                if (!restored && snapshot.FallbackKey is not null)
+                {
+                    restored = TryRestoreRowAnchor(
+                        RemindersScrollViewer,
+                        snapshot.FallbackKey,
+                        snapshot.FallbackViewportY,
+                        out appliedDelta,
+                        NonRecurringItemsControl,
+                        RecurringItemsControl);
+                }
+            }
+
+            if (restored)
+            {
+                ShiftSmoothScrollOffset(RemindersScrollViewer, appliedDelta);
+                return;
+            }
+
+            if (kind == RowsChangeKind.ToggleCompleted && DataContext is ShellViewModel shell)
+            {
+                CancelSmoothScroll(RemindersScrollViewer);
+                if (shell.Reminders.ShowCompletedReminders && snapshot is { HadNoRows: true })
+                {
+                    RemindersScrollViewer.ScrollToVerticalOffset(RemindersScrollViewer.ScrollableHeight);
+                }
+                else if (!shell.Reminders.ShowCompletedReminders)
+                {
+                    RemindersScrollViewer.ScrollToTop();
+                }
+            }
+        }
+        finally
+        {
+            _isAdjustingRemindersScroll = false;
+        }
+    }
+
+    internal static (string? Key, double ViewportY) CaptureTopVisibleRowAnchor(ScrollViewer scrollViewer, params ItemsControl[] lists)
+    {
+        foreach (var list in lists)
+        {
+            for (var i = 0; i < list.Items.Count; i++)
+            {
+                if (list.Items[i] is not ReminderRow row)
+                {
+                    continue;
+                }
+
+                if (list.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container || !container.IsVisible)
+                {
+                    continue;
+                }
+
+                var topY = container.TranslatePoint(new Point(0, 0), scrollViewer).Y;
+                var bottomY = topY + container.ActualHeight;
+                if (bottomY > 2.0)
+                {
+                    return (row.SelectionKey, topY);
+                }
+            }
+        }
+
+        return (null, 0.0);
+    }
+
+    private static (string? Key, double ViewportY) CaptureFallbackActiveRowAnchor(ScrollViewer scrollViewer, params ItemsControl[] lists)
+    {
+        foreach (var list in lists)
+        {
+            for (var i = 0; i < list.Items.Count; i++)
+            {
+                if (list.Items[i] is not ReminderRow row)
+                {
+                    continue;
+                }
+
+                if (row.IsPast && row.IsCompleted && !row.IsSnoozed && !row.IsRecurring)
+                {
+                    continue;
+                }
+
+                if (list.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container || !container.IsVisible)
+                {
+                    continue;
+                }
+
+                var topY = container.TranslatePoint(new Point(0, 0), scrollViewer).Y;
+                var bottomY = topY + container.ActualHeight;
+                if (bottomY > 2.0)
+                {
+                    return (row.SelectionKey, topY);
+                }
+            }
+        }
+
+        return (null, 0.0);
+    }
+
+    internal static double ComputeCompensatedScrollOffset(
+        double currentVerticalOffset,
+        double scrollableHeight,
+        double previousViewportY,
+        double currentViewportY)
+    {
+        var delta = currentViewportY - previousViewportY;
+        return Math.Clamp(currentVerticalOffset + delta, 0.0, Math.Max(0.0, scrollableHeight));
+    }
+
+    internal static bool TryRestoreRowAnchor(
+        ScrollViewer scrollViewer,
+        string? key,
+        double targetViewportY,
+        out double appliedDelta,
+        params ItemsControl[] lists)
+    {
+        appliedDelta = 0.0;
+        if (string.IsNullOrEmpty(key))
+        {
+            return false;
+        }
+
+        foreach (var list in lists)
+        {
+            for (var i = 0; i < list.Items.Count; i++)
+            {
+                if (list.Items[i] is not ReminderRow row || !string.Equals(row.SelectionKey, key, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (list.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement container)
+                {
+                    return false;
+                }
+
+                var currentY = container.TranslatePoint(new Point(0, 0), scrollViewer).Y;
+                var prevOffset = scrollViewer.VerticalOffset;
+                var nextOffset = ComputeCompensatedScrollOffset(prevOffset, scrollViewer.ScrollableHeight, targetViewportY, currentY);
+                scrollViewer.ScrollToVerticalOffset(nextOffset);
+                scrollViewer.UpdateLayout();
+                appliedDelta = scrollViewer.VerticalOffset - prevOffset;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void OnRemindersScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (_isAdjustingRemindersScroll || DataContext is not ShellViewModel shell)
+        {
+            return;
+        }
+
         var scrollable = e.ExtentHeight - e.ViewportHeight;
         if (e.VerticalOffset > 0 && scrollable > 0 && e.VerticalOffset >= scrollable - 80)
         {
-            if (DataContext is ShellViewModel shell && shell.Reminders.HasMoreRows)
+            if (shell.Reminders.HasMoreRows)
             {
                 shell.Reminders.LoadMoreRowsCommand.Execute(null);
             }
+        }
+        else if (e.VerticalChange < -0.5 && e.VerticalOffset <= 120 && shell.Reminders.HasMorePastRows)
+        {
+            shell.Reminders.LoadMorePastRowsCommand.Execute(null);
+        }
+    }
+
+    private void OnReminderRowBodyClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ReminderRow row } &&
+            DataContext is ShellViewModel shell)
+        {
+            if (shell.Reminders.IsSelectionMode || shell.Reminders.HasCheckedRows)
+            {
+                shell.Reminders.ToggleRowSelection(row, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+            }
+            else if (shell.ShowEventDetailCommand.CanExecute(row))
+            {
+                shell.ShowEventDetailCommand.Execute(row);
+            }
+            e.Handled = true;
         }
     }
 
@@ -636,13 +941,24 @@ public partial class MainWindow : Window
         return Task.FromResult(confirmed ? dialog.EnteredPassword : null);
     }
 
+    internal bool IsApplicationExiting { get; set; }
+
     private Task<ReopenChoice> RequestReopenChoiceAsync(ReminderRow row)
     {
         var tcs = new TaskCompletionSource<ReopenChoice>();
+        var menu = BuildReopenContextMenu(tcs, TryFindResource, this);
+        menu.IsOpen = true;
+        return tcs.Task;
+    }
 
+    internal static ContextMenu BuildReopenContextMenu(
+        TaskCompletionSource<ReopenChoice> tcs,
+        Func<object, object?>? tryFindResource = null,
+        UIElement? placementTarget = null)
+    {
         var menu = new ContextMenu
         {
-            PlacementTarget = this,
+            PlacementTarget = placementTarget,
             Placement = PlacementMode.MousePoint,
             StaysOpen = false
         };
@@ -654,8 +970,8 @@ public partial class MainWindow : Window
             ToolTip = "Set reminder for today so it will alert on screen",
             Icon = new Path
             {
-                Data = TryFindResource("Icon.Refresh") as Geometry,
-                Fill = TryFindResource("Primary") as Brush ?? Brushes.DodgerBlue,
+                Data = tryFindResource?.Invoke("Icon.Refresh") as Geometry,
+                Fill = tryFindResource?.Invoke("Primary") as Brush ?? Brushes.DodgerBlue,
                 Width = 14,
                 Height = 14,
                 Stretch = Stretch.Uniform
@@ -665,12 +981,12 @@ public partial class MainWindow : Window
 
         var overdueItem = new MenuItem
         {
-            Header = "Reopen as overdue",
-            ToolTip = "Reopen reminder with its original due date and time",
+            Header = "Mark as incomplete",
+            ToolTip = "Mark reminder as incomplete with its original due date and time",
             Icon = new Path
             {
-                Data = (TryFindResource("Icon.Schedule") ?? TryFindResource("Icon.Clock")) as Geometry,
-                Fill = TryFindResource("InkSoft") as Brush ?? Brushes.Gray,
+                Data = (tryFindResource?.Invoke("Icon.Schedule") ?? tryFindResource?.Invoke("Icon.Clock")) as Geometry,
+                Fill = tryFindResource?.Invoke("InkSoft") as Brush ?? Brushes.Gray,
                 Width = 14,
                 Height = 14,
                 Stretch = Stretch.Uniform
@@ -686,9 +1002,7 @@ public partial class MainWindow : Window
             tcs.TrySetResult(ReopenChoice.Cancel);
         };
 
-        menu.IsOpen = true;
-
-        return tcs.Task;
+        return menu;
     }
 
     private void StatusBanner_MouseEnter(object sender, MouseEventArgs e)
@@ -787,36 +1101,60 @@ public partial class MainWindow : Window
     }
 
     private int _eventDetailAnimationVersion;
+    private int _deviceActivityAnimationVersion;
 
     private void OpenEventDetailModal()
     {
         var version = ++_eventDetailAnimationVersion;
         EventDetailOverlay.Visibility = Visibility.Visible;
 
-        var backdropFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180))
+        var backdropFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         EventDetailBackdrop.BeginAnimation(OpacityProperty, backdropFade);
 
-        var cardFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180))
+        var cardFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
-        var cardScaleX = new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(200))
+        var cardScaleX = new DoubleAnimation(0.88, 1.0, TimeSpan.FromMilliseconds(220))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
-        var cardScaleY = new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(200))
+        var cardScaleY = new DoubleAnimation(0.88, 1.0, TimeSpan.FromMilliseconds(220))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
-        var cardTranslate = new DoubleAnimation(10.0, 0.0, TimeSpan.FromMilliseconds(200))
+        var cardTranslate = new DoubleAnimation(16.0, 0.0, TimeSpan.FromMilliseconds(220))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
 
-        cardFade.Completed += (_, _) =>
+        void AnimateStaggeredSection(FrameworkElement? section, TranslateTransform? transform, double delayMs)
+        {
+            if (section is null || transform is null) return;
+            var begin = TimeSpan.FromMilliseconds(delayMs);
+            var sFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180))
+            {
+                BeginTime = begin,
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            var sSlide = new DoubleAnimation(8.0, 0.0, TimeSpan.FromMilliseconds(200))
+            {
+                BeginTime = begin,
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            section.BeginAnimation(OpacityProperty, sFade);
+            transform.BeginAnimation(TranslateTransform.YProperty, sSlide);
+        }
+
+        AnimateStaggeredSection(EventDetailBodySection, EventDetailBodyTranslate, 30);
+        AnimateStaggeredSection(EventDetailTilesSection, EventDetailTilesTranslate, 65);
+        AnimateStaggeredSection(OccurrencesSectionPanel, OccurrencesSectionTranslate, 100);
+        AnimateStaggeredSection(EventDetailFooterPanel, EventDetailFooterTranslate, 115);
+
+        cardTranslate.Completed += (_, _) =>
         {
             if (version == _eventDetailAnimationVersion)
             {
@@ -825,6 +1163,15 @@ public partial class MainWindow : Window
                 EventDetailScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 EventDetailScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
                 EventDetailTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+
+                EventDetailBodySection?.BeginAnimation(OpacityProperty, null);
+                EventDetailBodyTranslate?.BeginAnimation(TranslateTransform.YProperty, null);
+                EventDetailTilesSection?.BeginAnimation(OpacityProperty, null);
+                EventDetailTilesTranslate?.BeginAnimation(TranslateTransform.YProperty, null);
+                OccurrencesSectionPanel?.BeginAnimation(OpacityProperty, null);
+                OccurrencesSectionTranslate?.BeginAnimation(TranslateTransform.YProperty, null);
+                EventDetailFooterPanel?.BeginAnimation(OpacityProperty, null);
+                EventDetailFooterTranslate?.BeginAnimation(TranslateTransform.YProperty, null);
 
                 EventDetailCardContainer.Opacity = 1.0;
                 EventDetailScale.ScaleX = 1.0;
@@ -902,6 +1249,112 @@ public partial class MainWindow : Window
         CloseEventDetailModal();
     }
 
+    private void OpenDeviceActivityModal()
+    {
+        var version = ++_deviceActivityAnimationVersion;
+        DeviceActivityModalOverlay.Visibility = Visibility.Visible;
+
+        var backdropFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        DeviceActivityBackdrop.BeginAnimation(OpacityProperty, backdropFade);
+
+        var cardFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var cardScaleX = new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(200))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var cardScaleY = new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(200))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var cardTranslate = new DoubleAnimation(12.0, 0.0, TimeSpan.FromMilliseconds(200))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+
+        cardFade.Completed += (_, _) =>
+        {
+            if (version == _deviceActivityAnimationVersion)
+            {
+                DeviceActivityCardContainer.BeginAnimation(OpacityProperty, null);
+                DeviceActivityScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                DeviceActivityScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                DeviceActivityTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+
+                DeviceActivityCardContainer.Opacity = 1.0;
+                DeviceActivityScale.ScaleX = 1.0;
+                DeviceActivityScale.ScaleY = 1.0;
+                DeviceActivityTranslate.Y = 0.0;
+            }
+        };
+
+        DeviceActivityCardContainer.BeginAnimation(OpacityProperty, cardFade);
+        DeviceActivityScale.BeginAnimation(ScaleTransform.ScaleXProperty, cardScaleX);
+        DeviceActivityScale.BeginAnimation(ScaleTransform.ScaleYProperty, cardScaleY);
+        DeviceActivityTranslate.BeginAnimation(TranslateTransform.YProperty, cardTranslate);
+    }
+
+    private void CloseDeviceActivityModal()
+    {
+        if (DeviceActivityModalOverlay.Visibility != Visibility.Visible) return;
+        var version = ++_deviceActivityAnimationVersion;
+
+        var backdropFade = new DoubleAnimation(DeviceActivityBackdrop.Opacity, 0.0, TimeSpan.FromMilliseconds(150))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        DeviceActivityBackdrop.BeginAnimation(OpacityProperty, backdropFade);
+
+        var cardFade = new DoubleAnimation(DeviceActivityCardContainer.Opacity, 0.0, TimeSpan.FromMilliseconds(150))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        var cardScaleX = new DoubleAnimation(DeviceActivityScale.ScaleX, 0.95, TimeSpan.FromMilliseconds(150))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        var cardScaleY = new DoubleAnimation(DeviceActivityScale.ScaleY, 0.95, TimeSpan.FromMilliseconds(150))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+        var cardTranslate = new DoubleAnimation(DeviceActivityTranslate.Y, 8.0, TimeSpan.FromMilliseconds(150))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+        };
+
+        cardFade.Completed += (_, _) =>
+        {
+            if (version == _deviceActivityAnimationVersion)
+            {
+                DeviceActivityModalOverlay.Visibility = Visibility.Collapsed;
+                DeviceActivityBackdrop.Opacity = 0.0;
+                DeviceActivityCardContainer.Opacity = 1.0;
+                DeviceActivityScale.ScaleX = 0.92;
+                DeviceActivityScale.ScaleY = 0.92;
+                DeviceActivityTranslate.Y = 12.0;
+            }
+        };
+
+        DeviceActivityCardContainer.BeginAnimation(OpacityProperty, cardFade);
+        DeviceActivityScale.BeginAnimation(ScaleTransform.ScaleXProperty, cardScaleX);
+        DeviceActivityScale.BeginAnimation(ScaleTransform.ScaleYProperty, cardScaleY);
+        DeviceActivityTranslate.BeginAnimation(TranslateTransform.YProperty, cardTranslate);
+    }
+
+    private void OnDeviceActivityBackdropMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (DataContext is ShellViewModel shell)
+        {
+            shell.Devices.CloseLogCommand.Execute(null);
+        }
+        e.Handled = true;
+    }
+
     private void OnWindowPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (DataContext is ShellViewModel { IsAccountMenuOpen: true } shellMenu)
@@ -920,8 +1373,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Preserve wheel-to-spin-time on Hour/Minute inputs and wheel-to-switch-month on Calendar
+        // Preserve wheel-to-spin-time/date on Hour/Minute/Date inputs and wheel-to-switch-month on Calendar
         if (FindVisualAncestor<TimePickerBox>(origin) is not null ||
+            FindVisualAncestor<DatePickerBox>(origin) is not null ||
+            FindVisualAncestor<ColourPickerButton>(origin) is not null ||
             IsElementOrChildOf(origin, CalendarColumnPanel))
         {
             return;
@@ -970,14 +1425,26 @@ public partial class MainWindow : Window
 
     private bool TryScrollViewerInDirection(ScrollViewer sv, int delta, ref bool passedScrollableAtBoundary)
     {
-        // Trigger lazy-load pagination when wheeling down at the bottom of Reminders list
-        if (sv == RemindersScrollViewer &&
-            delta < 0 &&
-            sv.VerticalOffset >= sv.ScrollableHeight - 80 &&
-            DataContext is ShellViewModel { Reminders.HasMoreRows: true } shell)
+        var effectiveOffset = _smoothScrollStates.TryGetValue(sv, out var existingState)
+            ? existingState.TargetOffset
+            : sv.VerticalOffset;
+
+        // Trigger lazy-load pagination when wheeling near either end of Reminders list
+        if (sv == RemindersScrollViewer && DataContext is ShellViewModel shell)
         {
-            shell.Reminders.LoadMoreRowsCommand.Execute(null);
-            sv.UpdateLayout();
+            if (delta < 0 && effectiveOffset >= sv.ScrollableHeight - 100 && shell.Reminders.HasMoreRows)
+            {
+                shell.Reminders.LoadMoreRowsCommand.Execute(null);
+                sv.UpdateLayout();
+            }
+            else if (delta > 0 && effectiveOffset <= 140 && shell.Reminders.HasMorePastRows)
+            {
+                shell.Reminders.LoadMorePastRowsCommand.Execute(null);
+                sv.UpdateLayout();
+                effectiveOffset = _smoothScrollStates.TryGetValue(sv, out var shifted)
+                    ? shifted.TargetOffset
+                    : sv.VerticalOffset;
+            }
         }
 
         if (sv.ScrollableHeight <= 0.5)
@@ -986,8 +1453,8 @@ public partial class MainWindow : Window
         }
 
         var canScroll = delta > 0
-            ? sv.VerticalOffset > 0.5
-            : sv.VerticalOffset < sv.ScrollableHeight - 0.5;
+            ? effectiveOffset > 0.5
+            : effectiveOffset < sv.ScrollableHeight - 0.5;
 
         if (!canScroll)
         {
@@ -995,8 +1462,117 @@ public partial class MainWindow : Window
             return false;
         }
 
-        ScrollVertically(sv, delta);
+        if (sv.CanContentScroll)
+        {
+            ScrollVertically(sv, delta);
+        }
+        else
+        {
+            AnimateSmoothScrollBy(sv, delta);
+        }
+
         return true;
+    }
+
+    private void AnimateSmoothScrollBy(ScrollViewer sv, int delta)
+    {
+        var notches = (double)delta / Mouse.MouseWheelDeltaForOneLine;
+        var step = 68.0 * notches;
+
+        if (!_smoothScrollStates.TryGetValue(sv, out var state))
+        {
+            state = new SmoothScrollState
+            {
+                CurrentOffset = sv.VerticalOffset,
+                TargetOffset = sv.VerticalOffset,
+                LastAppliedOffset = sv.VerticalOffset,
+            };
+            _smoothScrollStates[sv] = state;
+        }
+
+        state.TargetOffset = Math.Clamp(state.TargetOffset - step, 0.0, sv.ScrollableHeight);
+
+        if (!_isSmoothScrollHooked)
+        {
+            _isSmoothScrollHooked = true;
+            _lastRenderTimestamp = Stopwatch.GetTimestamp();
+            CompositionTarget.Rendering += OnSmoothScrollFrame;
+        }
+    }
+
+    private void ShiftSmoothScrollOffset(ScrollViewer sv, double delta)
+    {
+        if (Math.Abs(delta) < 0.01 || !_smoothScrollStates.TryGetValue(sv, out var state))
+        {
+            return;
+        }
+
+        var max = Math.Max(0.0, sv.ScrollableHeight);
+        state.CurrentOffset = Math.Clamp(state.CurrentOffset + delta, 0.0, max);
+        state.TargetOffset = Math.Clamp(state.TargetOffset + delta, 0.0, max);
+        state.LastAppliedOffset = sv.VerticalOffset;
+    }
+
+    private void CancelSmoothScroll(ScrollViewer sv)
+    {
+        _smoothScrollStates.Remove(sv);
+        if (_smoothScrollStates.Count == 0 && _isSmoothScrollHooked)
+        {
+            _isSmoothScrollHooked = false;
+            CompositionTarget.Rendering -= OnSmoothScrollFrame;
+        }
+    }
+
+    private void OnSmoothScrollFrame(object? sender, EventArgs e)
+    {
+        var now = Stopwatch.GetTimestamp();
+        var elapsed = (now - _lastRenderTimestamp) / (double)Stopwatch.Frequency;
+        _lastRenderTimestamp = now;
+
+        var dt = Math.Clamp(elapsed, 0.001, 0.05);
+        var alpha = 1.0 - Math.Exp(-18.0 * dt);
+
+        List<ScrollViewer>? completed = null;
+        foreach (var (sv, state) in _smoothScrollStates)
+        {
+            if (!sv.IsLoaded || !sv.IsVisible || Math.Abs(sv.VerticalOffset - state.LastAppliedOffset) > 1.5)
+            {
+                completed ??= [];
+                completed.Add(sv);
+                continue;
+            }
+
+            state.TargetOffset = Math.Clamp(state.TargetOffset, 0.0, sv.ScrollableHeight);
+            state.CurrentOffset += (state.TargetOffset - state.CurrentOffset) * alpha;
+
+            if (Math.Abs(state.TargetOffset - state.CurrentOffset) < 0.35)
+            {
+                state.CurrentOffset = state.TargetOffset;
+                state.LastAppliedOffset = state.TargetOffset;
+                sv.ScrollToVerticalOffset(state.TargetOffset);
+                completed ??= [];
+                completed.Add(sv);
+            }
+            else
+            {
+                state.LastAppliedOffset = state.CurrentOffset;
+                sv.ScrollToVerticalOffset(state.CurrentOffset);
+            }
+        }
+
+        if (completed is not null)
+        {
+            foreach (var sv in completed)
+            {
+                _smoothScrollStates.Remove(sv);
+            }
+        }
+
+        if (_smoothScrollStates.Count == 0 && _isSmoothScrollHooked)
+        {
+            _isSmoothScrollHooked = false;
+            CompositionTarget.Rendering -= OnSmoothScrollFrame;
+        }
     }
 
     private static void ScrollVertically(ScrollViewer sv, int delta)
@@ -1097,8 +1673,103 @@ public partial class MainWindow : Window
         return null;
     }
 
+    private void OnSettingsPcNameLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ShellViewModel { AppSettings: { IsPcNameChanged: true } s })
+        {
+            s.RenameThisPcCommand.Execute(null);
+        }
+    }
+
+    internal void ApplyWindowPlacement(PCConnect.Companion.Services.CompanionSettings settings)
+    {
+        _settings = settings;
+
+        var workArea = SystemParameters.WorkArea;
+        var defaultWidth = Math.Min(1380.0, Math.Max(MinWidth, workArea.Width - 40.0));
+        var defaultHeight = Math.Min(860.0, Math.Max(MinHeight, workArea.Height - 40.0));
+
+        if (settings.WindowPlacementVersion < PCConnect.Companion.Services.CompanionSettings.CurrentWindowPlacementVersion)
+        {
+            Width = defaultWidth;
+            Height = defaultHeight;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = workArea.Left + Math.Max(0.0, (workArea.Width - Width) / 2.0);
+            Top = workArea.Top + Math.Max(0.0, (workArea.Height - Height) / 2.0);
+            if (settings.WindowMaximized)
+            {
+                WindowState = WindowState.Maximized;
+            }
+            settings.SaveWindowPlacement(
+                Left,
+                Top,
+                Width,
+                Height,
+                settings.WindowMaximized,
+                PCConnect.Companion.Services.CompanionSettings.CurrentWindowPlacementVersion);
+            return;
+        }
+
+        if (settings.WindowWidth is { } w && !double.IsNaN(w) && !double.IsInfinity(w) && w >= MinWidth)
+        {
+            Width = Math.Min(w, Math.Max(MinWidth, workArea.Width));
+        }
+
+        if (settings.WindowHeight is { } h && !double.IsNaN(h) && !double.IsInfinity(h) && h >= MinHeight)
+        {
+            Height = Math.Min(h, Math.Max(MinHeight, workArea.Height));
+        }
+
+        if (settings.WindowLeft is { } left && settings.WindowTop is { } top &&
+            !double.IsNaN(left) && !double.IsInfinity(left) &&
+            !double.IsNaN(top) && !double.IsInfinity(top))
+        {
+            var virtualRect = new Rect(
+                SystemParameters.VirtualScreenLeft,
+                SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenWidth,
+                SystemParameters.VirtualScreenHeight);
+            var candidate = new Rect(left, top, Width, Height);
+            candidate.Intersect(virtualRect);
+            if (!candidate.IsEmpty && candidate.Width >= 100 && candidate.Height >= 100)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Left = left;
+                Top = top;
+            }
+        }
+
+        if (settings.WindowMaximized)
+        {
+            WindowState = WindowState.Maximized;
+        }
+    }
+
+    internal void SaveWindowPlacement(PCConnect.Companion.Services.CompanionSettings settings)
+    {
+        var isMaximized = WindowState == WindowState.Maximized;
+        var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+
+        double? left = double.IsFinite(bounds.Left) ? bounds.Left : settings.WindowLeft;
+        double? top = double.IsFinite(bounds.Top) ? bounds.Top : settings.WindowTop;
+        double? width = double.IsFinite(bounds.Width) && bounds.Width >= MinWidth ? bounds.Width : settings.WindowWidth;
+        double? height = double.IsFinite(bounds.Height) && bounds.Height >= MinHeight ? bounds.Height : settings.WindowHeight;
+
+        settings.SaveWindowPlacement(left, top, width, height, isMaximized);
+    }
+
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        if (_settings is not null)
+        {
+            SaveWindowPlacement(_settings);
+        }
+
+        if (IsApplicationExiting)
+        {
+            return;
+        }
+
         // When not signed in yet, closing the login window exits PCConnect completely
         // rather than leaving an unauthenticated session and agent running in the tray.
         if (DataContext is ShellViewModel { IsSignedIn: false })
@@ -1109,6 +1780,7 @@ public partial class MainWindow : Window
 
         // When signed in, closing the window leaves PCConnect running in the tray so
         // reminders and remote lock/power actions continue working until Exit is clicked.
+        (DataContext as ShellViewModel)?.ResetTransientWindowState();
         e.Cancel = true;
         Hide();
     }

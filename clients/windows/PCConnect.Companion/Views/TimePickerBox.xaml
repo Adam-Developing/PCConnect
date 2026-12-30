@@ -3,9 +3,54 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" Height="34">
+             mc:Ignorable="d" Height="34"
+             Focusable="False" IsTabStop="False"
+             PreviewKeyDown="OnRootPreviewKeyDown">
+  <UserControl.Resources>
+    <Style x:Key="TimeSegmentBoxStyle" TargetType="TextBox">
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="22" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{StaticResource Ink}" />
+      <Setter Property="CaretBrush" Value="{StaticResource Ink}" />
+      <Setter Property="SelectionBrush" Value="{StaticResource Primary}" />
+      <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="MaxLength" Value="2" />
+      <Setter Property="Cursor" Value="IBeam" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="SegmentBorder"
+                    Background="{TemplateBinding Background}"
+                    CornerRadius="4">
+              <ScrollViewer x:Name="PART_ContentHost"
+                            Margin="0"
+                            Focusable="False"
+                            HorizontalScrollBarVisibility="Hidden"
+                            VerticalScrollBarVisibility="Hidden"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+          <Setter Property="Background" Value="{StaticResource PrimaryTint}" />
+          <Setter Property="Foreground" Value="{StaticResource Primary}" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+  </UserControl.Resources>
   <Border x:Name="RootBorder" Background="{StaticResource Surface}" BorderThickness="1"
-          BorderBrush="{StaticResource Border}" CornerRadius="{StaticResource ControlRadius}">
+          BorderBrush="{StaticResource Border}" CornerRadius="{StaticResource ControlRadius}"
+          MouseLeftButtonDown="OnRootBorderMouseLeftButtonDown">
     <Border.Style>
       <Style TargetType="Border">
         <Style.Triggers>
@@ -27,12 +72,10 @@
             Width="14" Height="14" Stretch="Uniform" Margin="7,0,2,0" VerticalAlignment="Center" />
 
       <!-- Interactive Time Segments -->
-      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="1,-2,0,0">
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="1,0,0,0">
         <!-- Hour Field -->
-        <TextBox x:Name="HourInput" Text="12" FontFamily="{StaticResource MonoFont}" FontSize="13"
-                 Background="Transparent" BorderThickness="0" Padding="0" Height="22"
-                 VerticalAlignment="Center" VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
-                 Width="22" MaxLength="2" Cursor="IBeam"
+        <TextBox x:Name="HourInput" Text="12" Style="{StaticResource TimeSegmentBoxStyle}"
+                 PreviewMouseLeftButtonDown="OnHourPreviewMouseLeftButtonDown"
                  PreviewTextInput="OnHourPreviewTextInput"
                  PreviewKeyDown="OnHourPreviewKeyDown"
                  GotKeyboardFocus="OnHourGotFocus"
@@ -40,14 +83,12 @@
                  MouseWheel="OnHourMouseWheel"
                  ToolTip="Hours (use Up/Down arrow keys or scroll)" />
 
-        <TextBlock Text=":" FontFamily="{StaticResource MonoFont}" FontSize="13"
+        <TextBlock x:Name="ColonText" Text=":" FontFamily="{StaticResource MonoFont}" FontSize="13"
                    Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" Margin="0" />
 
         <!-- Minute Field -->
-        <TextBox x:Name="MinuteInput" Text="00" FontFamily="{StaticResource MonoFont}" FontSize="13"
-                 Background="Transparent" BorderThickness="0" Padding="0" Height="22"
-                 VerticalAlignment="Center" VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
-                 Width="22" MaxLength="2" Cursor="IBeam"
+        <TextBox x:Name="MinuteInput" Text="00" Style="{StaticResource TimeSegmentBoxStyle}"
+                 PreviewMouseLeftButtonDown="OnMinutePreviewMouseLeftButtonDown"
                  PreviewTextInput="OnMinutePreviewTextInput"
                  PreviewKeyDown="OnMinutePreviewKeyDown"
                  GotKeyboardFocus="OnMinuteGotFocus"
@@ -59,11 +100,29 @@
         <Button x:Name="AmPmButton" Content="AM" Click="OnAmPmClick"
                 FontFamily="{StaticResource MonoFont}" FontSize="13" FontWeight="SemiBold"
                 Foreground="{StaticResource Primary}" Background="Transparent"
-                BorderThickness="0" Padding="3,0" Margin="3,0,0,0" Height="22" Cursor="Hand"
+                BorderThickness="0" Padding="4,0" Margin="3,0,0,0" Height="22" Cursor="Hand"
                 VerticalAlignment="Center" VerticalContentAlignment="Center"
                 PreviewKeyDown="OnAmPmPreviewKeyDown"
                 GotKeyboardFocus="OnAmPmGotFocus"
-                ToolTip="Click or press Space / Up / Down / A / P to toggle AM/PM" />
+                ToolTip="Click or press Space / Up / Down / A / P to toggle AM/PM">
+          <Button.Template>
+            <ControlTemplate TargetType="Button">
+              <Border x:Name="AmPmBorder" Background="{TemplateBinding Background}"
+                      CornerRadius="4" Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="Center"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                  <Setter TargetName="AmPmBorder" Property="Background" Value="{StaticResource Track}" />
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                  <Setter TargetName="AmPmBorder" Property="Background" Value="{StaticResource PrimaryTint}" />
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Button.Template>
+        </Button>
       </StackPanel>
 
       <!-- Up / Down Spin Buttons -->

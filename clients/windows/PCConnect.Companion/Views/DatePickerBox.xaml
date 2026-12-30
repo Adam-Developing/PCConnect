@@ -1,0 +1,149 @@
+<UserControl x:Class="PCConnect.Companion.Views.DatePickerBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" Height="34"
+             Focusable="False" IsTabStop="False"
+             PreviewKeyDown="OnRootPreviewKeyDown">
+  <UserControl.Resources>
+    <Style x:Key="DateSegmentBoxStyle" TargetType="TextBox">
+      <Setter Property="Height" Value="22" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{StaticResource Ink}" />
+      <Setter Property="CaretBrush" Value="{StaticResource Ink}" />
+      <Setter Property="SelectionBrush" Value="{StaticResource Primary}" />
+      <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Cursor" Value="IBeam" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="SegmentBorder"
+                    Background="{TemplateBinding Background}"
+                    CornerRadius="4">
+              <ScrollViewer x:Name="PART_ContentHost"
+                            Margin="0"
+                            Focusable="False"
+                            HorizontalScrollBarVisibility="Hidden"
+                            VerticalScrollBarVisibility="Hidden"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+          <Setter Property="Background" Value="{StaticResource PrimaryTint}" />
+          <Setter Property="Foreground" Value="{StaticResource Primary}" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+  </UserControl.Resources>
+  <Grid>
+    <Border x:Name="RootBorder" Background="{StaticResource Surface}" BorderThickness="1"
+            BorderBrush="{StaticResource Border}" CornerRadius="{StaticResource ControlRadius}"
+            MouseLeftButtonDown="OnRootBorderMouseLeftButtonDown">
+      <Border.Style>
+        <Style TargetType="Border">
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+              <Setter Property="BorderBrush" Value="{StaticResource Primary}" />
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Border.Style>
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Interactive Date Segments (ordered dynamically by culture ShortDatePattern) -->
+        <StackPanel x:Name="SegmentsPanel" Grid.Column="0" Orientation="Horizontal"
+                    VerticalAlignment="Center" Margin="8,0,2,0">
+          <TextBox x:Name="DayInput" Width="22" MaxLength="2" Style="{StaticResource DateSegmentBoxStyle}"
+                   PreviewMouseLeftButtonDown="OnSegmentPreviewMouseLeftButtonDown"
+                   PreviewTextInput="OnDayPreviewTextInput"
+                   PreviewKeyDown="OnDayPreviewKeyDown"
+                   GotKeyboardFocus="OnSegmentGotFocus"
+                   LostFocus="OnDayLostFocus"
+                   MouseWheel="OnDayMouseWheel"
+                   ToolTip="Day (Up/Down arrows, Shift+Up/Down for ±7 days, or scroll)" />
+
+          <TextBlock x:Name="Sep1" Text="/" FontFamily="{StaticResource MonoFont}" FontSize="13"
+                     Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" Margin="1,0" />
+
+          <TextBox x:Name="MonthInput" Width="22" MaxLength="2" Style="{StaticResource DateSegmentBoxStyle}"
+                   PreviewMouseLeftButtonDown="OnSegmentPreviewMouseLeftButtonDown"
+                   PreviewTextInput="OnMonthPreviewTextInput"
+                   PreviewKeyDown="OnMonthPreviewKeyDown"
+                   GotKeyboardFocus="OnSegmentGotFocus"
+                   LostFocus="OnMonthLostFocus"
+                   MouseWheel="OnMonthMouseWheel"
+                   ToolTip="Month (Up/Down arrows or scroll)" />
+
+          <TextBlock x:Name="Sep2" Text="/" FontFamily="{StaticResource MonoFont}" FontSize="13"
+                     Foreground="{StaticResource InkSoft}" VerticalAlignment="Center" Margin="1,0" />
+
+          <TextBox x:Name="YearInput" Width="36" MaxLength="4" Style="{StaticResource DateSegmentBoxStyle}"
+                   PreviewMouseLeftButtonDown="OnSegmentPreviewMouseLeftButtonDown"
+                   PreviewTextInput="OnYearPreviewTextInput"
+                   PreviewKeyDown="OnYearPreviewKeyDown"
+                   GotKeyboardFocus="OnSegmentGotFocus"
+                   LostFocus="OnYearLostFocus"
+                   MouseWheel="OnYearMouseWheel"
+                   ToolTip="Year (Up/Down arrows, Shift+Up/Down for ±10 years, or scroll)" />
+        </StackPanel>
+
+        <!-- Calendar Popup Toggle Button -->
+        <Button x:Name="CalendarButton" Grid.Column="1" Width="26" Click="OnCalendarButtonClick"
+                Background="Transparent" BorderThickness="0" Padding="0" Margin="0,0,3,0"
+                Cursor="Hand" Focusable="False" VerticalAlignment="Stretch"
+                ToolTip="Open calendar (F4 or Alt+Down)">
+          <Button.Template>
+            <ControlTemplate TargetType="Button">
+              <Border x:Name="BtnBd" Background="Transparent" CornerRadius="5" Margin="0,3">
+                <Path Data="{StaticResource Icon.CalendarToday}" Fill="{StaticResource InkSoft}"
+                      Width="14" Height="14" Stretch="Uniform"
+                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                  <Setter TargetName="BtnBd" Property="Background" Value="{StaticResource Track}" />
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Button.Template>
+        </Button>
+      </Grid>
+    </Border>
+
+    <Popup x:Name="CalendarPopup"
+           PlacementTarget="{Binding ElementName=RootBorder}"
+           Placement="Bottom"
+           StaysOpen="False"
+           AllowsTransparency="True"
+           PopupAnimation="Fade"
+           Closed="OnCalendarPopupClosed">
+      <Border Margin="0,4,0,0" CornerRadius="10"
+              Background="{StaticResource Surface}"
+              BorderBrush="{StaticResource Border}"
+              BorderThickness="1">
+        <Border.Effect>
+          <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.12" Color="#0F172A" />
+        </Border.Effect>
+        <Calendar x:Name="PopupCalendar"
+                  Style="{StaticResource ModernCalendarStyle}"
+                  SelectedDatesChanged="OnPopupCalendarSelectedDatesChanged"
+                  PreviewKeyDown="OnPopupCalendarPreviewKeyDown" />
+      </Border>
+    </Popup>
+  </Grid>
+</UserControl>

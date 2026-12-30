@@ -134,12 +134,18 @@ try {
     Write-Warning "PC commands are real. Shutdown, restart, sleep, hibernate, lock, and sign-out affect this computer."
     Write-Host "Closing the companion will also stop the development agent."
 
+    $companionExitCode = 0
     Push-Location (Join-Path $repoRoot "clients\windows\PCConnect.Companion")
     try {
         & dotnet "bin\Debug\net10.0-windows\PCConnect.Companion.dll"
+        $companionExitCode = $LASTEXITCODE
     }
     finally {
         Pop-Location
+    }
+
+    if ($companionExitCode -eq 0) {
+        $global:LASTEXITCODE = 0
     }
 }
 finally {
@@ -147,6 +153,10 @@ finally {
         Write-Host "Stopping the Windows agent..." -ForegroundColor DarkGray
         Stop-Process -Id $agent.Id -Force -ErrorAction SilentlyContinue
         $agent.WaitForExit(5000) | Out-Null
+    }
+    Stop-ProjectProcesses -ExecutableNames @("PCConnect.Agent.exe", "PCConnect.Companion.exe") -DotnetCommandPattern 'PCConnect\.(Agent|Companion)'
+    if ($companionExitCode -eq 0) {
+        $global:LASTEXITCODE = 0
     }
     Pop-Location
 }

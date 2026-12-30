@@ -13,6 +13,14 @@ using PCConnect.Core.Contracts;
 
 namespace PCConnect.Companion.ViewModels;
 
+public enum RowsChangeKind
+{
+    PreserveScroll,
+    ResetToTop,
+    ToggleCompleted,
+    PrependPast,
+}
+
 /// <summary>
 /// Reminders: a month to pick from, the list for what is picked, and the form
 /// that writes a new one.
@@ -200,6 +208,12 @@ public partial class RemindersViewModel(
 
     public const int PageSize = 20;
 
+    private int _pastLoadedCount = PageSize;
+    private int _futureLoadedCount = PageSize;
+    private int _firstActiveNonRecurringIndex;
+    private int _visibleNonRecurringStartIndex;
+    private int _visibleNonRecurringEndExclusive;
+
     private readonly HashSet<DateOnly> _selectedDays = [];
     private readonly List<ReminderRow> _allRows = [];
     private readonly List<ReminderRow> _allNonRecurringRows = [];
@@ -212,6 +226,8 @@ public partial class RemindersViewModel(
     private HashSet<DateOnly> _rangeBase = [];
 
     public event Action? RowsReset;
+    public event Action<RowsChangeKind>? BeforeRowsChanged;
+    public event Action<RowsChangeKind>? AfterRowsChanged;
 
     [ObservableProperty]
     private string _listTitle = "All events";
@@ -230,15 +246,42 @@ public partial class RemindersViewModel(
         ? $"No reminders match \"{SearchQuery.Trim()}\"."
         : (HasSelection ? "Nothing on these days." : "No reminders to show.");
 
-    partial void OnSearchQueryChanged(string value) => RebuildRows();
+    partial void OnSearchQueryChanged(string value)
+    {
+        _pastLoadedCount = PageSize;
+        _futureLoadedCount = PageSize;
+        RebuildRows(RowsChangeKind.ResetToTop);
+    }
 
     [RelayCommand]
     private void ClearSearch() => SearchQuery = string.Empty;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CompletedRemindersButtonText))]
-    [NotifyPropertyChangedFor(nameof(PastRemindersButtonText))]
-    private bool _showCompletedReminders;
+    public bool ShowCompletedReminders
+    {
+        get => _showCompletedRemindersField;
+        set
+        {
+            if (_showCompletedRemindersField == value)
+            {
+                return;
+            }
+
+            _showCompletedRemindersField = value;
+            NotifyShowCompletedChanged();
+        }
+    }
+    private bool _showCompletedRemindersField;
+
+    private void NotifyShowCompletedChanged()
+    {
+        _pastLoadedCount = PageSize;
+        OnPropertyChanged(nameof(ShowCompletedReminders));
+        OnPropertyChanged(nameof(CompletedRemindersButtonText));
+        OnPropertyChanged(nameof(ShowPastReminders));
+        OnPropertyChanged(nameof(PastRemindersButtonText));
+        NotifySelectionToolbarChanged();
+        RebuildRows(RowsChangeKind.ToggleCompleted);
+    }
 
     [ObservableProperty]
     private bool _hasCompletedReminders;
@@ -359,7 +402,9 @@ public partial class RemindersViewModel(
 
     public bool HasSelection => _selectedDays.Count > 0;
 
-    public bool HasMoreRows => NonRecurringRows.Count < _allNonRecurringRows.Count;
+    public bool HasMorePastRows => _visibleNonRecurringStartIndex > 0;
+
+    public bool HasMoreRows => _visibleNonRecurringEndExclusive < _allNonRecurringRows.Count;
 
     public bool IsCurrentMonth => _viewMonth.Year == DateTime.Today.Year && _viewMonth.Month == DateTime.Today.Month;
 
@@ -395,9 +440,9 @@ public partial class RemindersViewModel(
     [ObservableProperty]
     private bool _hasNonRecurringReminders;
 
-    public bool ShowRecurringSection => (!HideRecurring || HasSearchQuery) && RecurringRows.Count > 0;
+    public bool ShowRecurringSection => RecurringRows.Count > 0;
 
-    public bool ShowNonRecurringHeader => RecurringRows.Count > 0 && NonRecurringRows.Count > 0 && (!HideRecurring || HasSearchQuery);
+    public bool ShowNonRecurringHeader => RecurringRows.Count > 0 && NonRecurringRows.Count > 0;
 
     public string NonRecurringSectionTitle => HasSelection ? "One-time" : "One-time reminders";
 
@@ -407,50 +452,50 @@ public partial class RemindersViewModel(
 
     public string RecurringCountText => RecurringRows.Count == 1 ? "1 active" : $"{RecurringRows.Count} active";
 
-    public bool HideRecurring
+    [ObservableProperty]
+    private bool _isSelectionMode;
+
+    partial void OnIsSelectionModeChanged(bool value)
     {
-        get => settings?.HideRecurring ?? _hideRecurringField;
-        set
+        if (!value)
         {
-            if (HideRecurring == value)
-            {
-                return;
-            }
-
-            if (settings is not null)
-            {
-                settings.HideRecurring = value;
-                if (_isSettingsHooked)
-                {
-                    return;
-                }
-            }
-            else
-            {
-                _hideRecurringField = value;
-            }
-
-            NotifyHideRecurringChanged();
+            ClearCheckedRows();
         }
+        NotifySelectionToolbarChanged();
     }
-    private bool _hideRecurringField;
-
-    private void NotifyHideRecurringChanged()
-    {
-        OnPropertyChanged(nameof(HideRecurring));
-        OnPropertyChanged(nameof(HideRecurringButtonText));
-        OnPropertyChanged(nameof(ShowRecurringSection));
-        OnPropertyChanged(nameof(ShowNonRecurringHeader));
-        RebuildCalendar();
-        RebuildRows();
-    }
-
-    public string HideRecurringButtonText => HideRecurring ? "Show recurring" : "Hide recurring";
 
     [RelayCommand]
-    public void ToggleHideRecurring()
+    public void ToggleSelectionMode() => IsSelectionMode = !IsSelectionMode;
+
+    [RelayCommand]
+    public void ExitSelectionMode()
     {
-        HideRecurring = !HideRecurring;
+        ClearCheckedRows();
+        IsSelectionMode = false;
+    }
+
+    private bool _googleCalendarKnownDisconnected;
+
+    public event Action<GoogleCalendarStatusResponse>? GoogleCalendarStatusUpdated;
+
+    public void NotifyGoogleCalendarConnected(bool connected) =>
+        _googleCalendarKnownDisconnected = !connected;
+
+    public bool ShowCompletedFilterOption => true;
+    public bool HasAnyRows => !NoRows;
+    public bool CanToggleSelectionMode => !NoRows || IsSelectionMode;
+    public string SelectModeButtonText => IsSelectionMode ? "Done" : "Select";
+    public bool ShowSelectButton => !NoRows && !IsSelectionMode && !HasCheckedRows;
+    public bool ShowBulkSelectionBar => (IsSelectionMode || HasCheckedRows) && !NoRows;
+
+    private void NotifySelectionToolbarChanged()
+    {
+        OnPropertyChanged(nameof(ShowCompletedFilterOption));
+        OnPropertyChanged(nameof(HasAnyRows));
+        OnPropertyChanged(nameof(CanToggleSelectionMode));
+        OnPropertyChanged(nameof(SelectModeButtonText));
+        OnPropertyChanged(nameof(ShowSelectButton));
+        OnPropertyChanged(nameof(ShowBulkSelectionBar));
     }
 
     public bool ShowOnChosenPcs => !ShowOnAllPcs;
@@ -490,7 +535,7 @@ public partial class RemindersViewModel(
 
                 UiDispatcher.Run(() =>
                 {
-                    ShowStatus($"Reminder snoozed for {info.FormattedDuration}.", false);
+                    ShowStatus($"Snoozed until {ReminderSnoozeInfo.FormatTargetMoment(info.SnoozedUntil, Use24HourClock)} ({info.FormattedDuration}).", false);
                     RebuildRows();
                 });
             };
@@ -498,7 +543,7 @@ public partial class RemindersViewModel(
             {
                 if (batch.Count > 0)
                 {
-                    ShowStatus($"{batch.Count} reminders snoozed for {batch[0].FormattedDuration}.", false);
+                    ShowStatus($"{batch.Count} reminders snoozed until {ReminderSnoozeInfo.FormatTargetMoment(batch[0].SnoozedUntil, Use24HourClock)} ({batch[0].FormattedDuration}).", false);
                 }
                 RebuildRows();
             });
@@ -534,8 +579,6 @@ public partial class RemindersViewModel(
                 }
                 RebuildRows();
             });
-
-            settings.RecurringFilterChanged += () => UiDispatcher.Run(NotifyHideRecurringChanged);
         }
 
         if (RepeatDays.Count > 0)
@@ -598,14 +641,43 @@ public partial class RemindersViewModel(
         IsRefreshing = true;
         try
         {
-            var reloadTask = Task.WhenAll(devices.LoadAsync(), LoadAsync());
             var minDelayTask = Task.Delay(650);
-            await Task.WhenAll(reloadTask, minDelayTask);
+            var devicesTask = devices.LoadAsync();
+            await TrySyncGoogleCalendarOnRefreshAsync();
+            await Task.WhenAll(devicesTask, LoadAsync(), minDelayTask);
             RefreshTargets();
         }
         finally
         {
             IsRefreshing = false;
+        }
+    }
+
+    private async Task TrySyncGoogleCalendarOnRefreshAsync()
+    {
+        if (_googleCalendarKnownDisconnected)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = await api.SyncGoogleCalendarAsync();
+            if (result?.Status is { } status)
+            {
+                _googleCalendarKnownDisconnected = !status.IsConnected;
+                GoogleCalendarStatusUpdated?.Invoke(status);
+            }
+        }
+        catch (PcConnectApiException ex) when (
+            ex.Code is PCConnect.Core.ErrorCodes.GoogleCalendarNotConnected or PCConnect.Core.ErrorCodes.GoogleCalendarNotConfigured ||
+            ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            _googleCalendarKnownDisconnected = true;
+        }
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
+        {
+            logger.LogDebug(ex, "Google Calendar sync during refresh did not complete");
         }
     }
 
@@ -1070,6 +1142,9 @@ public partial class RemindersViewModel(
         a.RecurrenceUntil == b.RecurrenceUntil &&
         a.IsCompleted == b.IsCompleted &&
         a.CompletedAt == b.CompletedAt &&
+        string.Equals(a.Source, b.Source, StringComparison.Ordinal) &&
+        string.Equals(a.ExternalUrl, b.ExternalUrl, StringComparison.Ordinal) &&
+        string.Equals(a.ColorHex, b.ColorHex, StringComparison.Ordinal) &&
         ((a.DeviceIds is null && b.DeviceIds is null) ||
          (a.DeviceIds is not null && b.DeviceIds is not null && a.DeviceIds.SequenceEqual(b.DeviceIds)));
 
@@ -1084,7 +1159,6 @@ public partial class RemindersViewModel(
         var cells = (int)Math.Ceiling((offset + daysInMonth) / 7.0) * 7;
         var gridStart = first.AddDays(-offset);
 
-        var hideRecurring = HideRecurring;
         var oneOffDays = new HashSet<DateOnly>();
         var recurringSeries = new List<ReminderResponse>();
 
@@ -1094,7 +1168,7 @@ public partial class RemindersViewModel(
             {
                 oneOffDays.Add(DateOnly.FromDateTime(r.DueAt.ToLocalTime().Date));
             }
-            else if (!hideRecurring)
+            else
             {
                 recurringSeries.Add(r);
             }
@@ -1253,7 +1327,6 @@ public partial class RemindersViewModel(
     private void ToggleShowCompletedReminders()
     {
         ShowCompletedReminders = !ShowCompletedReminders;
-        RebuildRows();
     }
 
     [RelayCommand]
@@ -1389,15 +1462,50 @@ public partial class RemindersViewModel(
             return;
         }
 
-        var nextBatch = _allNonRecurringRows.Skip(NonRecurringRows.Count).Take(PageSize).ToList();
-        foreach (var row in nextBatch)
+        var nextEnd = Math.Min(_allNonRecurringRows.Count, _visibleNonRecurringEndExclusive + PageSize);
+        var insertAt = NonRecurringRows.Count;
+        for (var i = _visibleNonRecurringEndExclusive; i < nextEnd; i++)
         {
+            var row = _allNonRecurringRows[i];
             NonRecurringRows.Add(row);
-            Rows.Add(row);
+            Rows.Insert(insertAt++, row);
         }
+
+        _visibleNonRecurringEndExclusive = nextEnd;
+        _futureLoadedCount = Math.Max(_futureLoadedCount, _visibleNonRecurringEndExclusive - _firstActiveNonRecurringIndex);
 
         UpdateListSummary();
         OnPropertyChanged(nameof(HasMoreRows));
+        OnPropertyChanged(nameof(NonRecurringCountText));
+    }
+
+    [RelayCommand]
+    public void LoadMorePastRows()
+    {
+        if (!HasMorePastRows)
+        {
+            return;
+        }
+
+        BeforeRowsChanged?.Invoke(RowsChangeKind.PrependPast);
+
+        var newStart = Math.Max(0, _visibleNonRecurringStartIndex - PageSize);
+        var insertAt = 0;
+        for (var i = newStart; i < _visibleNonRecurringStartIndex; i++)
+        {
+            var row = _allNonRecurringRows[i];
+            NonRecurringRows.Insert(insertAt, row);
+            Rows.Insert(insertAt, row);
+            insertAt++;
+        }
+
+        _visibleNonRecurringStartIndex = newStart;
+        _pastLoadedCount = Math.Max(_pastLoadedCount, _firstActiveNonRecurringIndex - _visibleNonRecurringStartIndex);
+
+        UpdateListSummary();
+        OnPropertyChanged(nameof(HasMorePastRows));
+        OnPropertyChanged(nameof(NonRecurringCountText));
+        AfterRowsChanged?.Invoke(RowsChangeKind.PrependPast);
     }
 
     /// <summary>Starts a click or drag; Shift extends a range and Ctrl toggles a day.</summary>
@@ -1481,8 +1589,10 @@ public partial class RemindersViewModel(
             day.IsSelected = _selectedDays.Contains(day.Date);
         }
 
+        _pastLoadedCount = PageSize;
+        _futureLoadedCount = PageSize;
         OnPropertyChanged(nameof(HasSelection));
-        RebuildRows();
+        RebuildRows(RowsChangeKind.ResetToTop);
 
         if (_selectedDays.Count > 0)
         {
@@ -1496,8 +1606,12 @@ public partial class RemindersViewModel(
 
     private Dictionary<string, ReminderRow>? _reusableRowsByKey;
 
-    public void RebuildRows()
+    public void RebuildRows() => RebuildRows(RowsChangeKind.PreserveScroll);
+
+    public void RebuildRows(RowsChangeKind changeKind)
     {
+        BeforeRowsChanged?.Invoke(changeKind);
+
         var reusable = new Dictionary<string, ReminderRow>(
             _allNonRecurringRows.Count + _allRecurringRows.Count,
             StringComparer.Ordinal);
@@ -1520,11 +1634,13 @@ public partial class RemindersViewModel(
             var today = DateOnly.FromDateTime(DateTime.Today);
             var nowTime = DateTime.Now.TimeOfDay;
             var deviceLookup = BuildDeviceLookup();
+            int? firstActiveIdx = null;
 
             if (HasSelection)
             {
                 var days = _selectedDays.Order().ToList();
                 var multiDaySelection = days.Count > 1;
+                var completedOnSelectionCount = 0;
                 var projected = Items
                     .Select(r =>
                     {
@@ -1574,6 +1690,15 @@ public partial class RemindersViewModel(
                                     }
                                 }
 
+                                if (isCompleted)
+                                {
+                                    completedOnSelectionCount++;
+                                    if (!ShowCompletedReminders && !HasSearchQuery)
+                                    {
+                                        continue;
+                                    }
+                                }
+
                                 var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(entry.Reminder.Id, occLocal);
                                 var isPastTime = day < today || (day == today && occLocal.TimeOfDay <= nowTime);
                                 dayRecurring.Add((
@@ -1597,6 +1722,15 @@ public partial class RemindersViewModel(
                         else if (entry.StartDate == day)
                         {
                             var isCompleted = entry.Reminder.IsCompleted;
+                            if (isCompleted)
+                            {
+                                completedOnSelectionCount++;
+                                if (!ShowCompletedReminders && !HasSearchQuery)
+                                {
+                                    continue;
+                                }
+                            }
+
                             var (isSnoozed, snoozeInfo, isDismissed) = GetSnoozeState(entry.Reminder.Id);
                             var isPastTime = day < today || (day == today && entry.Local.TimeOfDay <= nowTime);
                             dayNonRecurring.Add((
@@ -1623,7 +1757,7 @@ public partial class RemindersViewModel(
                 }
 
                 ListTitle = !multiDaySelection ? Describe(days[0]) : $"{days.Count} days selected";
-                HasCompletedReminders = false;
+                HasCompletedReminders = completedOnSelectionCount > 0;
                 OnPropertyChanged(nameof(HasPastReminders));
             }
             else
@@ -1665,6 +1799,10 @@ public partial class RemindersViewModel(
                         {
                             continue;
                         }
+                    }
+                    else
+                    {
+                        firstActiveIdx ??= _allNonRecurringRows.Count;
                     }
 
                     _allNonRecurringRows.Add(CreateReminderRow(
@@ -1723,20 +1861,29 @@ public partial class RemindersViewModel(
             HasRecurringReminders = _allRecurringRows.Count > 0;
             HasNonRecurringReminders = _allNonRecurringRows.Count > 0;
 
-            var pageCount = Math.Min(PageSize, _allNonRecurringRows.Count);
-            var desiredNonRecurring = _allNonRecurringRows.Take(pageCount).ToList();
+            if (!HasSelection && !HasSearchQuery && ShowCompletedReminders)
+            {
+                _firstActiveNonRecurringIndex = Math.Clamp(firstActiveIdx ?? _allNonRecurringRows.Count, 0, _allNonRecurringRows.Count);
+                _visibleNonRecurringStartIndex = Math.Max(0, _firstActiveNonRecurringIndex - _pastLoadedCount);
+                _visibleNonRecurringEndExclusive = Math.Min(_allNonRecurringRows.Count, _firstActiveNonRecurringIndex + Math.Max(PageSize, _futureLoadedCount));
+            }
+            else
+            {
+                _firstActiveNonRecurringIndex = 0;
+                _visibleNonRecurringStartIndex = 0;
+                _visibleNonRecurringEndExclusive = Math.Min(_allNonRecurringRows.Count, Math.Max(PageSize, _futureLoadedCount));
+            }
+
+            var desiredNonRecurring = _allNonRecurringRows.GetRange(
+                _visibleNonRecurringStartIndex,
+                _visibleNonRecurringEndExclusive - _visibleNonRecurringStartIndex);
             var desiredRecurring = _allRecurringRows.ToList();
             var desiredRows = new List<ReminderRow>(desiredNonRecurring.Count + desiredRecurring.Count);
             desiredRows.AddRange(desiredNonRecurring);
+            desiredRows.AddRange(desiredRecurring);
 
             _allRows.AddRange(_allNonRecurringRows);
-
-            var includeRecurring = !HideRecurring || HasSearchQuery;
-            if (includeRecurring)
-            {
-                _allRows.AddRange(_allRecurringRows);
-                desiredRows.AddRange(desiredRecurring);
-            }
+            _allRows.AddRange(_allRecurringRows);
 
             SyncCollectionInPlace(NonRecurringRows, desiredNonRecurring);
             SyncCollectionInPlace(RecurringRows, desiredRecurring);
@@ -1744,6 +1891,10 @@ public partial class RemindersViewModel(
 
             UpdateListSummary();
             PruneCheckedRowsToCurrentView();
+            if (_allRows.Count == 0 && IsSelectionMode)
+            {
+                IsSelectionMode = false;
+            }
             NotifyCheckedStateChanged();
             OnPropertyChanged(nameof(EmptyRowsMessage));
             OnPropertyChanged(nameof(ShowRecurringSection));
@@ -1753,8 +1904,11 @@ public partial class RemindersViewModel(
             OnPropertyChanged(nameof(NonRecurringCountText));
             OnPropertyChanged(nameof(RecurringCountText));
             OnPropertyChanged(nameof(NoRows));
+            OnPropertyChanged(nameof(HasMorePastRows));
             OnPropertyChanged(nameof(HasMoreRows));
+            NotifySelectionToolbarChanged();
             RowsReset?.Invoke();
+            AfterRowsChanged?.Invoke(changeKind);
         }
         finally
         {
@@ -1819,7 +1973,8 @@ public partial class RemindersViewModel(
             row.DayLabel, " ",
             row.IsCompleted ? "done completed " : "active ",
             row.IsRecurring ? "recurring " : string.Empty,
-            row.IsSnoozed ? "snoozed " : string.Empty);
+            row.IsSnoozed ? string.Concat("snoozed ", row.SnoozeLabel, " ") : string.Empty,
+            row.IsFromGoogleCalendar ? "google calendar " : string.Empty);
 
         foreach (var token in tokens)
         {
@@ -1911,10 +2066,16 @@ public partial class RemindersViewModel(
                 : $"{recurrenceDesc} · {targetDesc}";
 
         var snoozeLabel = isSnoozed && snoozeInfo is not null
-            ? $"Snoozed for {snoozeInfo.FormattedDuration}"
+            ? snoozeInfo.FormatSnoozedUntilBadge(Use24HourClock)
             : null;
         var snoozeToolTip = isSnoozed && snoozeInfo is not null
-            ? $"Snoozed for {snoozeInfo.FormattedDuration} (until {TimeFormatting.FormatTime(snoozeInfo.SnoozedUntil, Use24HourClock)})"
+            ? snoozeInfo.FormatSnoozeToolTip(Use24HourClock)
+            : null;
+
+        var isFromGoogleCalendar = string.Equals(reminder.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
+        var googleCalendarUrl = isFromGoogleCalendar ? reminder.ExternalUrl : null;
+        var googleCalendarColorHex = isFromGoogleCalendar
+            ? (string.IsNullOrWhiteSpace(reminder.ColorHex) ? "#4285F4" : reminder.ColorHex)
             : null;
 
         var timeText = TimeFormatting.FormatTime(local, Use24HourClock);
@@ -1928,7 +2089,8 @@ public partial class RemindersViewModel(
         if (_reusableRowsByKey is not null &&
             _reusableRowsByKey.TryGetValue(selectionKey, out var existing) &&
             RowDisplayEquals(existing, reminder.Id, timeText, dayLabel, bodyText, detail, isCompleted, isPast,
-                isSnoozed, snoozeLabel, snoozeToolTip, isDismissed, isRecurring, occurrenceAt))
+                isSnoozed, snoozeLabel, snoozeToolTip, isDismissed, isRecurring, occurrenceAt,
+                isFromGoogleCalendar, googleCalendarUrl, googleCalendarColorHex))
         {
             existing.SetCheckedSilently(isChecked);
             existing.SelectionChanged = OnRowSelectionChanged;
@@ -1949,7 +2111,10 @@ public partial class RemindersViewModel(
             IsDismissed: isDismissed,
             IsRecurring: isRecurring,
             OccurrenceAt: occurrenceAt,
-            IsChecked: isChecked);
+            IsChecked: isChecked,
+            IsFromGoogleCalendar: isFromGoogleCalendar,
+            GoogleCalendarUrl: googleCalendarUrl,
+            GoogleCalendarColorHex: googleCalendarColorHex);
         row.SelectionChanged = OnRowSelectionChanged;
         return row;
     }
@@ -1968,7 +2133,10 @@ public partial class RemindersViewModel(
         string? snoozeToolTip,
         bool isDismissed,
         bool isRecurring,
-        DateTimeOffset? occurrenceAt) =>
+        DateTimeOffset? occurrenceAt,
+        bool isFromGoogleCalendar,
+        string? googleCalendarUrl,
+        string? googleCalendarColorHex) =>
         string.Equals(existing.Id, id, StringComparison.Ordinal) &&
         string.Equals(existing.Time, time, StringComparison.Ordinal) &&
         string.Equals(existing.DayLabel, dayLabel, StringComparison.Ordinal) &&
@@ -1981,7 +2149,10 @@ public partial class RemindersViewModel(
         string.Equals(existing.SnoozeToolTip, snoozeToolTip, StringComparison.Ordinal) &&
         existing.IsDismissed == isDismissed &&
         existing.IsRecurring == isRecurring &&
-        existing.OccurrenceAt == occurrenceAt;
+        existing.OccurrenceAt == occurrenceAt &&
+        existing.IsFromGoogleCalendar == isFromGoogleCalendar &&
+        string.Equals(existing.GoogleCalendarUrl, googleCalendarUrl, StringComparison.Ordinal) &&
+        string.Equals(existing.GoogleCalendarColorHex, googleCalendarColorHex, StringComparison.Ordinal);
 
     private void OnRowSelectionChanged(ReminderRow row, bool isChecked)
     {
@@ -2054,6 +2225,11 @@ public partial class RemindersViewModel(
             return;
         }
 
+        while (HasMorePastRows)
+        {
+            LoadMorePastRows();
+        }
+
         while (HasMoreRows)
         {
             LoadMoreRows();
@@ -2116,12 +2292,12 @@ public partial class RemindersViewModel(
         OnPropertyChanged(nameof(SelectAllLabelText));
         OnPropertyChanged(nameof(BulkDeleteButtonText));
         OnPropertyChanged(nameof(SelectAllToolTip));
+        NotifySelectionToolbarChanged();
     }
 
     private void UpdateListSummary()
     {
-        var includeRecurring = !HideRecurring || HasSearchQuery;
-        var total = _allNonRecurringRows.Count + (includeRecurring ? _allRecurringRows.Count : 0);
+        var total = _allNonRecurringRows.Count + _allRecurringRows.Count;
         if (HasSearchQuery)
         {
             ListSummary = total == 1 ? "1 match" : $"{total} matches";
@@ -2427,7 +2603,10 @@ public partial class RemindersViewModel(
                 CompletedAt: previous?.CompletedAt,
                 CreatedAt: previous?.CreatedAt ?? DateTimeOffset.UtcNow,
                 UpdatedAt: DateTimeOffset.UtcNow,
-                DeviceIds: deviceIds);
+                DeviceIds: deviceIds,
+                Source: previous?.Source,
+                ExternalUrl: previous?.ExternalUrl,
+                ColorHex: previous?.ColorHex);
 
             if (offlineStore is not null && ReminderOfflineStore.IsLocalId(editingId) && !_inFlightCreates.ContainsKey(editingId))
             {
@@ -3216,6 +3395,7 @@ public partial class RemindersViewModel(
         if (selectedRows.Count == 1)
         {
             ClearCheckedRows();
+            IsSelectionMode = false;
             await DeleteAsync(selectedRows[0]);
             return;
         }
@@ -3238,6 +3418,7 @@ public partial class RemindersViewModel(
         if (totalDeleted == 0)
         {
             ClearCheckedRows();
+            IsSelectionMode = false;
             return;
         }
 
@@ -3308,6 +3489,7 @@ public partial class RemindersViewModel(
         // 2. Clear selection and apply all optimistic mutations in one pass.
         _checkedRowKeys.Clear();
         _checkedAnchorKey = null;
+        IsSelectionMode = false;
 
         var itemsMutated = false;
         var occurrencesMutated = false;

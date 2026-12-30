@@ -200,7 +200,10 @@ public sealed record ReminderResponse(
     /// account. Null and "all of them" are the same thing, and are what every
     /// reminder written before targeting existed means.
     /// </summary>
-    IReadOnlyList<string>? DeviceIds = null);
+    IReadOnlyList<string>? DeviceIds = null,
+    string? Source = null,
+    string? ExternalUrl = null,
+    string? ColorHex = null);
 
 public sealed record CreateReminderRequest(
     string Body,
@@ -249,7 +252,8 @@ public sealed record GoogleCalendarItemResponse(
     string Summary,
     string? TimeZone,
     bool IsPrimary,
-    bool IsSelected);
+    bool IsSelected,
+    string? ColorHex = null);
 
 public sealed record GoogleCalendarStatusResponse(
     bool IsConfigured,
@@ -385,4 +389,7 @@ public sealed record ReminderDueEvent(
     string ReminderId,
     string Body,
     DateTimeOffset DueAt,
-    IReadOnlyList<string>? DeviceIds = null);
+    IReadOnlyList<string>? DeviceIds = null,
+    string? Source = null,
+    string? ExternalUrl = null,
+    string? ColorHex = null);

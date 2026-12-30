@@ -51,6 +51,16 @@ public partial class ShellViewModel(
     [NotifyPropertyChangedFor(nameof(ShowFloatingReminderToast))]
     private CompanionPage _page = CompanionPage.ThisPc;
 
+    public void ResetTransientWindowState()
+    {
+        IsAccountMenuOpen = false;
+        IsEventDetailOpen = false;
+        devices.IsLogOpen = false;
+        reminders.ExitSelectionMode();
+        reminders.ShowCompletedReminders = false;
+        Page = CompanionPage.ThisPc;
+    }
+
     /// <summary>The PC this app is running on, once it has been recognised.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ThisPcName))]
@@ -103,7 +113,7 @@ public partial class ShellViewModel(
     /// <summary>The seven days of reminders that will show on this screen.</summary>
     public ObservableCollection<DayColumn> Week { get; } = [];
 
-    public string ThisPcName => ThisPc?.DisplayName ?? Environment.MachineName;
+    public string ThisPcName => ThisPc?.DisplayName ?? (!string.IsNullOrWhiteSpace(settings.PcName) ? settings.PcName : Environment.MachineName);
 
     public bool HasThisPc => ThisPc is not null;
 
@@ -287,12 +297,18 @@ public partial class ShellViewModel(
         EnsureRemindersHooked();
         settings.Load();
         appSettings.Load();
+        if (string.IsNullOrWhiteSpace(Email) && !string.IsNullOrWhiteSpace(settings.LastEmail))
+        {
+            Email = settings.LastEmail;
+        }
         StartClock();
 
         if (!_isSettingsHooked)
         {
             _isSettingsHooked = true;
             appSettings.RemindersRefreshRequested += () => reminders.LoadAsync();
+            appSettings.GoogleCalendarConnectionChanged += connected => reminders.NotifyGoogleCalendarConnected(connected);
+            reminders.GoogleCalendarStatusUpdated += status => UiDispatcher.Run(() => appSettings.ApplyGoogleCalendarStatus(status));
             settings.TimeFormatChanged += () => UiDispatcher.Run(() =>
             {
                 OnPropertyChanged(nameof(Today));
@@ -417,6 +433,7 @@ public partial class ShellViewModel(
             // The plaintext goes over TLS. This client does not hash it: while a
             // client hashes, the hash is the password (S1-03).
             await api.LoginAsync(Email.Trim(), password);
+            settings.LastEmail = Email.Trim();
             await OnSignedInAsync();
         }
         catch (PcConnectApiException ex)
@@ -500,6 +517,7 @@ public partial class ShellViewModel(
         IsAccountMenuOpen = false;
         _hasAttemptedInitialRealtimeConnect = false;
         IsRealtimeConnected = false;
+        Page = CompanionPage.ThisPc;
         appSettings.ResetGoogleCalendar();
         StatusMessage = "Signed out.";
 
@@ -576,6 +594,11 @@ public partial class ShellViewModel(
             _isDevicesHooked = true;
             devices.Refreshed += () => UiDispatcher.Run(() =>
             {
+                if (!string.IsNullOrEmpty(settings.ThisDeviceId))
+                {
+                    ThisPc = devices.Items.FirstOrDefault(d => d.Id == settings.ThisDeviceId) ?? ThisPc;
+                }
+                OnPropertyChanged(nameof(ThisPcName));
                 RefreshLastCommand();
                 reminders.RefreshTargets();
             });
@@ -872,6 +895,7 @@ public partial class ShellViewModel(
             bool IsRecurring,
             bool IsSnoozed,
             string? SnoozeLabel,
+            string? SnoozeToolTip,
             bool IsDismissed)>(reminders.Items.Count);
 
         foreach (var r in reminders.Items)
@@ -890,7 +914,8 @@ public partial class ShellViewModel(
                 TargetText: reminders.DescribeTargets(r.DeviceIds, deviceLookup),
                 IsRecurring: isRecurring,
                 IsSnoozed: isSnoozed,
-                SnoozeLabel: isSnoozed && sInfo is not null ? $"Snoozed for {sInfo.FormattedDuration}" : null,
+                SnoozeLabel: isSnoozed && sInfo is not null ? sInfo.FormatSnoozedUntilBadge(settings.Use24HourClock) : null,
+                SnoozeToolTip: isSnoozed && sInfo is not null ? sInfo.FormatSnoozeToolTip(settings.Use24HourClock) : null,
                 IsDismissed: false));
         }
 
@@ -943,21 +968,27 @@ public partial class ShellViewModel(
 
                     bool itemIsSnoozed;
                     string? itemSnoozeLabel;
+                    string? itemSnoozeToolTip;
                     if (entry.IsRecurring)
                     {
                         ReminderSnoozeInfo? occSInfo = null;
                         itemIsSnoozed = !isCompleted && snoozeService is not null &&
                                         snoozeService.IsOccurrenceSnoozed(entry.Reminder.Id, occLocal, out occSInfo);
                         itemSnoozeLabel = itemIsSnoozed && occSInfo is not null
-                            ? $"Snoozed for {occSInfo.FormattedDuration}"
+                            ? occSInfo.FormatSnoozedUntilBadge(settings.Use24HourClock)
+                            : null;
+                        itemSnoozeToolTip = itemIsSnoozed && occSInfo is not null
+                            ? occSInfo.FormatSnoozeToolTip(settings.Use24HourClock)
                             : null;
                     }
                     else
                     {
                         itemIsSnoozed = !isCompleted && entry.IsSnoozed;
                         itemSnoozeLabel = itemIsSnoozed ? entry.SnoozeLabel : null;
+                        itemSnoozeToolTip = itemIsSnoozed ? entry.SnoozeToolTip : null;
                     }
 
+                    var isGcal = string.Equals(entry.Reminder.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
                     dayOccurrences.Add((
                         occLocal.TimeOfDay,
                         new WeekItem(
@@ -971,7 +1002,11 @@ public partial class ShellViewModel(
                             IsCompleted: isCompleted,
                             IsSnoozed: itemIsSnoozed,
                             SnoozeLabel: itemSnoozeLabel,
-                            IsDismissed: entry.IsDismissed)));
+                            IsDismissed: entry.IsDismissed,
+                            SnoozeToolTip: itemSnoozeToolTip,
+                            IsFromGoogleCalendar: isGcal,
+                            GoogleCalendarUrl: isGcal ? entry.Reminder.ExternalUrl : null,
+                            GoogleCalendarColorHex: isGcal ? (string.IsNullOrWhiteSpace(entry.Reminder.ColorHex) ? "#4285F4" : entry.Reminder.ColorHex) : null)));
                 }
             }
 
@@ -1229,7 +1264,41 @@ public partial class ShellViewModel(
         ReminderResponse? reminder,
         DateTimeOffset? focusOccurrenceAt = null)
     {
-        var (statusText, statusTone) = DescribeEventStatus(isCompleted, isSnoozed, snoozeLabel, isDismissed);
+        ReminderSnoozeInfo? activeSnooze = null;
+        if (snoozeService is not null && (!isCompleted || isRecurring))
+        {
+            if (focusOccurrenceAt is { } foc &&
+                snoozeService.IsOccurrenceSnoozed(id, foc, out var occSnooze))
+            {
+                activeSnooze = occSnooze;
+            }
+            else
+            {
+                foreach (var s in snoozeService.GetSnoozesForReminder(id))
+                {
+                    if (reminders.TryGetOccurrence(id, s.DueAt, out var cached) &&
+                        cached is not null &&
+                        (string.Equals(cached.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(cached.Status, "skipped", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+
+                    if (activeSnooze is null || s.SnoozedUntil < activeSnooze.SnoozedUntil)
+                    {
+                        activeSnooze = s;
+                    }
+                }
+            }
+        }
+
+        var effectiveSnoozed = activeSnooze is not null || isSnoozed;
+        var effectiveSnoozeBadge = activeSnooze is not null
+            ? activeSnooze.FormatSnoozedUntilBadge(settings.Use24HourClock)
+            : snoozeLabel;
+        var (statusText, statusTone) = DescribeEventStatus(isCompleted, effectiveSnoozed, effectiveSnoozeBadge, isDismissed);
+        var isFromGoogleCalendar = string.Equals(reminder?.Source, "google_calendar", StringComparison.OrdinalIgnoreCase);
+
         ActiveEventDetail = new EventDetailModalViewModel
         {
             Id = id,
@@ -1240,9 +1309,17 @@ public partial class ShellViewModel(
             StatusText = statusText,
             StatusTone = statusTone,
             IsCompleted = isCompleted,
-            IsSnoozed = isSnoozed,
+            IsSnoozed = effectiveSnoozed,
             IsDismissed = isDismissed,
             IsRecurring = isRecurring,
+            SnoozedUntilText = activeSnooze is not null ? activeSnooze.FormatSnoozedUntilFull(settings.Use24HourClock) : string.Empty,
+            SnoozedAtText = activeSnooze is not null ? activeSnooze.FormatSnoozedAtSummary(settings.Use24HourClock) : string.Empty,
+            FocusedSnoozeDueAt = activeSnooze?.DueAt,
+            IsFromGoogleCalendar = isFromGoogleCalendar,
+            GoogleCalendarUrl = isFromGoogleCalendar ? reminder?.ExternalUrl : null,
+            GoogleCalendarColorHex = isFromGoogleCalendar && !string.IsNullOrWhiteSpace(reminder?.ColorHex)
+                ? reminder.ColorHex
+                : "#4285F4",
         };
 
         if (isRecurring)
@@ -1280,6 +1357,9 @@ public partial class ShellViewModel(
         a.RecurrenceUntil == b.RecurrenceUntil &&
         a.IsCompleted == b.IsCompleted &&
         a.CompletedAt == b.CompletedAt &&
+        string.Equals(a.Source, b.Source, StringComparison.Ordinal) &&
+        string.Equals(a.ExternalUrl, b.ExternalUrl, StringComparison.Ordinal) &&
+        string.Equals(a.ColorHex, b.ColorHex, StringComparison.Ordinal) &&
         ((a.DeviceIds is null && b.DeviceIds is null) ||
          (a.DeviceIds is not null && b.DeviceIds is not null && a.DeviceIds.SequenceEqual(b.DeviceIds)));
 
@@ -1332,12 +1412,14 @@ public partial class ShellViewModel(
                 snoozeService.IsOccurrenceSnoozed(detail.Id, occVm.OccursAt, out var occSnooze))
             {
                 occVm.IsSnoozed = true;
-                occVm.SnoozeLabel = $"Snoozed for {occSnooze.FormattedDuration}";
+                occVm.SnoozeLabel = occSnooze.FormatSnoozedUntilBadge(settings.Use24HourClock);
+                occVm.SnoozeToolTip = occSnooze.FormatSnoozeToolTip(settings.Use24HourClock);
             }
             else
             {
                 occVm.IsSnoozed = false;
                 occVm.SnoozeLabel = null;
+                occVm.SnoozeToolTip = null;
             }
         }
 
@@ -1362,8 +1444,11 @@ public partial class ShellViewModel(
         }
 
         var isSnoozed = earliest is not null;
-        var snoozeLabel = earliest is not null ? $"Snoozed for {earliest.FormattedDuration}" : null;
+        var snoozeLabel = earliest is not null ? earliest.FormatSnoozedUntilBadge(settings.Use24HourClock) : null;
         detail.IsSnoozed = isSnoozed;
+        detail.SnoozedUntilText = earliest is not null ? earliest.FormatSnoozedUntilFull(settings.Use24HourClock) : string.Empty;
+        detail.SnoozedAtText = earliest is not null ? earliest.FormatSnoozedAtSummary(settings.Use24HourClock) : string.Empty;
+        detail.FocusedSnoozeDueAt = earliest?.DueAt;
         var (statusText, statusTone) = DescribeEventStatus(detail.IsCompleted, isSnoozed, snoozeLabel, detail.IsDismissed);
         detail.StatusText = statusText;
         detail.StatusTone = statusTone;
@@ -1403,7 +1488,8 @@ public partial class ShellViewModel(
                 Status = status,
                 DateLabel = $"{localTime.ToString("ddd d MMM", CultureInfo.CurrentCulture)} · {timeStr}",
                 IsSnoozed = isSnoozed,
-                SnoozeLabel = isSnoozed && snoozeInfo is not null ? $"Snoozed for {snoozeInfo.FormattedDuration}" : null,
+                SnoozeLabel = isSnoozed && snoozeInfo is not null ? snoozeInfo.FormatSnoozedUntilBadge(settings.Use24HourClock) : null,
+                SnoozeToolTip = isSnoozed && snoozeInfo is not null ? snoozeInfo.FormatSnoozeToolTip(settings.Use24HourClock) : null,
                 EditText = effectiveBody,
             };
         }
@@ -1668,6 +1754,7 @@ public partial class ShellViewModel(
                 existing.DateLabel = next.DateLabel;
                 existing.IsSnoozed = next.IsSnoozed;
                 existing.SnoozeLabel = next.SnoozeLabel;
+                existing.SnoozeToolTip = next.SnoozeToolTip;
                 if (!existing.IsEditing)
                 {
                     existing.Body = next.Body;
@@ -2175,6 +2262,72 @@ public partial class ShellViewModel(
     }
 
     [RelayCommand]
+    public void OpenActiveEventInGoogleCalendar()
+    {
+        var url = ActiveEventDetail?.GoogleCalendarUrl;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not open Google Calendar event URL");
+            reminders.ShowStatus("Could not open Google Calendar in your browser.", true);
+        }
+    }
+
+    [RelayCommand]
+    public void CancelActiveEventSnooze()
+    {
+        if (snoozeService is null || ActiveEventDetail is not { } detail || string.IsNullOrEmpty(detail.Id))
+        {
+            return;
+        }
+
+        if (detail.FocusedSnoozeDueAt is { } focusedDue && detail.IsRecurring)
+        {
+            snoozeService.CancelOccurrenceSnooze(detail.Id, focusedDue);
+        }
+        else
+        {
+            snoozeService.CancelSnooze(detail.Id);
+        }
+
+        RefreshActiveEventDetailSnoozeState();
+        reminders.ShowStatus("Snooze cancelled.", false);
+    }
+
+    [RelayCommand]
+    public void UnsnoozeOccurrence(OccurrenceItemViewModel? item)
+    {
+        if (snoozeService is null || item is null)
+        {
+            return;
+        }
+
+        snoozeService.CancelOccurrenceSnooze(item.ReminderId, item.OccursAt);
+        item.IsSnoozed = false;
+        item.SnoozeLabel = null;
+        item.SnoozeToolTip = null;
+        RefreshActiveEventDetailSnoozeState();
+        reminders.ShowStatus("Snooze cancelled.", false);
+    }
+
+    [RelayCommand]
     public void CloseEventDetail()
     {
         if (EventDetailCloseRequested is not null)
@@ -2335,6 +2488,7 @@ public partial class DevicesViewModel(
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     [NotifyPropertyChangedFor(nameof(SelectedDeviceStatus))]
+    [NotifyPropertyChangedFor(nameof(IsRenameChanged))]
     private DeviceItem? _selectedDevice;
 
     [ObservableProperty]
@@ -2348,7 +2502,13 @@ public partial class DevicesViewModel(
     private bool _isLogOpen;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRenameChanged))]
     private string _renameTo = string.Empty;
+
+    public bool IsRenameChanged =>
+        SelectedDevice is not null &&
+        !string.IsNullOrWhiteSpace(RenameTo) &&
+        !string.Equals(RenameTo.Trim(), SelectedDevice.DisplayName, StringComparison.Ordinal);
 
     /// <summary>Every PC registered to the account, including this one.</summary>
     public ObservableCollection<DeviceItem> Items { get; } = [];
@@ -2476,7 +2636,7 @@ public partial class DevicesViewModel(
             // that is no longer in it: the list shows nothing selected while the
             // command buttons stay enabled, which is exactly the state a reload
             // on reconnect used to produce.
-            var previous = SelectedDevice?.Id;
+            var previous = SelectedDevice?.Id ?? settings?.SelectedOtherDeviceId;
 
             Items.Clear();
 
@@ -2554,14 +2714,17 @@ public partial class DevicesViewModel(
         if (string.Equals(previousSelectedId, updated.Id, StringComparison.Ordinal))
         {
             SelectedDevice = Others.FirstOrDefault(item => item.Id == updated.Id) ?? Others.FirstOrDefault();
+            RenameTo = SelectedDevice?.DisplayName ?? string.Empty;
         }
 
+        OnPropertyChanged(nameof(IsRenameChanged));
         RebuildSelectedDetail();
         Refreshed?.Invoke();
     }
 
     private void RebuildOthers()
     {
+        var preferredId = SelectedDevice?.Id ?? settings?.SelectedOtherDeviceId;
         Others.Clear();
 
         foreach (var device in Items.Where(d => d.Id != _thisPcId))
@@ -2571,12 +2734,18 @@ public partial class DevicesViewModel(
 
         if (SelectedDevice is null || Others.All(d => d.Id != SelectedDevice.Id))
         {
-            SelectedDevice = Others.FirstOrDefault();
+            SelectedDevice = (preferredId is not null
+                ? Others.FirstOrDefault(d => d.Id == preferredId)
+                : null) ?? Others.FirstOrDefault();
         }
     }
 
     partial void OnSelectedDeviceChanged(DeviceItem? value)
     {
+        if (value is not null && settings is not null)
+        {
+            settings.SelectedOtherDeviceId = value.Id;
+        }
         RenameTo = value?.DisplayName ?? string.Empty;
         IsLogOpen = false;
         RebuildSelectedDetail();

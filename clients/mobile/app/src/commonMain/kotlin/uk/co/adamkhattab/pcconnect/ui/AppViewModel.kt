@@ -122,6 +122,7 @@ class AppViewModel(
     private val inFlightDeletesLock = PlatformLock()
     private val inFlightFullDeletes: MutableSet<String> = HashSet()
     private var pendingUndo: PendingReminderUndo? = null
+    private var googleCalendarKnownDisconnected = false
     private var nextMessageId: Long = 1L
     private var nextPendingCommandId: Long = 1L
     private var nextLockSessionId: Long = 1L
@@ -287,6 +288,7 @@ class AppViewModel(
     fun signIn(email: String, password: String) = launchWithMessage {
         AppLog.i(TAG, "Signing in")
         api.login(email, password)
+        googleCalendarKnownDisconnected = false
         runCatching { tokens.saveOfflinePasswordVerifier(password) }
         _state.update { it.copy(isAppLocked = false, appLockError = null) }
         onSignedIn()
@@ -381,6 +383,7 @@ class AppViewModel(
     fun refresh() = launchWithMessage {
         try {
             flushOfflineOutbox()
+            syncGoogleCalendarOnManualRefresh()
             refreshAll()
         } catch (error: Throwable) {
             if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
@@ -388,6 +391,30 @@ class AppViewModel(
             } else {
                 throw error
             }
+        }
+    }
+
+    private suspend fun syncGoogleCalendarOnManualRefresh() {
+        val currentStatus = _state.value.googleCalendar
+        if (googleCalendarKnownDisconnected && currentStatus?.isConnected != true) return
+        if (currentStatus != null && !currentStatus.isConnected) return
+
+        try {
+            val sync = api.syncGoogleCalendar()
+            googleCalendarKnownDisconnected = !sync.status.isConnected
+            _state.update { it.copy(googleCalendar = sync.status) }
+        } catch (failure: ApiException) {
+            if (failure.code == ErrorCodes.GOOGLE_CALENDAR_NOT_CONNECTED ||
+                failure.code == ErrorCodes.GOOGLE_CALENDAR_NOT_CONFIGURED ||
+                failure.statusCode == 404 ||
+                failure.statusCode == 503
+            ) {
+                googleCalendarKnownDisconnected = true
+            } else {
+                AppLog.d(TAG, "Google Calendar sync on refresh failed: ${failure.code}")
+            }
+        } catch (ignored: Throwable) {
+            AppLog.d(TAG, "Google Calendar sync on refresh skipped: ${ignored.message}")
         }
     }
 
@@ -443,32 +470,55 @@ class AppViewModel(
     }
 
     private suspend fun refreshAll() {
-        val devices = api.devices()
-        offlineStore?.saveDevices(devices)
+        // Warm the access token once so the parallel calls below do not race a refresh.
+        api.accessToken()
 
-        val profile = runCatching { api.profile() }.getOrNull()
+        val (devices, profile, serverReminders, commands, googleCalendarStatus) = coroutineScope {
+            val devicesDeferred = async { api.devices() }
+            val profileDeferred = async { runCatching { api.profile() }.getOrNull() }
+            val remindersDeferred = async { runCatching { api.reminders() }.getOrNull() }
+            val commandsDeferred = async { runCatching { api.commands() }.getOrNull() }
+            val gcalDeferred = async { runCatching { api.googleCalendarStatus() }.getOrNull() }
+            RefreshSnapshot(
+                devices = devicesDeferred.await(),
+                profile = profileDeferred.await(),
+                reminders = remindersDeferred.await(),
+                commands = commandsDeferred.await(),
+                googleCalendar = gcalDeferred.await(),
+            )
+        }
+
+        offlineStore?.saveDevices(devices)
         if (profile != null) {
             offlineStore?.saveProfile(profile)
         }
-
-        val serverReminders = runCatching { api.reminders() }.getOrNull()
         val mergedReminders = if (serverReminders != null) {
             offlineStore?.saveServerReminders(serverReminders) ?: serverReminders.sortedBy { it.dueAt }
         } else {
             null
         }
-        val googleCalendarStatus = runCatching { api.googleCalendarStatus() }.getOrNull()
+        if (googleCalendarStatus != null) {
+            googleCalendarKnownDisconnected = !googleCalendarStatus.isConnected
+        }
 
         _state.update {
             it.copy(
                 profile = profile ?: it.profile,
                 devices = devices,
-                commands = runCatching { api.commands() }.getOrDefault(it.commands),
+                commands = commands ?: it.commands,
                 reminders = mergedReminders ?: it.reminders,
                 googleCalendar = googleCalendarStatus ?: it.googleCalendar,
             )
         }
     }
+
+    private data class RefreshSnapshot(
+        val devices: List<Device>,
+        val profile: Profile?,
+        val reminders: List<Reminder>?,
+        val commands: List<Command>?,
+        val googleCalendar: GoogleCalendarStatus?,
+    )
 
     private suspend fun refreshReminders() {
         flushOfflineOutbox()
@@ -753,7 +803,6 @@ class AppViewModel(
             ) { state ->
                 state.copy(reminders = state.reminders.upsertAll(created))
             }
-            syncAfterAction()
         } catch (error: Throwable) {
             if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
 
@@ -827,6 +876,9 @@ class AppViewModel(
                 createdAt = previous?.createdAt ?: nowIso,
                 updatedAt = nowIso,
                 deviceIds = schedule.targetDeviceIds,
+                source = previous?.source,
+                externalUrl = previous?.externalUrl,
+                colorHex = previous?.colorHex,
             )
         }
 
@@ -851,7 +903,6 @@ class AppViewModel(
             ) { state ->
                 state.copy(reminders = state.reminders.upsert(updated))
             }
-            syncAfterAction()
         } catch (error: Throwable) {
             if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
 
@@ -866,7 +917,7 @@ class AppViewModel(
         }
     }
 
-    fun toggleReminder(reminder: Reminder) = launchWithMessage {
+    fun toggleReminder(reminder: Reminder) {
         val nextCompleted = !reminder.isCompleted
         val nowIso = Clock.System.now().toString()
         val optimistic = reminder.copy(
@@ -875,29 +926,34 @@ class AppViewModel(
             updatedAt = nowIso,
         )
 
+        // Apply immediately so tapping the checkbox feels instantaneous.
+        _state.update { state -> state.copy(reminders = state.reminders.upsert(optimistic)) }
+
         if (offlineStore != null && ReminderOfflineStore.isLocalId(reminder.id)) {
             offlineStore.enqueueComplete(reminder.id, nextCompleted, null, optimistic)
-            _state.update { state -> state.copy(reminders = state.reminders.upsert(optimistic)) }
-            return@launchWithMessage
+            return
         }
 
-        try {
-            val updated = api.completeReminder(reminder.id, nextCompleted)
-            offlineStore?.upsertCachedReminder(updated)
-            _state.update { state -> state.copy(reminders = state.reminders.upsert(updated)) }
-            syncAfterAction()
-        } catch (error: Throwable) {
-            if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
-
-            offlineStore.enqueueComplete(reminder.id, nextCompleted, null, optimistic)
-            emitMessage(
-                text = if (nextCompleted) {
-                    "Completed offline — will sync when connected."
+        viewModelScope.launch {
+            try {
+                val updated = api.completeReminder(reminder.id, nextCompleted)
+                offlineStore?.upsertCachedReminder(updated)
+                _state.update { state -> state.copy(reminders = state.reminders.upsert(updated)) }
+            } catch (error: Throwable) {
+                if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
+                    offlineStore.enqueueComplete(reminder.id, nextCompleted, null, optimistic)
+                    emitMessage(
+                        text = if (nextCompleted) {
+                            "Completed offline — will sync when connected."
+                        } else {
+                            "Reopened offline — will sync when connected."
+                        },
+                    )
                 } else {
-                    "Reopened offline — will sync when connected."
-                },
-            ) { state ->
-                state.copy(reminders = state.reminders.upsert(optimistic))
+                    // Revert optimistic change on real server rejection.
+                    _state.update { state -> state.copy(reminders = state.reminders.upsert(reminder)) }
+                    emitMessage((error as? ApiException)?.message ?: "Could not update reminder.")
+                }
             }
         }
     }
@@ -926,7 +982,6 @@ class AppViewModel(
             ) { state ->
                 state.copy(reminders = state.reminders.removeById(reminder.id))
             }
-            syncAfterAction()
         } catch (error: Throwable) {
             if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
 
@@ -998,7 +1053,6 @@ class AppViewModel(
                     state.copy(reminders = state.reminders.removeById(reminder.id))
                 }
             }
-            syncAfterAction()
         } catch (error: Throwable) {
             if (offlineStore == null || !ReminderOfflineStore.isTransientOffline(error)) throw error
 
@@ -1434,6 +1488,7 @@ class AppViewModel(
         viewModelScope.launch {
             val status = runCatching { api.googleCalendarStatus() }.getOrNull() ?: return@launch
             val wasConnected = _state.value.googleCalendar?.isConnected == true
+            googleCalendarKnownDisconnected = !status.isConnected
             _state.update { it.copy(googleCalendar = status) }
             if (!wasConnected && status.isConnected) {
                 emitMessage("Google Calendar connected.")

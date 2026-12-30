@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -21,7 +22,9 @@ public sealed class AlertReminderRowItem : INotifyPropertyChanged
     private string _reminderId;
     private string _body;
     private TimeSpan? _snoozedFor;
+    private DateTimeOffset? _snoozedAt;
     private TimeSpan _selectedSnooze;
+    private readonly bool _use24HourClock;
 
     public AlertReminderRowItem(
         DueAlertItem source,
@@ -29,15 +32,22 @@ public sealed class AlertReminderRowItem : INotifyPropertyChanged
         Brush foregroundBrush,
         Brush surfaceBrush,
         Brush borderBrush,
-        Brush controlBorderBrush)
+        Brush controlBorderBrush,
+        TimeSpan? defaultSnooze = null)
     {
         _key = source.Key;
         _reminderId = source.ReminderId;
         _body = source.Body;
+        _use24HourClock = use24HourClock;
         DueAt = source.DueAt;
         IsRecurring = source.IsRecurring;
         _snoozedFor = source.SnoozedFor;
-        _selectedSnooze = source.SnoozedFor ?? TimeSpan.FromMinutes(10);
+        _snoozedAt = source.SnoozedAt;
+        IsFromGoogleCalendar = source.IsFromGoogleCalendar;
+        GoogleCalendarColorHex = source.GoogleCalendarColorHex;
+        GoogleCalendarUrl = source.GoogleCalendarUrl;
+        GoogleCalendarColorBrush = CreateEventColorBrush(source.GoogleCalendarColorHex);
+        _selectedSnooze = source.SnoozedFor ?? defaultSnooze ?? TimeSpan.FromMinutes(10);
         FormattedSchedule = ReminderWindow.FormatDueSchedule(source.DueAt, use24HourClock);
         RowForegroundBrush = foregroundBrush;
         RowSurfaceBrush = surfaceBrush;
@@ -45,10 +55,36 @@ public sealed class AlertReminderRowItem : INotifyPropertyChanged
         RowControlBorderBrush = controlBorderBrush;
     }
 
+    private static Brush CreateEventColorBrush(string? hex)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(hex) && ColorConverter.ConvertFromString(hex) is Color c)
+            {
+                var brush = new SolidColorBrush(c);
+                brush.Freeze();
+                return brush;
+            }
+        }
+        catch (FormatException)
+        {
+            // Fallback below.
+        }
+
+        var fallback = new SolidColorBrush(Color.FromRgb(0x42, 0x85, 0xF4));
+        fallback.Freeze();
+        return fallback;
+    }
+
     public string Key => _key;
     public string ReminderId => _reminderId;
     public DateTimeOffset DueAt { get; }
     public bool IsRecurring { get; }
+    public bool IsFromGoogleCalendar { get; }
+    public string? GoogleCalendarColorHex { get; }
+    public string? GoogleCalendarUrl { get; }
+    public Brush GoogleCalendarColorBrush { get; }
+    public Visibility GoogleCalendarVisibility => IsFromGoogleCalendar ? Visibility.Visible : Visibility.Collapsed;
     public string FormattedSchedule { get; }
 
     public Brush RowForegroundBrush { get; }
@@ -103,18 +139,32 @@ public sealed class AlertReminderRowItem : INotifyPropertyChanged
         }
     }
 
+    public DateTimeOffset? SnoozedAt
+    {
+        get => _snoozedAt;
+        set
+        {
+            if (_snoozedAt == value) return;
+            _snoozedAt = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SnoozedLabel));
+        }
+    }
+
     public Visibility RecurringVisibility => IsRecurring ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SnoozedVisibility => _snoozedFor.HasValue ? Visibility.Visible : Visibility.Collapsed;
 
     public string SnoozedLabel => _snoozedFor is { } d
-        ? $"Snoozed for {ReminderSnoozeInfo.FormatDuration(d)}"
+        ? (_snoozedAt is { } sa
+            ? $"Snoozed {ReminderSnoozeInfo.FormatTargetMoment(sa, _use24HourClock)} ({ReminderSnoozeInfo.FormatDuration(d)})"
+            : $"Snoozed for {ReminderSnoozeInfo.FormatDuration(d)}")
         : string.Empty;
 
     public string SelectedSnoozeShortLabel =>
         $"Snooze {ReminderSnoozeInfo.FormatDuration(_selectedSnooze)}";
 
     public DueAlertItem ToDueAlertItem() =>
-        new(Key, ReminderId, Body, DueAt, IsRecurring, SnoozedFor);
+        new(Key, ReminderId, Body, DueAt, IsRecurring, SnoozedFor, SnoozedAt, IsFromGoogleCalendar, GoogleCalendarColorHex, GoogleCalendarUrl);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -129,6 +179,7 @@ public partial class ReminderWindow : Window
     private readonly Func<IReadOnlyList<DueAlertItem>, Task>? _onCompleteAll;
     private readonly Action<DueAlertItem, TimeSpan>? _onSnoozeOne;
     private readonly Action<IReadOnlyList<DueAlertItem>, TimeSpan>? _onSnoozeAll;
+    private readonly Action<TimeSpan>? _onDefaultSnoozeChanged;
     private readonly Action? _onBeforeHide;
     private readonly string _pcName;
     private readonly bool _use24HourClock;
@@ -138,6 +189,7 @@ public partial class ReminderWindow : Window
     private Brush _rowBorderBrush = CreateFrozenBrush(Color.FromArgb(0x2E, 0xF8, 0xFA, 0xFC));
     private Brush _rowControlBorderBrush = CreateFrozenBrush(Color.FromArgb(0x52, 0xF8, 0xFA, 0xFC));
 
+    private TimeSpan _defaultSnooze = TimeSpan.FromMinutes(10);
     private TimeSpan _selectedSnooze = TimeSpan.FromMinutes(10);
     private TimeSpan _selectedBatchSnooze = TimeSpan.FromMinutes(10);
     private bool _isBatchMode;
@@ -146,6 +198,12 @@ public partial class ReminderWindow : Window
     private bool _inBoundsSync;
     private Win32Rect? _appliedMonitorRect;
     private ScrollViewer? _batchScrollViewer;
+    private ScrollViewer? _smoothScrollViewer;
+    private double _smoothCurrentOffset;
+    private double _smoothTargetOffset;
+    private double _smoothLastAppliedOffset;
+    private bool _isSmoothScrollHooked;
+    private long _lastRenderTimestamp;
 
     private static SolidColorBrush CreateFrozenBrush(Color color)
     {
@@ -197,7 +255,9 @@ public partial class ReminderWindow : Window
         Action<DueAlertItem, TimeSpan>? onSnoozeOne = null,
         Action<IReadOnlyList<DueAlertItem>, TimeSpan>? onSnoozeAll = null,
         bool use24HourClock = true,
-        Action? onBeforeHide = null)
+        Action? onBeforeHide = null,
+        TimeSpan? defaultSnooze = null,
+        Action<TimeSpan>? onDefaultSnoozeChanged = null)
     {
         InitializeComponent();
 
@@ -208,6 +268,17 @@ public partial class ReminderWindow : Window
         _onSnoozeOne = onSnoozeOne;
         _onSnoozeAll = onSnoozeAll;
         _onBeforeHide = onBeforeHide;
+        _onDefaultSnoozeChanged = onDefaultSnoozeChanged;
+
+        if (defaultSnooze is { TotalMinutes: >= 1 } configuredSnooze)
+        {
+            _defaultSnooze = configuredSnooze;
+        }
+        _selectedSnooze = _defaultSnooze;
+        _selectedBatchSnooze = _defaultSnooze;
+        var initialSnoozeLabel = ReminderSnoozeInfo.FormatDuration(_defaultSnooze);
+        SnoozeDurationText.Text = initialSnoozeLabel;
+        SnoozeAllDurationText.Text = initialSnoozeLabel;
 
         // Pre-handle initial bounds before SourceInitialized sizes the HWND to
         // the exact physical monitor rectangle (rcMonitor).
@@ -225,6 +296,7 @@ public partial class ReminderWindow : Window
         Closed += (_, _) =>
         {
             _isClosed = true;
+            UnhookSmoothScroll();
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         };
 
@@ -421,6 +493,7 @@ public partial class ReminderWindow : Window
             {
                 existing.Body = item.Body;
                 existing.SnoozedFor = item.SnoozedFor;
+                existing.SnoozedAt = item.SnoozedAt;
                 continue;
             }
 
@@ -430,7 +503,8 @@ public partial class ReminderWindow : Window
                 _foregroundBrush,
                 _rowSurfaceBrush,
                 _rowBorderBrush,
-                _rowControlBorderBrush);
+                _rowControlBorderBrush,
+                _defaultSnooze);
 
             var insertAt = 0;
             while (insertAt < _items.Count && _items[insertAt].DueAt <= row.DueAt)
@@ -513,12 +587,38 @@ public partial class ReminderWindow : Window
             EyebrowText.Text = $"REMINDER · {upperPc}";
             BodyText.Text = single.Body;
 
+            if (single.IsFromGoogleCalendar)
+            {
+                GoogleCalendarBadge.Visibility = Visibility.Visible;
+                GoogleCalendarColorDot.Fill = single.GoogleCalendarColorBrush;
+                SingleEventColorStripe.Background = single.GoogleCalendarColorBrush;
+                SingleEventColorStripe.Visibility = Visibility.Visible;
+                if (single.GoogleCalendarColorBrush is SolidColorBrush scb)
+                {
+                    GoogleCalendarBadge.BorderBrush = CreateFrozenBrush(Color.FromArgb(0x99, scb.Color.R, scb.Color.G, scb.Color.B));
+                }
+            }
+            else
+            {
+                GoogleCalendarBadge.Visibility = Visibility.Collapsed;
+                SingleEventColorStripe.Visibility = Visibility.Collapsed;
+            }
+
             if (single.SnoozedFor is { } duration)
             {
                 var formatted = ReminderSnoozeInfo.FormatDuration(duration);
                 SnoozedBadge.Visibility = Visibility.Visible;
-                SnoozedBadgeText.Text = $"Snoozed for {formatted}";
-                TimeText.Text = $"{single.FormattedSchedule} · Snoozed for {formatted}";
+                if (single.SnoozedAt is { } sa)
+                {
+                    var snoozedWhen = ReminderSnoozeInfo.FormatTargetMoment(sa, _use24HourClock);
+                    SnoozedBadgeText.Text = $"Snoozed {snoozedWhen} ({formatted})";
+                    TimeText.Text = $"Due {single.FormattedSchedule} · Snoozed {snoozedWhen} for {formatted}";
+                }
+                else
+                {
+                    SnoozedBadgeText.Text = $"Snoozed for {formatted}";
+                    TimeText.Text = $"{single.FormattedSchedule} · Snoozed for {formatted}";
+                }
                 _selectedSnooze = duration;
                 SnoozeDurationText.Text = formatted;
             }
@@ -533,6 +633,7 @@ public partial class ReminderWindow : Window
             SingleModePanel.Visibility = Visibility.Collapsed;
             BatchModePanel.Visibility = Visibility.Visible;
             SnoozedBadge.Visibility = Visibility.Collapsed;
+            GoogleCalendarBadge.Visibility = Visibility.Collapsed;
             HintText.Visibility = Visibility.Collapsed;
             CountBadge.Visibility = Visibility.Visible;
 
@@ -654,9 +755,69 @@ public partial class ReminderWindow : Window
         }
 
         var notches = (double)e.Delta / Mouse.MouseWheelDeltaForOneLine;
-        var target = Math.Clamp(activeScroller.VerticalOffset - (48.0 * notches), 0.0, activeScroller.ScrollableHeight);
-        activeScroller.ScrollToVerticalOffset(target);
+        var step = 64.0 * notches;
+
+        if (!ReferenceEquals(_smoothScrollViewer, activeScroller) || !_isSmoothScrollHooked)
+        {
+            _smoothScrollViewer = activeScroller;
+            _smoothCurrentOffset = activeScroller.VerticalOffset;
+            _smoothTargetOffset = activeScroller.VerticalOffset;
+            _smoothLastAppliedOffset = activeScroller.VerticalOffset;
+        }
+
+        _smoothTargetOffset = Math.Clamp(_smoothTargetOffset - step, 0.0, activeScroller.ScrollableHeight);
+
+        if (!_isSmoothScrollHooked)
+        {
+            _isSmoothScrollHooked = true;
+            _lastRenderTimestamp = Stopwatch.GetTimestamp();
+            CompositionTarget.Rendering += OnSmoothScrollFrame;
+        }
+
         e.Handled = true;
+    }
+
+    private void OnSmoothScrollFrame(object? sender, EventArgs e)
+    {
+        var sv = _smoothScrollViewer;
+        if (sv is null || _isClosingOrClosedCheck() || !sv.IsVisible || Math.Abs(sv.VerticalOffset - _smoothLastAppliedOffset) > 1.5)
+        {
+            UnhookSmoothScroll();
+            return;
+        }
+
+        var now = Stopwatch.GetTimestamp();
+        var elapsed = (now - _lastRenderTimestamp) / (double)Stopwatch.Frequency;
+        _lastRenderTimestamp = now;
+
+        var dt = Math.Clamp(elapsed, 0.001, 0.05);
+        var alpha = 1.0 - Math.Exp(-18.0 * dt);
+
+        _smoothTargetOffset = Math.Clamp(_smoothTargetOffset, 0.0, sv.ScrollableHeight);
+        _smoothCurrentOffset += (_smoothTargetOffset - _smoothCurrentOffset) * alpha;
+
+        if (Math.Abs(_smoothTargetOffset - _smoothCurrentOffset) < 0.35)
+        {
+            _smoothLastAppliedOffset = _smoothTargetOffset;
+            sv.ScrollToVerticalOffset(_smoothTargetOffset);
+            UnhookSmoothScroll();
+            return;
+        }
+
+        _smoothLastAppliedOffset = _smoothCurrentOffset;
+        sv.ScrollToVerticalOffset(_smoothCurrentOffset);
+    }
+
+    private bool _isClosingOrClosedCheck() => _isClosing || _isClosed;
+
+    private void UnhookSmoothScroll()
+    {
+        _smoothScrollViewer = null;
+        if (_isSmoothScrollHooked)
+        {
+            _isSmoothScrollHooked = false;
+            CompositionTarget.Rendering -= OnSmoothScrollFrame;
+        }
     }
 
     private void DismissAndClose(Action? postCloseAction = null)
@@ -722,10 +883,34 @@ public partial class ReminderWindow : Window
         DismissAndClose(() => _onSnoozeOne?.Invoke(single, duration));
     }
 
+    private string FormatSnoozeOptionLabel(string durationLabel, TimeSpan duration) =>
+        $"{durationLabel}  ({ReminderSnoozeInfo.FormatTargetMoment(DateTimeOffset.Now + duration, _use24HourClock)})";
+
+    private void RefreshContextMenuHeaders(ContextMenu menu)
+    {
+        var specs = new (string Label, TimeSpan Duration)[]
+        {
+            ("10 mins", TimeSpan.FromMinutes(10)),
+            ("30 mins", TimeSpan.FromMinutes(30)),
+            ("1 hour", TimeSpan.FromHours(1)),
+            ("1 day", TimeSpan.FromDays(1)),
+            ("1 week", TimeSpan.FromDays(7)),
+        };
+
+        for (var i = 0; i < menu.Items.Count && i < specs.Length; i++)
+        {
+            if (menu.Items[i] is MenuItem mi)
+            {
+                mi.Header = FormatSnoozeOptionLabel(specs[i].Label, specs[i].Duration);
+            }
+        }
+    }
+
     private void OnSnoozeDropdownClick(object sender, RoutedEventArgs e)
     {
         if (SnoozeContextMenu != null)
         {
+            RefreshContextMenuHeaders(SnoozeContextMenu);
             SnoozeContextMenu.PlacementTarget = SnoozeDropdownButton;
             SnoozeContextMenu.Placement = PlacementMode.Bottom;
             SnoozeContextMenu.IsOpen = true;
@@ -736,11 +921,15 @@ public partial class ReminderWindow : Window
     private void OnSnooze10m(object sender, RoutedEventArgs e) => SnoozeSingle(TimeSpan.FromMinutes(10), "10 mins");
     private void OnSnooze30m(object sender, RoutedEventArgs e) => SnoozeSingle(TimeSpan.FromMinutes(30), "30 mins");
     private void OnSnooze1h(object sender, RoutedEventArgs e) => SnoozeSingle(TimeSpan.FromHours(1), "1 hour");
+    private void OnSnooze1d(object sender, RoutedEventArgs e) => SnoozeSingle(TimeSpan.FromDays(1), "1 day");
+    private void OnSnooze1w(object sender, RoutedEventArgs e) => SnoozeSingle(TimeSpan.FromDays(7), "1 week");
 
     private void SnoozeSingle(TimeSpan duration, string label)
     {
         if (_items.Count == 0 || _isClosing) return;
         _selectedSnooze = duration;
+        _defaultSnooze = duration;
+        _onDefaultSnoozeChanged?.Invoke(duration);
         SnoozeDurationText.Text = label;
         CompletedButton.IsEnabled = false;
         SnoozeButton.IsEnabled = false;
@@ -772,6 +961,7 @@ public partial class ReminderWindow : Window
     {
         if (SnoozeAllContextMenu != null)
         {
+            RefreshContextMenuHeaders(SnoozeAllContextMenu);
             SnoozeAllContextMenu.PlacementTarget = SnoozeAllDropdownButton;
             SnoozeAllContextMenu.Placement = PlacementMode.Bottom;
             SnoozeAllContextMenu.IsOpen = true;
@@ -800,9 +990,25 @@ public partial class ReminderWindow : Window
         SnoozeAllWith(_selectedBatchSnooze);
     }
 
+    private void OnSnoozeAll1d(object sender, RoutedEventArgs e)
+    {
+        _selectedBatchSnooze = TimeSpan.FromDays(1);
+        SnoozeAllDurationText.Text = "1 day";
+        SnoozeAllWith(_selectedBatchSnooze);
+    }
+
+    private void OnSnoozeAll1w(object sender, RoutedEventArgs e)
+    {
+        _selectedBatchSnooze = TimeSpan.FromDays(7);
+        SnoozeAllDurationText.Text = "1 week";
+        SnoozeAllWith(_selectedBatchSnooze);
+    }
+
     private void SnoozeAllWith(TimeSpan duration)
     {
         if (_items.Count == 0 || _isClosing) return;
+        _defaultSnooze = duration;
+        _onDefaultSnoozeChanged?.Invoke(duration);
         CompleteAllButton.IsEnabled = false;
         SnoozeAllButton.IsEnabled = false;
         SnoozeAllDropdownButton.IsEnabled = false;
@@ -866,7 +1072,7 @@ public partial class ReminderWindow : Window
         var itemStyle = TryFindResource("AlertSnoozeMenuItemStyle") as Style;
         void AddOption(string label, TimeSpan duration)
         {
-            var mi = new MenuItem { Header = label, Style = itemStyle };
+            var mi = new MenuItem { Header = FormatSnoozeOptionLabel(label, duration), Style = itemStyle };
             mi.Click += (_, _) =>
             {
                 row.SelectedSnooze = duration;
@@ -878,6 +1084,8 @@ public partial class ReminderWindow : Window
         AddOption("10 mins", TimeSpan.FromMinutes(10));
         AddOption("30 mins", TimeSpan.FromMinutes(30));
         AddOption("1 hour", TimeSpan.FromHours(1));
+        AddOption("1 day", TimeSpan.FromDays(1));
+        AddOption("1 week", TimeSpan.FromDays(7));
 
         menu.IsOpen = true;
         e.Handled = true;
@@ -885,6 +1093,8 @@ public partial class ReminderWindow : Window
 
     private void SnoozeRowItem(AlertReminderRowItem row, TimeSpan duration)
     {
+        _defaultSnooze = duration;
+        _onDefaultSnoozeChanged?.Invoke(duration);
         var alert = row.ToDueAlertItem();
         _items.Remove(row);
 

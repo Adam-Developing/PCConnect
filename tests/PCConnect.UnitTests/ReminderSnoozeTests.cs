@@ -39,6 +39,10 @@ public sealed class ReminderSnoozeTests : IDisposable
     [InlineData(30, "30 mins")]
     [InlineData(60, "1 hour")]
     [InlineData(120, "2 hours")]
+    [InlineData(1440, "1 day")]
+    [InlineData(2880, "2 days")]
+    [InlineData(10080, "1 week")]
+    [InlineData(20160, "2 weeks")]
     public void ReminderSnoozeInfo_FormatDuration_formats_naturally(int minutes, string expected)
     {
         var duration = TimeSpan.FromMinutes(minutes);
@@ -209,9 +213,11 @@ public sealed class ReminderSnoozeTests : IDisposable
 
         var rowAfter = _vm.Rows.Single(r => r.Id == "rem-100");
         rowAfter.IsSnoozed.ShouldBeTrue();
-        rowAfter.SnoozeLabel.ShouldBe("Snoozed for 10 mins");
+        rowAfter.SnoozeLabel.ShouldNotBeNull();
+        rowAfter.SnoozeLabel.ShouldStartWith("Snoozed until ");
         rowAfter.SnoozeToolTip.ShouldNotBeNull();
-        rowAfter.SnoozeToolTip.ShouldContain("Snoozed for 10 mins");
+        rowAfter.SnoozeToolTip.ShouldContain("Rings next:");
+        rowAfter.SnoozeToolTip.ShouldContain("(for 10 mins)");
         rowAfter.IsOverdue.ShouldBeFalse();
     }
 
@@ -241,7 +247,10 @@ public sealed class ReminderSnoozeTests : IDisposable
         var row = _vm.Rows.FirstOrDefault(r => r.Id == "rem-past-snoozed");
         row.ShouldNotBeNull();
         row.IsSnoozed.ShouldBeTrue();
-        row.SnoozeLabel.ShouldBe("Snoozed for 30 mins");
+        row.SnoozeLabel.ShouldNotBeNull();
+        row.SnoozeLabel.ShouldStartWith("Snoozed until ");
+        row.SnoozeToolTip.ShouldNotBeNull();
+        row.SnoozeToolTip.ShouldContain("(for 30 mins)");
     }
 
     [Fact]
@@ -357,7 +366,106 @@ public sealed class ReminderSnoozeTests : IDisposable
         snoozedCount.ShouldBe(5);
         batchSnoozedCount.ShouldBe(1);
         rowsResetCount.ShouldBe(1);
-        _vm.StatusMessage.ShouldBe("5 reminders snoozed for 10 mins.");
+        _vm.StatusMessage.ShouldStartWith("5 reminders snoozed until ");
+        _vm.StatusMessage.ShouldEndWith(" (10 mins).");
+    }
+
+    [Fact]
+    public void Snooze_persists_long_durations_across_reload_and_surfaces_expired_startup_snoozes()
+    {
+        var tempSettingsPath = Path.Combine(Path.GetTempPath(), $"pcconnect_snooze_settings_{Guid.NewGuid():N}.json");
+        try
+        {
+            var capturedTimers = new List<(TimeSpan Interval, Action OnTick)>();
+            IDisposable CaptureTimer(TimeSpan interval, Action onTick)
+            {
+                capturedTimers.Add((interval, onTick));
+                return new DisposableAction(() => { });
+            }
+
+            var settings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempSettingsPath);
+            var service = new ReminderSnoozeService(settings, CaptureTimer);
+
+            var due1 = DateTimeOffset.UtcNow.AddMinutes(-15);
+            var due2 = DateTimeOffset.UtcNow.AddMinutes(-10);
+            var due3 = DateTimeOffset.UtcNow.AddMinutes(-5);
+            var due4 = DateTimeOffset.UtcNow.AddMinutes(-2);
+
+            service.Snooze("rem-day", "Daily follow-up", due1, TimeSpan.FromDays(1));
+            service.Snooze("rem-week", "Weekly review", due2, TimeSpan.FromDays(7));
+            service.SnoozeBatch(
+                [
+                    ("rem-b1", "Batch 1", due3),
+                    ("rem-b2", "Batch 2", due4),
+                ],
+                TimeSpan.FromDays(1));
+            settings.Flush();
+
+            capturedTimers.Clear();
+            var reloadedSettings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempSettingsPath);
+            var reloadedService = new ReminderSnoozeService(reloadedSettings, CaptureTimer);
+
+            reloadedService.IsSnoozed("rem-day", out var dayInfo).ShouldBeTrue();
+            dayInfo.FormattedDuration.ShouldBe("1 day");
+            reloadedService.IsSnoozed("rem-week", out var weekInfo).ShouldBeTrue();
+            weekInfo.FormattedDuration.ShouldBe("1 week");
+            reloadedService.IsSnoozed("rem-b1", out _).ShouldBeTrue();
+            reloadedService.IsSnoozed("rem-b2", out _).ShouldBeTrue();
+            // 1 day + 1 week + 1 shared batch timer = 3 timers
+            capturedTimers.Count.ShouldBe(3);
+
+            // Simulate a 1-day snooze that expired while the app was closed
+            var expiredSnoozedAt = DateTimeOffset.Now.AddDays(-1).AddMinutes(-5);
+            reloadedSettings.SaveActiveSnoozes([
+                new PersistedSnoozeEntry(
+                    "rem-expired",
+                    "Overdue snoozed task",
+                    DateTimeOffset.UtcNow.AddDays(-2),
+                    DurationMinutes: 1440,
+                    SnoozedAt: expiredSnoozedAt,
+                    SnoozedUntil: expiredSnoozedAt.AddDays(1)),
+            ]);
+            reloadedSettings.Flush();
+
+            var startupSettings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempSettingsPath);
+            var startupService = new ReminderSnoozeService(startupSettings, CaptureTimer);
+
+            startupService.IsSnoozed("rem-expired", out _).ShouldBeFalse();
+            startupSettings.ActiveSnoozes.Count.ShouldBe(0);
+
+            var expired = startupService.ConsumeExpiredStartupSnoozes();
+            expired.Count.ShouldBe(1);
+            expired[0].ReminderId.ShouldBe("rem-expired");
+            expired[0].FormattedDuration.ShouldBe("1 day");
+
+            startupService.ConsumeExpiredStartupSnoozes().ShouldBeEmpty();
+        }
+        finally
+        {
+            if (File.Exists(tempSettingsPath))
+            {
+                File.Delete(tempSettingsPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void ReminderSnoozeInfo_formats_specific_target_and_origin_times()
+    {
+        var snoozedAt = new DateTimeOffset(2026, 12, 29, 14, 15, 0, TimeSpan.Zero).ToLocalTime();
+        var today = DateOnly.FromDateTime(snoozedAt.Date);
+        var info = new ReminderSnoozeInfo("rem-fmt", "Check mail", snoozedAt.AddMinutes(-10), TimeSpan.FromDays(1), snoozedAt);
+
+        info.FormatSnoozedUntilBadge(use24HourClock: true, todayOverride: today)
+            .ShouldStartWith("Snoozed until Tomorrow, ");
+        info.FormatSnoozedUntilFull(use24HourClock: true, todayOverride: today)
+            .ShouldStartWith("Rings next: Tomorrow (");
+        info.FormatSnoozedAtSummary(use24HourClock: true, todayOverride: today)
+            .ShouldContain("Snoozed today at ");
+        info.FormatSnoozedAtSummary(use24HourClock: true, todayOverride: today)
+            .ShouldContain("(for 1 day)");
+        info.FormatSnoozeToolTip(use24HourClock: true, todayOverride: today)
+            .ShouldContain("\n");
     }
 
     public void Dispose()

@@ -399,7 +399,8 @@ public sealed class ShellWeekTests : IDisposable
         shell.RebuildWeek();
 
         reminders.RecurringRows.Single().IsSnoozed.ShouldBeTrue();
-        reminders.RecurringRows.Single().SnoozeLabel.ShouldBe("Snoozed for 10 mins");
+        reminders.RecurringRows.Single().SnoozeLabel.ShouldNotBeNull();
+        reminders.RecurringRows.Single().SnoozeLabel.ShouldStartWith("Snoozed until ");
         shell.TodayColumn.Items.Single().IsSnoozed.ShouldBeTrue();
         var otherDayIdx = today == monday ? 1 : 0;
         shell.Week[otherDayIdx].Items.Single().IsSnoozed.ShouldBeFalse();
@@ -440,7 +441,8 @@ public sealed class ShellWeekTests : IDisposable
 
         var targetOcc = detail.Occurrences.First(o => o.OccursAt.ToUniversalTime().ToUnixTimeSeconds() / 60 == todayOccTime.ToUniversalTime().ToUnixTimeSeconds() / 60);
         targetOcc.IsSnoozed.ShouldBeTrue();
-        targetOcc.SnoozeLabel.ShouldBe("Snoozed for 10 mins");
+        targetOcc.SnoozeLabel.ShouldNotBeNull();
+        targetOcc.SnoozeLabel.ShouldStartWith("Snoozed until ");
 
         await shell.ToggleOccurrenceCompleteCommand.ExecuteAsync(targetOcc);
 

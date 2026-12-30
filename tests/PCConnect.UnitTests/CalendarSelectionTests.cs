@@ -297,7 +297,7 @@ public sealed class CalendarSelectionTests : IDisposable
     }
 
     [Fact]
-    public void Selected_day_shows_completed_reminders_without_completed_button_bar()
+    public void Selected_day_shows_completed_reminders_only_when_show_done_is_toggled()
     {
         var day = DateOnly.FromDateTime(DateTime.Today).AddDays(1);
         AddEvent("active-ev", day);
@@ -306,15 +306,18 @@ public sealed class CalendarSelectionTests : IDisposable
         Click(day);
 
         _calendar.HasSelection.ShouldBeTrue();
-        // Completed reminders on selected day ARE shown
+        _calendar.ShowCompletedFilterOption.ShouldBeTrue();
+        _calendar.CanToggleSelectionMode.ShouldBeTrue();
+        _calendar.HasCompletedReminders.ShouldBeTrue();
+        _calendar.Rows.Select(r => r.Id).ShouldBe(["active-ev"]);
+
+        _calendar.ShowCompletedReminders = true;
         _calendar.Rows.Select(r => r.Id).ShouldBe(["active-ev", "completed-ev"]);
         _calendar.Rows.Single(r => r.Id == "completed-ev").IsCompleted.ShouldBeTrue();
-        // Button bar at top of list is NOT shown
-        _calendar.HasCompletedReminders.ShouldBeFalse();
     }
 
     [Fact]
-    public void Selected_past_day_shows_past_reminders_without_completed_button_bar()
+    public void Selected_past_day_shows_uncompleted_past_reminders_and_keeps_show_done_visible()
     {
         var pastDay = DateOnly.FromDateTime(DateTime.Today).AddDays(-3);
         AddEvent("past-ev", pastDay);
@@ -322,9 +325,15 @@ public sealed class CalendarSelectionTests : IDisposable
         Click(pastDay);
 
         _calendar.HasSelection.ShouldBeTrue();
+        _calendar.ShowCompletedFilterOption.ShouldBeTrue();
         _calendar.Rows.Single().Id.ShouldBe("past-ev");
         _calendar.Rows.Single().IsPast.ShouldBeTrue();
-        _calendar.HasCompletedReminders.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void CompanionSettings_window_placement_version_is_2()
+    {
+        CompanionSettings.CurrentWindowPlacementVersion.ShouldBe(2);
     }
 
     [Fact]
@@ -405,57 +414,65 @@ public sealed class CalendarSelectionTests : IDisposable
     }
 
     [Fact]
-    public void Hide_recurring_option_toggles_and_hides_recurring_reminders()
+    public void Show_completed_loads_past_20_reminders_above_active_reminders_and_loads_more_on_scroll_up()
     {
-        var day = _month.AddDays(5);
-        AddEvent("one-time-1", day);
-        AddEvent("recurring-weekly", day, rule: "FREQ=WEEKLY");
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        for (var i = 0; i < 45; i++)
+        {
+            AddEvent($"past-{i:D2}", today.AddDays(-(45 - i)), isCompleted: true);
+        }
+
+        for (var i = 0; i < 5; i++)
+        {
+            AddEvent($"active-{i}", today.AddDays(i + 1));
+        }
 
         _calendar.ClearSelectionCommand.Execute(null);
+        _calendar.Rows.Select(r => r.Id).ShouldBe(["active-0", "active-1", "active-2", "active-3", "active-4"]);
+        _calendar.HasMorePastRows.ShouldBeFalse();
 
-        _calendar.HideRecurring.ShouldBeFalse();
-        _calendar.HideRecurringButtonText.ShouldBe("Hide recurring");
-        _calendar.ShowRecurringSection.ShouldBeTrue();
+        // Enabling Show completed loads the most recent 20 past reminders above the active reminders
+        _calendar.ShowCompletedReminders = true;
+        _calendar.Rows.Count.ShouldBe(25);
+        _calendar.Rows.First().Id.ShouldBe("past-25");
+        _calendar.Rows[19].Id.ShouldBe("past-44");
+        _calendar.Rows[20].Id.ShouldBe("active-0");
+        _calendar.Rows.Last().Id.ShouldBe("active-4");
+        _calendar.HasMorePastRows.ShouldBeTrue();
 
-        // Toggle hide recurring
-        _calendar.ToggleHideRecurringCommand.Execute(null);
+        // Scrolling up prepends the next 20 older completed reminders
+        _calendar.LoadMorePastRowsCommand.Execute(null);
+        _calendar.Rows.Count.ShouldBe(45);
+        _calendar.Rows.First().Id.ShouldBe("past-05");
+        _calendar.Rows[19].Id.ShouldBe("past-24");
+        _calendar.Rows[20].Id.ShouldBe("past-25");
+        _calendar.HasMorePastRows.ShouldBeTrue();
 
-        _calendar.HideRecurring.ShouldBeTrue();
-        _calendar.HideRecurringButtonText.ShouldBe("Show recurring");
-        _calendar.ShowRecurringSection.ShouldBeFalse();
-        _calendar.ShowNonRecurringHeader.ShouldBeFalse();
-
-        // Rows only contains non-recurring
-        _calendar.Rows.Select(r => r.Id).ShouldBe(["one-time-1"]);
-
-        // Toggle back
-        _calendar.ToggleHideRecurringCommand.Execute(null);
-
-        _calendar.HideRecurring.ShouldBeFalse();
-        _calendar.HideRecurringButtonText.ShouldBe("Hide recurring");
-        _calendar.ShowRecurringSection.ShouldBeTrue();
-        _calendar.Rows.Select(r => r.Id).ShouldBe(["one-time-1", "recurring-weekly"]);
+        // Scrolling up again prepends the final 5 oldest reminders
+        _calendar.LoadMorePastRowsCommand.Execute(null);
+        _calendar.Rows.Count.ShouldBe(50);
+        _calendar.Rows.First().Id.ShouldBe("past-00");
+        _calendar.Rows.Last().Id.ShouldBe("active-4");
+        _calendar.HasMorePastRows.ShouldBeFalse();
     }
 
     [Fact]
-    public void CompanionSettings_defaults_show_recurring_on_even_if_file_persisted_hide_recurring_true()
+    public void CompanionSettings_ignores_legacy_filter_and_page_json_and_starts_fresh()
     {
         var tempPath = Path.Combine(Path.GetTempPath(), $"pcconnect_settings_rec_{Guid.NewGuid():N}.json");
         try
         {
-            File.WriteAllText(tempPath, """{ "HideRecurring": true, "Use24HourClock": false }""");
+            // Legacy JSON containing removed HideRecurring/ShowCompletedReminders/LastPage properties must load safely.
+            File.WriteAllText(tempPath, """{ "HideRecurring": true, "ShowCompletedReminders": true, "LastPage": "Reminders", "Use24HourClock": false }""");
 
             var settings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempPath);
-            settings.HideRecurring.ShouldBeFalse();
             settings.Use24HourClock.ShouldBeFalse();
 
-            // Stale true value on disk should be cleaned back to false on load.
-            File.ReadAllText(tempPath).ShouldContain("\"HideRecurring\": false");
-
             var api = new PcConnectClient(_http, new PcConnectClientOptions(), new InMemoryTokenStore());
+            var devices = new DevicesViewModel(api, NullLogger<DevicesViewModel>.Instance);
             var vm = new RemindersViewModel(
                 api,
-                new DevicesViewModel(api, NullLogger<DevicesViewModel>.Instance),
+                devices,
                 NullLogger<RemindersViewModel>.Instance,
                 settings: settings);
             vm.Initialise();
@@ -466,18 +483,24 @@ public sealed class CalendarSelectionTests : IDisposable
                 "FREQ=HOURLY", null, false, null, due, due));
             vm.ClearSelectionCommand.Execute(null);
 
-            vm.HideRecurring.ShouldBeFalse();
+            vm.ShowCompletedReminders.ShouldBeFalse();
+            vm.ShowRecurringSection.ShouldBeTrue();
             vm.Rows.Select(r => r.Id).ShouldBe(["rec-1"]);
 
-            // In-session toggle still hides recurring reminders without persisting true to disk.
-            vm.ToggleHideRecurringCommand.Execute(null);
-            vm.HideRecurring.ShouldBeTrue();
-            vm.Rows.ShouldBeEmpty();
-            File.ReadAllText(tempPath).ShouldContain("\"HideRecurring\": false");
+            // Toggling ShowCompletedReminders is session-only and does not trigger a settings write.
+            var originalJson = File.ReadAllText(tempPath);
+            vm.ShowCompletedReminders = true;
+            vm.ShowCompletedReminders.ShouldBeTrue();
+            settings.Flush();
+            File.ReadAllText(tempPath).ShouldBe(originalJson);
 
-            // Reloading resets back to show recurring ON.
-            var reloaded = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempPath);
-            reloaded.HideRecurring.ShouldBeFalse();
+            // Saving another real preference omits the removed legacy fields.
+            settings.Use24HourClock = true;
+            settings.Flush();
+            var updatedJson = File.ReadAllText(tempPath);
+            updatedJson.ShouldNotContain("ShowCompletedReminders");
+            updatedJson.ShouldNotContain("LastPage");
+            updatedJson.ShouldNotContain("HideRecurring");
         }
         finally
         {

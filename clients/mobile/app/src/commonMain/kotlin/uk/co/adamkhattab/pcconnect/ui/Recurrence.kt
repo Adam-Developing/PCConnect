@@ -7,6 +7,7 @@ import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import uk.co.adamkhattab.pcconnect.DisplayLocale
+import uk.co.adamkhattab.pcconnect.PlatformLock
 import uk.co.adamkhattab.pcconnect.TimeSupport
 import uk.co.adamkhattab.pcconnect.daysUntilDate
 import uk.co.adamkhattab.pcconnect.formatTwoDigits
@@ -17,6 +18,76 @@ import uk.co.adamkhattab.pcconnect.minusDays
 import uk.co.adamkhattab.pcconnect.monthValue
 import uk.co.adamkhattab.pcconnect.plusDays
 import uk.co.adamkhattab.pcconnect.shortDisplayName
+
+private data class ParsedRrule(
+    val freq: String?,
+    val interval: Int,
+    val byDay: List<String>,
+    val byMonthDay: List<Int>,
+)
+
+private val parsedRruleCacheLock = PlatformLock()
+private val parsedRruleCache = LinkedHashMap<String, ParsedRrule>()
+
+private fun parseRruleCached(rrule: String): ParsedRrule {
+    parsedRruleCacheLock.withLock {
+        parsedRruleCache[rrule]
+    }?.let { return it }
+    val parts = rrule.removePrefix("RRULE:").split(';')
+    var freq: String? = null
+    var interval = 1
+    var byDay: List<String> = emptyList()
+    var byMonthDay: List<Int> = emptyList()
+
+    for (segment in parts) {
+        val eq = segment.indexOf('=')
+        if (eq <= 0) continue
+        val key = segment.substring(0, eq).trim().uppercase()
+        val value = segment.substring(eq + 1).trim()
+        when (key) {
+            "FREQ" -> freq = value.uppercase()
+            "INTERVAL" -> interval = value.toIntOrNull()?.coerceAtLeast(1) ?: 1
+            "BYDAY" -> byDay = value.split(',').mapNotNull { it.trim().uppercase().takeIf(String::isNotEmpty) }
+            "BYMONTHDAY" -> byMonthDay = value.split(',').mapNotNull { it.trim().toIntOrNull() }
+        }
+    }
+
+    val parsed = ParsedRrule(freq, interval, byDay, byMonthDay)
+    parsedRruleCacheLock.withLock {
+        if (parsedRruleCache.size >= 128) {
+            val firstKey = parsedRruleCache.keys.firstOrNull()
+            if (firstKey != null) parsedRruleCache.remove(firstKey)
+        }
+        parsedRruleCache[rrule] = parsed
+    }
+    return parsed
+}
+
+private fun parseOrdinalByDay(token: String): Pair<Int, DayOfWeek>? {
+    if (token.length < 3) return null
+    val code = token.takeLast(2)
+    val dow = DayCodes.entries.firstOrNull { it.value == code }?.key ?: return null
+    val ord = token.dropLast(2).toIntOrNull() ?: return null
+    if (ord == 0 || ord < -5 || ord > 5) return null
+    return ord to dow
+}
+
+private fun daysInMonthOf(year: Int, monthNumber: Int): Int = when (monthNumber) {
+    1, 3, 5, 7, 8, 10, 12 -> 31
+    4, 6, 9, 11 -> 30
+    2 -> if ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) 29 else 28
+    else -> 30
+}
+
+private fun matchesOrdinalWeekdayInMonth(day: LocalDate, ordinal: Int, targetDow: DayOfWeek): Boolean {
+    if (day.dayOfWeek != targetDow) return false
+    return if (ordinal > 0) {
+        ((day.dayOfMonth - 1) / 7) + 1 == ordinal
+    } else {
+        val daysInMonth = daysInMonthOf(day.year, day.monthNumber)
+        ((daysInMonth - day.dayOfMonth) / 7) + 1 == -ordinal
+    }
+}
 
 /** Repeat options matching desktop companion. */
 enum class RepeatKind(val label: String) {
@@ -111,17 +182,10 @@ fun occursOn(rrule: String?, seriesStart: LocalDate, day: LocalDate): Boolean {
     if (day.isBefore(seriesStart)) return false
     if (rrule.isNullOrBlank()) return day == seriesStart
 
-    val parts = rrule.removePrefix("RRULE:")
-        .split(';')
-        .mapNotNull {
-            val p = it.split('=', limit = 2)
-            if (p.size == 2) p[0].uppercase() to p[1] else null
-        }.toMap()
+    val parsed = parseRruleCached(rrule)
+    val interval = parsed.interval
 
-    val interval = parts["INTERVAL"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-    val freq = parts["FREQ"]?.uppercase()
-
-    return when (freq) {
+    return when (parsed.freq) {
         "HOURLY" -> true
         "DAILY" -> {
             val daysBetween = seriesStart.daysUntilDate(day)
@@ -129,7 +193,25 @@ fun occursOn(rrule: String?, seriesStart: LocalDate, day: LocalDate): Boolean {
         }
         "MONTHLY" -> {
             val monthsBetween = (day.year - seriesStart.year) * 12 + (day.monthNumber - seriesStart.monthNumber)
-            monthsBetween >= 0 && monthsBetween % interval == 0 && day.dayOfMonth == seriesStart.dayOfMonth
+            if (monthsBetween < 0 || monthsBetween % interval != 0) return false
+            if (parsed.byDay.isNotEmpty()) {
+                parsed.byDay.any { token ->
+                    val ord = parseOrdinalByDay(token)
+                    if (ord != null) {
+                        matchesOrdinalWeekdayInMonth(day, ord.first, ord.second)
+                    } else {
+                        DayCodes[day.dayOfWeek] == token
+                    }
+                }
+            } else if (parsed.byMonthDay.isNotEmpty()) {
+                val daysInMonth = daysInMonthOf(day.year, day.monthNumber)
+                parsed.byMonthDay.any { md ->
+                    val target = if (md > 0) md else daysInMonth + 1 + md
+                    day.dayOfMonth == target
+                }
+            } else {
+                day.dayOfMonth == seriesStart.dayOfMonth
+            }
         }
         "YEARLY" -> {
             val yearsBetween = day.year - seriesStart.year
@@ -143,11 +225,10 @@ fun occursOn(rrule: String?, seriesStart: LocalDate, day: LocalDate): Boolean {
             val weeksBetween = startMonday.daysUntilDate(dayMonday) / 7L
             if (weeksBetween % interval != 0L) return false
 
-            val byDay = parts["BYDAY"]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
-            if (byDay.isEmpty()) {
+            if (parsed.byDay.isEmpty()) {
                 day.dayOfWeek == seriesStart.dayOfWeek
             } else {
-                byDay.any { DayCodes[day.dayOfWeek] == it }
+                parsed.byDay.any { DayCodes[day.dayOfWeek] == it }
             }
         }
         else -> day == seriesStart
@@ -157,18 +238,14 @@ fun occursOn(rrule: String?, seriesStart: LocalDate, day: LocalDate): Boolean {
 fun describeRrule(rrule: String?): String? {
     if (rrule.isNullOrBlank()) return null
 
-    val parts = rrule.removePrefix("RRULE:").split(';').mapNotNull {
-        val (key, value) = it.split('=', limit = 2).let { p -> p.first() to p.getOrNull(1).orEmpty() }
-        if (value.isBlank()) null else key.uppercase() to value
-    }.toMap()
+    val parsed = parseRruleCached(rrule)
+    val byDay = parsed.byDay
+    val interval = parsed.interval
 
-    val byDay = parts["BYDAY"]?.split(',')?.filter { it.isNotBlank() }.orEmpty()
-    val interval = parts["INTERVAL"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-
-    return when (parts["FREQ"]?.uppercase()) {
+    return when (parsed.freq) {
         "HOURLY" -> if (interval == 1) "Every hour" else "Every $interval hours"
         "DAILY" -> if (interval == 1) "Every day" else "Every $interval days"
-        "MONTHLY" -> if (interval == 1) "Every month" else "Every $interval months"
+        "MONTHLY" -> describeMonthlyRule(byDay, parsed.byMonthDay, interval, null, null)
         "YEARLY" -> if (interval == 1) "Every year" else "Every $interval years"
         "WEEKLY" -> when {
             byDay.toSet() == setOf("MO", "TU", "WE", "TH", "FR") -> "Every weekday"
@@ -182,6 +259,44 @@ fun describeRrule(rrule: String?): String? {
             }
         }
         else -> rrule
+    }
+}
+
+private fun describeMonthlyRule(
+    byDay: List<String>,
+    byMonthDay: List<Int>,
+    interval: Int,
+    defaultDay: Int?,
+    timeStr: String?,
+): String {
+    val prefix = if (interval == 1) "Every month" else "Every $interval months"
+    val suffix = if (timeStr != null) " at $timeStr" else ""
+
+    if (byDay.size == 1) {
+        val ordPair = parseOrdinalByDay(byDay[0])
+        if (ordPair != null) {
+            val ordLabel = when (val ord = ordPair.first) {
+                -1 -> "last"
+                1 -> "1st"
+                2 -> "2nd"
+                3 -> "3rd"
+                in 4..5 -> "${ord}th"
+                else -> "${-ord}th-to-last"
+            }
+            return "$prefix on the $ordLabel ${ordPair.second.fullDisplayName}$suffix"
+        }
+    }
+
+    val md = byMonthDay.firstOrNull()
+    if (md != null) {
+        if (md == -1) return "$prefix on the last day$suffix"
+        if (md in 1..31) return "$prefix on the ${ordinal(md)}$suffix"
+    }
+
+    return if (defaultDay != null) {
+        "$prefix on the ${ordinal(defaultDay)}$suffix"
+    } else {
+        prefix + suffix
     }
 }
 
@@ -206,22 +321,15 @@ fun describeRecurrence(
 ): String? {
     if (rrule.isNullOrBlank()) return null
 
-    val parts = rrule.removePrefix("RRULE:").split(';').mapNotNull {
-        val (key, value) = it.split('=', limit = 2).let { p -> p.first() to p.getOrNull(1).orEmpty() }
-        if (value.isBlank()) null else key.uppercase() to value
-    }.toMap()
-
-    val byDay = parts["BYDAY"]?.split(',')?.filter { it.isNotBlank() }.orEmpty()
-    val interval = parts["INTERVAL"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+    val parsed = parseRruleCached(rrule)
+    val byDay = parsed.byDay
+    val interval = parsed.interval
     val timeStr = formatNaturalTime(time, is24Hour)
 
-    return when (parts["FREQ"]?.uppercase()) {
+    return when (parsed.freq) {
         "HOURLY" -> if (interval == 1) "Every hour" else "Every $interval hours"
         "DAILY" -> if (interval == 1) "Every day at $timeStr" else "Every $interval days at $timeStr"
-        "MONTHLY" -> {
-            val ord = ordinal(date.dayOfMonth)
-            if (interval == 1) "Every month on the $ord at $timeStr" else "Every $interval months on the $ord at $timeStr"
-        }
+        "MONTHLY" -> describeMonthlyRule(byDay, parsed.byMonthDay, interval, date.dayOfMonth, timeStr)
         "YEARLY" -> {
             val monthName = date.month.fullDisplayName
             if (interval == 1) "Every ${date.dayOfMonth} $monthName at $timeStr" else "Every $interval years on ${date.dayOfMonth} $monthName at $timeStr"

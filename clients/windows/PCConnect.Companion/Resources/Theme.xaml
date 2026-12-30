@@ -1300,20 +1300,98 @@
             <Border x:Name="Box" Width="18" Height="18" CornerRadius="5"
                     Background="Transparent"
                     BorderBrush="{StaticResource InkDisabled}" BorderThickness="1.5"
-                    VerticalAlignment="Center">
+                    VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+              <Border.RenderTransform>
+                <ScaleTransform ScaleX="1" ScaleY="1" />
+              </Border.RenderTransform>
               <Path x:Name="Tick" Data="M 1 4.5 L 3.8 7.5 L 9.5 1.5" Stroke="White"
                     StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                     Width="10" Height="8" Stretch="Uniform"
                     HorizontalAlignment="Center" VerticalAlignment="Center"
-                    Visibility="Collapsed" />
+                    Opacity="0" RenderTransformOrigin="0.5,0.5">
+                <Path.RenderTransform>
+                  <ScaleTransform ScaleX="0.35" ScaleY="0.35" />
+                </Path.RenderTransform>
+              </Path>
             </Border>
             <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center" />
           </StackPanel>
           <ControlTemplate.Triggers>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
               <Setter TargetName="Box" Property="Background" Value="{StaticResource Primary}" />
               <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Primary}" />
+              <Trigger.EnterActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="Tick"
+                                     Storyboard.TargetProperty="Opacity"
+                                     To="1" Duration="0:0:0.13">
+                      <DoubleAnimation.EasingFunction>
+                        <CubicEase EasingMode="EaseOut" />
+                      </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="Tick"
+                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                     To="1" Duration="0:0:0.16">
+                      <DoubleAnimation.EasingFunction>
+                        <CubicEase EasingMode="EaseOut" />
+                      </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="Tick"
+                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                     To="1" Duration="0:0:0.16">
+                      <DoubleAnimation.EasingFunction>
+                        <CubicEase EasingMode="EaseOut" />
+                      </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box"
+                                                   Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)">
+                      <LinearDoubleKeyFrame Value="0.9" KeyTime="0:0:0.05" />
+                      <EasingDoubleKeyFrame Value="1.0" KeyTime="0:0:0.16">
+                        <EasingDoubleKeyFrame.EasingFunction>
+                          <CubicEase EasingMode="EaseOut" />
+                        </EasingDoubleKeyFrame.EasingFunction>
+                      </EasingDoubleKeyFrame>
+                    </DoubleAnimationUsingKeyFrames>
+                    <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box"
+                                                   Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)">
+                      <LinearDoubleKeyFrame Value="0.9" KeyTime="0:0:0.05" />
+                      <EasingDoubleKeyFrame Value="1.0" KeyTime="0:0:0.16">
+                        <EasingDoubleKeyFrame.EasingFunction>
+                          <CubicEase EasingMode="EaseOut" />
+                        </EasingDoubleKeyFrame.EasingFunction>
+                      </EasingDoubleKeyFrame>
+                    </DoubleAnimationUsingKeyFrames>
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.EnterActions>
+              <Trigger.ExitActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="Tick"
+                                     Storyboard.TargetProperty="Opacity"
+                                     To="0" Duration="0:0:0.1">
+                      <DoubleAnimation.EasingFunction>
+                        <CubicEase EasingMode="EaseIn" />
+                      </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="Tick"
+                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                     To="0.35" Duration="0:0:0.11">
+                      <DoubleAnimation.EasingFunction>
+                        <CubicEase EasingMode="EaseIn" />
+                      </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="Tick"
+                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                     To="0.35" Duration="0:0:0.11">
+                      <DoubleAnimation.EasingFunction>
+                        <CubicEase EasingMode="EaseIn" />
+                      </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.ExitActions>
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -1525,6 +1603,7 @@
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Foreground" Value="{StaticResource Ink}" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
   </Style>
 
   <Style TargetType="ListBoxItem">

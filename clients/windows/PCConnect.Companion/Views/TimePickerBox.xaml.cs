@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Packaging;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -26,6 +27,10 @@ public partial class TimePickerBox : UserControl
     private bool _isUpdatingInternally;
     private FrameworkElement? _lastFocusedField;
 
+    internal TextBox HourBox => HourInput;
+    internal TextBox MinuteBox => MinuteInput;
+    internal Button AmPmToggle => AmPmButton;
+
     public string TimeText
     {
         get => (string)GetValue(TimeTextProperty);
@@ -40,11 +45,27 @@ public partial class TimePickerBox : UserControl
 
     public TimePickerBox()
     {
+        if (Application.Current is null)
+        {
+            _ = PackUriHelper.UriSchemePack;
+            Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/PCConnect.Companion;component/Resources/Theme.xaml", UriKind.Absolute),
+            });
+        }
+
         InitializeComponent();
+        UpdateAmPmVisibility();
+        UpdateUiFromTime();
+
         Loaded += (_, _) =>
         {
-            UpdateUiFromTime();
+            if (TimeFormatting.TryParse(TimeText, out var parsed))
+            {
+                _time = parsed;
+            }
             UpdateAmPmVisibility();
+            UpdateUiFromTime();
         };
     }
 
@@ -113,8 +134,44 @@ public partial class TimePickerBox : UserControl
         }
     }
 
+    private void SyncTypedHour()
+    {
+        if (HourInput == null) return;
+        if (!int.TryParse(HourInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var hourVal))
+        {
+            return;
+        }
+
+        if (Use24HourClock)
+        {
+            if (hourVal >= 0 && hourVal < 24)
+            {
+                _time = new TimeOnly(hourVal, _time.Minute);
+            }
+        }
+        else if (hourVal >= 1 && hourVal <= 12)
+        {
+            var isPm = _time.Hour >= 12;
+            var targetHour = hourVal == 12
+                ? (isPm ? 12 : 0)
+                : (isPm ? hourVal + 12 : hourVal);
+            _time = new TimeOnly(targetHour, _time.Minute);
+        }
+    }
+
+    private void SyncTypedMinute()
+    {
+        if (MinuteInput == null) return;
+        if (int.TryParse(MinuteInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var minVal) &&
+            minVal >= 0 && minVal < 60)
+        {
+            _time = new TimeOnly(_time.Hour, minVal);
+        }
+    }
+
     private void IncrementHour(int delta = 1)
     {
+        SyncTypedHour();
         var newHour = (_time.Hour + delta) % 24;
         if (newHour < 0) newHour += 24;
         _time = new TimeOnly(newHour, _time.Minute);
@@ -125,6 +182,7 @@ public partial class TimePickerBox : UserControl
 
     private void IncrementMinute(int delta = 1)
     {
+        SyncTypedMinute();
         var newMinute = (_time.Minute + delta) % 60;
         if (newMinute < 0) newMinute += 60;
         _time = new TimeOnly(_time.Hour, newMinute);
@@ -141,7 +199,75 @@ public partial class TimePickerBox : UserControl
         PushTimeTextUpdate();
     }
 
+    private void OnRootPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Handled || e.Key is not (Key.Up or Key.Down))
+        {
+            return;
+        }
+
+        if (HourInput.IsKeyboardFocusWithin || MinuteInput.IsKeyboardFocusWithin || AmPmButton.IsKeyboardFocused)
+        {
+            return;
+        }
+
+        var delta = e.Key == Key.Up ? 1 : -1;
+        if (_lastFocusedField == MinuteInput)
+        {
+            MinuteInput.Focus();
+            IncrementMinute(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? delta * 5 : delta);
+        }
+        else if (_lastFocusedField == AmPmButton && !Use24HourClock && AmPmButton.IsVisible)
+        {
+            AmPmButton.Focus();
+            ToggleAmPm();
+        }
+        else
+        {
+            HourInput.Focus();
+            IncrementHour(delta);
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnRootBorderMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.Handled)
+        {
+            return;
+        }
+
+        var colonX = e.GetPosition(ColonText).X;
+        if (colonX <= ColonText.ActualWidth / 2.0)
+        {
+            HourInput.Focus();
+            HourInput.SelectAll();
+        }
+        else if (!Use24HourClock && AmPmButton.IsVisible && e.GetPosition(AmPmButton).X >= 0)
+        {
+            AmPmButton.Focus();
+        }
+        else
+        {
+            MinuteInput.Focus();
+            MinuteInput.SelectAll();
+        }
+
+        e.Handled = true;
+    }
+
     // --- Hour Field Handling ---
+
+    private void OnHourPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!HourInput.IsKeyboardFocusWithin)
+        {
+            HourInput.Focus();
+            HourInput.SelectAll();
+            e.Handled = true;
+        }
+    }
 
     private void OnHourGotFocus(object sender, RoutedEventArgs e)
     {
@@ -156,38 +282,23 @@ public partial class TimePickerBox : UserControl
 
     private void CommitHour()
     {
-        if (int.TryParse(HourInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var hourVal))
-        {
-            if (Use24HourClock)
-            {
-                if (hourVal >= 0 && hourVal < 24)
-                {
-                    _time = new TimeOnly(hourVal, _time.Minute);
-                }
-            }
-            else
-            {
-                if (hourVal >= 1 && hourVal <= 12)
-                {
-                    var isPm = _time.Hour >= 12;
-                    if (hourVal == 12)
-                    {
-                        _time = new TimeOnly(isPm ? 12 : 0, _time.Minute);
-                    }
-                    else
-                    {
-                        _time = new TimeOnly(isPm ? hourVal + 12 : hourVal, _time.Minute);
-                    }
-                }
-            }
-        }
+        SyncTypedHour();
         UpdateUiFromTime();
         PushTimeTextUpdate();
     }
 
     private void OnHourPreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        if (!char.IsDigit(e.Text, 0))
+        if (e.Text == ":")
+        {
+            CommitHour();
+            MinuteInput.Focus();
+            MinuteInput.SelectAll();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Text.Length == 0 || !char.IsDigit(e.Text, 0))
         {
             e.Handled = true;
             return;
@@ -261,6 +372,7 @@ public partial class TimePickerBox : UserControl
                 e.Handled = true;
                 break;
             case Key.Right:
+                CommitHour();
                 MinuteInput.Focus();
                 MinuteInput.SelectAll();
                 e.Handled = true;
@@ -276,6 +388,16 @@ public partial class TimePickerBox : UserControl
 
     // --- Minute Field Handling ---
 
+    private void OnMinutePreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!MinuteInput.IsKeyboardFocusWithin)
+        {
+            MinuteInput.Focus();
+            MinuteInput.SelectAll();
+            e.Handled = true;
+        }
+    }
+
     private void OnMinuteGotFocus(object sender, RoutedEventArgs e)
     {
         _lastFocusedField = MinuteInput;
@@ -289,20 +411,14 @@ public partial class TimePickerBox : UserControl
 
     private void CommitMinute()
     {
-        if (int.TryParse(MinuteInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var minVal))
-        {
-            if (minVal >= 0 && minVal < 60)
-            {
-                _time = new TimeOnly(_time.Hour, minVal);
-            }
-        }
+        SyncTypedMinute();
         UpdateUiFromTime();
         PushTimeTextUpdate();
     }
 
     private void OnMinutePreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        if (!char.IsDigit(e.Text, 0))
+        if (e.Text.Length == 0 || !char.IsDigit(e.Text, 0))
         {
             e.Handled = true;
             return;
@@ -365,11 +481,13 @@ public partial class TimePickerBox : UserControl
                 e.Handled = true;
                 break;
             case Key.Left:
+                CommitMinute();
                 HourInput.Focus();
                 HourInput.SelectAll();
                 e.Handled = true;
                 break;
             case Key.Right when !Use24HourClock && AmPmButton != null:
+                CommitMinute();
                 AmPmButton.Focus();
                 e.Handled = true;
                 break;
@@ -431,15 +549,18 @@ public partial class TimePickerBox : UserControl
     {
         if (_lastFocusedField == HourInput)
         {
+            HourInput.Focus();
             IncrementHour(1);
         }
-        else if (_lastFocusedField == AmPmButton)
+        else if (_lastFocusedField == AmPmButton && !Use24HourClock && AmPmButton.IsVisible)
         {
+            AmPmButton.Focus();
             ToggleAmPm();
         }
         else
         {
-            IncrementMinute(5);
+            MinuteInput.Focus();
+            IncrementMinute(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 5 : 1);
         }
     }
 
@@ -447,15 +568,18 @@ public partial class TimePickerBox : UserControl
     {
         if (_lastFocusedField == HourInput)
         {
+            HourInput.Focus();
             IncrementHour(-1);
         }
-        else if (_lastFocusedField == AmPmButton)
+        else if (_lastFocusedField == AmPmButton && !Use24HourClock && AmPmButton.IsVisible)
         {
+            AmPmButton.Focus();
             ToggleAmPm();
         }
         else
         {
-            IncrementMinute(-5);
+            MinuteInput.Focus();
+            IncrementMinute(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -5 : -1);
         }
     }
 
