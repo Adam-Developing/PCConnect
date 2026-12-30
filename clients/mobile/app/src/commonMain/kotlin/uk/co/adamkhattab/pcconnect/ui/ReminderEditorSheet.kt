@@ -195,6 +195,7 @@ fun ReminderEditorSheet(
     ModalBottomSheet(
         onDismissRequest = requestClose,
         sheetState = sheetState,
+        sheetMaxWidth = 560.dp,
         containerColor = PcColors.Surface,
         shape = PcShapes.Sheet,
         dragHandle = null,

@@ -1,8 +1,10 @@
 using Dapper;
 using Microsoft.Extensions.Options;
 using PCConnect.Api.Configuration;
+using PCConnect.Api.Services;
 using PCConnect.Core;
 using PCConnect.Core.Contracts;
+using PCConnect.Core.Versioning;
 using PCConnect.Infrastructure.Data;
 using PCConnect.Infrastructure.Security;
 
@@ -21,6 +23,7 @@ public static class MetaEndpoints
         group.MapGet("/discovery", (
             IOptions<DiscoveryOptions> options,
             IOptions<HCaptchaOptions> hcaptcha,
+            DesktopReleaseDetector releaseDetector,
             IClock clock) =>
         {
             var value = options.Value;
@@ -28,16 +31,32 @@ public static class MetaEndpoints
                 ? null
                 : hcaptcha.Value.SiteKey.Trim();
 
+            var recommended = new Dictionary<string, string>(value.RecommendedClient, StringComparer.OrdinalIgnoreCase);
+            var downloadUrls = new Dictionary<string, string>(value.ClientDownloadUrls, StringComparer.OrdinalIgnoreCase);
+            var desktopRelease = releaseDetector.GetLatestRelease();
+
+            if (desktopRelease is not null)
+            {
+                var configuredDesktop = recommended.TryGetValue("desktop", out var existing) ? existing : null;
+                if (configuredDesktop is null ||
+                    (ClientVersionComparer.TryCompare(desktopRelease.Version, configuredDesktop, out var cmp) && cmp >= 0))
+                {
+                    recommended["desktop"] = desktopRelease.Version;
+                    downloadUrls["desktop"] = desktopRelease.DownloadUrl;
+                }
+            }
+
             return Results.Ok(new DiscoveryResponse(
                 value.ApiVersion,
                 value.RealtimeUrl,
                 value.MinimumSupportedClient,
-                value.RecommendedClient,
+                recommended,
                 new Dictionary<string, DateTimeOffset?> { ["v1"] = value.LegacySunsetAt },
                 value.Capabilities,
                 clock.UtcNow,
                 captchaSiteKey,
-                value.ClientDownloadUrls));
+                downloadUrls,
+                desktopRelease));
         })
             .AllowAnonymous()
             .WithName("discovery");

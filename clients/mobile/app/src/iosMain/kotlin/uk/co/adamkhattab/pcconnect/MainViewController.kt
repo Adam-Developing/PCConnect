@@ -48,6 +48,7 @@ private object IosAppContainer {
             clientVersion = IosRuntimeConfig.versionName,
         )
         viewModel = AppViewModel(api, tokenStore, offlineStore)
+        viewModel.attachStoreUpdater(IosStoreUpdateController())
         initialized = true
     }
 }

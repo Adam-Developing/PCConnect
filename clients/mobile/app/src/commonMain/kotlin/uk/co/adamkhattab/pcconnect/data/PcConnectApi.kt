@@ -473,7 +473,45 @@ class PcConnectApi(
             return parsed
         }
 
-        private fun lookupCaseInsensitive(map: Map<String, String>, key: String): String? =
+        fun lookupCaseInsensitive(map: Map<String, String>, key: String): String? =
             map[key] ?: map.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+
+        /**
+         * Parses Apple's iTunes Lookup JSON (`https://itunes.apple.com/lookup?bundleId=...`).
+         * Returns `isUpdateAvailable = false` while the app is not yet released on the App Store
+         * (`resultCount == 0`).
+         */
+        fun parseItunesLookupResponse(
+            payload: String,
+            currentVersion: String,
+            fallbackStoreUrl: String = "https://apps.apple.com",
+        ): uk.co.adamkhattab.pcconnect.StoreUpdateInfo {
+            val notAvailable = uk.co.adamkhattab.pcconnect.StoreUpdateInfo(
+                isUpdateAvailable = false,
+                storeName = "App Store",
+                storeUrl = fallbackStoreUrl,
+            )
+
+            return runCatching {
+                val root = kotlinx.serialization.json.Json.parseToJsonElement(payload) as? kotlinx.serialization.json.JsonObject
+                    ?: return@runCatching notAvailable
+                val count = (root["resultCount"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                if (count <= 0) return@runCatching notAvailable
+                val results = root["results"] as? kotlinx.serialization.json.JsonArray ?: return@runCatching notAvailable
+                val first = results.firstOrNull() as? kotlinx.serialization.json.JsonObject ?: return@runCatching notAvailable
+                val storeVersion = (first["version"] as? kotlinx.serialization.json.JsonPrimitive)
+                    ?.content?.trim()?.takeIf { it.isNotEmpty() } ?: return@runCatching notAvailable
+                val trackViewUrl = (first["trackViewUrl"] as? kotlinx.serialization.json.JsonPrimitive)
+                    ?.content?.trim()?.takeIf { isSafeHttpsUrl(it) } ?: fallbackStoreUrl
+
+                val cmp = compareVersionsOrNull(currentVersion, storeVersion) ?: 0
+                uk.co.adamkhattab.pcconnect.StoreUpdateInfo(
+                    isUpdateAvailable = cmp < 0,
+                    availableVersion = storeVersion,
+                    storeName = "App Store",
+                    storeUrl = trackViewUrl,
+                )
+            }.getOrDefault(notAvailable)
+        }
     }
 }

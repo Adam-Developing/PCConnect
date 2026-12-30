@@ -83,6 +83,7 @@ public partial class App : Application
         builder.Services.AddSingleton<CompanionSettings>();
         builder.Services.AddSingleton<StartupRegistration>();
         builder.Services.AddSingleton<ReminderOfflineStore>();
+        builder.Services.AddSingleton<DesktopSelfUpdater>();
 
         builder.Services.AddSingleton<ReminderSnoozeService>();
         builder.Services.AddSingleton<ShellViewModel>();
@@ -110,6 +111,8 @@ public partial class App : Application
         _instanceCoordinator.StartListening(
             () => Dispatcher.InvokeAsync(ShowMainWindow).Task,
             appLogger);
+
+        shell.ShutdownForUpdateRequested += () => Dispatcher.BeginInvoke(BeginExplicitShutdown);
 
         await shell.InitialiseAsync();
 

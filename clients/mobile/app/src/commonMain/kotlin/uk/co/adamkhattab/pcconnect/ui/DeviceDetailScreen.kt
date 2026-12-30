@@ -84,8 +84,11 @@ fun DeviceDetailScreen(
         state.commands.filter { it.deviceId == device.id }.take(6)
     }
 
+    val isLandscape = LocalIsLandscape.current
+    val isWide = LocalIsWideScreen.current
+
     Column(modifier.fillMaxSize()) {
-        DetailTopBar(device, onBack = onBack, onEdit = { editing = true })
+        DetailTopBar(device, onBack = onBack, onEdit = { editing = true }, compact = isLandscape)
 
         PullToRefreshBox(
             isRefreshing = state.isLoading,
@@ -97,25 +100,57 @@ fun DeviceDetailScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                item {
-                    ControlsSection(
-                        device = device,
-                        mobileProtectedCommands = state.mobileProtectedCommands,
-                        onCommand = onCommand,
-                    )
-                }
+                if (isWide) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                ControlsSection(
+                                    device = device,
+                                    mobileProtectedCommands = state.mobileProtectedCommands,
+                                    onCommand = onCommand,
+                                )
+                            }
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                            ) {
+                                RemindersSection(
+                                    reminders = reminders,
+                                    targetable = state.remindersTargetable,
+                                    onAdd = onNewReminder,
+                                    onInspect = { inspectingId = it.id },
+                                )
+                                if (recent.isNotEmpty()) {
+                                    RecentSection(recent)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        ControlsSection(
+                            device = device,
+                            mobileProtectedCommands = state.mobileProtectedCommands,
+                            onCommand = onCommand,
+                        )
+                    }
 
-                item {
-                    RemindersSection(
-                        reminders = reminders,
-                        targetable = state.remindersTargetable,
-                        onAdd = onNewReminder,
-                        onInspect = { inspectingId = it.id },
-                    )
-                }
+                    item {
+                        RemindersSection(
+                            reminders = reminders,
+                            targetable = state.remindersTargetable,
+                            onAdd = onNewReminder,
+                            onInspect = { inspectingId = it.id },
+                        )
+                    }
 
-                if (recent.isNotEmpty()) {
-                    item { RecentSection(recent) }
+                    if (recent.isNotEmpty()) {
+                        item { RecentSection(recent) }
+                    }
                 }
             }
         }
@@ -169,13 +204,13 @@ fun DeviceDetailScreen(
 }
 
 @Composable
-private fun DetailTopBar(device: Device, onBack: () -> Unit, onEdit: () -> Unit) {
+private fun DetailTopBar(device: Device, onBack: () -> Unit, onEdit: () -> Unit, compact: Boolean = false) {
     val is24Hour = rememberIs24HourFormat()
 
     Row(
         Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(if (compact) 46.dp else 56.dp)
             .padding(start = 8.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

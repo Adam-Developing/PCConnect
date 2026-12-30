@@ -65,61 +65,120 @@ fun SettingsScreen(
     baseUrl: String,
     onBaseUrl: (String) -> Unit,
     onCheckForUpdates: () -> Unit = {},
+    onStartUpdate: (() -> Unit)? = null,
     onChangePassword: (String, String) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var changingPassword by remember { mutableStateOf(false) }
+    val isWide = LocalIsWideScreen.current
 
     LazyColumn(
         modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item { ProfileCard(state) }
-        item {
-            AppearanceCard(
-                themeMode = state.themeMode,
-                onSelectThemeMode = onSelectThemeMode,
-            )
-        }
-        item {
-            GoogleCalendarCard(
-                status = state.googleCalendar,
-                busy = state.isGoogleCalendarBusy,
-                onConnect = onConnectGoogleCalendar,
-                onRefreshStatus = onRefreshGoogleCalendar,
-                onSyncNow = onSyncGoogleCalendar,
-                onToggleSync = onToggleGoogleCalendarSync,
-                onToggleCalendar = onToggleGoogleCalendarSelection,
-                onDisconnect = onDisconnectGoogleCalendar,
-            )
-        }
-        item {
-            SecurityCard(
-                state = state,
-                biometricAvailable = biometricAvailable,
-                onToggleAppLock = onToggleAppLock,
-                onToggleBiometric = onToggleBiometric,
-                onToggleCommandProtection = onToggleCommandProtection,
-                onChangePassword = { changingPassword = true },
-            )
-        }
-        item { ActivityCard(state) }
-        item {
-            AppUpdatesCard(
-                state = state,
-                onCheckForUpdates = onCheckForUpdates,
-            )
-        }
-        item { AdvancedCard(baseUrl = baseUrl, onBaseUrl = onBaseUrl) }
+        if (isWide) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        ProfileCard(state)
+                        AppearanceCard(
+                            themeMode = state.themeMode,
+                            onSelectThemeMode = onSelectThemeMode,
+                        )
+                        AppUpdatesCard(
+                            state = state,
+                            onCheckForUpdates = onCheckForUpdates,
+                            onStartUpdate = onStartUpdate,
+                        )
+                        AdvancedCard(baseUrl = baseUrl, onBaseUrl = onBaseUrl)
+                    }
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        GoogleCalendarCard(
+                            status = state.googleCalendar,
+                            busy = state.isGoogleCalendarBusy,
+                            onConnect = onConnectGoogleCalendar,
+                            onRefreshStatus = onRefreshGoogleCalendar,
+                            onSyncNow = onSyncGoogleCalendar,
+                            onToggleSync = onToggleGoogleCalendarSync,
+                            onToggleCalendar = onToggleGoogleCalendarSelection,
+                            onDisconnect = onDisconnectGoogleCalendar,
+                        )
+                        SecurityCard(
+                            state = state,
+                            biometricAvailable = biometricAvailable,
+                            onToggleAppLock = onToggleAppLock,
+                            onToggleBiometric = onToggleBiometric,
+                            onToggleCommandProtection = onToggleCommandProtection,
+                            onChangePassword = { changingPassword = true },
+                        )
+                        ActivityCard(state)
+                        QuietButton(
+                            text = "Sign out",
+                            onClick = onSignOut,
+                            contentColour = PcColors.DangerInk,
+                        )
+                    }
+                }
+            }
+        } else {
+            item { ProfileCard(state) }
+            item {
+                AppearanceCard(
+                    themeMode = state.themeMode,
+                    onSelectThemeMode = onSelectThemeMode,
+                )
+            }
+            item {
+                GoogleCalendarCard(
+                    status = state.googleCalendar,
+                    busy = state.isGoogleCalendarBusy,
+                    onConnect = onConnectGoogleCalendar,
+                    onRefreshStatus = onRefreshGoogleCalendar,
+                    onSyncNow = onSyncGoogleCalendar,
+                    onToggleSync = onToggleGoogleCalendarSync,
+                    onToggleCalendar = onToggleGoogleCalendarSelection,
+                    onDisconnect = onDisconnectGoogleCalendar,
+                )
+            }
+            item {
+                SecurityCard(
+                    state = state,
+                    biometricAvailable = biometricAvailable,
+                    onToggleAppLock = onToggleAppLock,
+                    onToggleBiometric = onToggleBiometric,
+                    onToggleCommandProtection = onToggleCommandProtection,
+                    onChangePassword = { changingPassword = true },
+                )
+            }
+            item { ActivityCard(state) }
+            item {
+                AppUpdatesCard(
+                    state = state,
+                    onCheckForUpdates = onCheckForUpdates,
+                    onStartUpdate = onStartUpdate,
+                )
+            }
+            item { AdvancedCard(baseUrl = baseUrl, onBaseUrl = onBaseUrl) }
 
-        item {
-            QuietButton(
-                text = "Sign out",
-                onClick = onSignOut,
-                contentColour = PcColors.DangerInk,
-            )
+            item {
+                QuietButton(
+                    text = "Sign out",
+                    onClick = onSignOut,
+                    contentColour = PcColors.DangerInk,
+                )
+            }
         }
 
         item {
@@ -799,13 +858,17 @@ private fun ActivityCard(state: AppState) {
 private fun AppUpdatesCard(
     state: AppState,
     onCheckForUpdates: () -> Unit,
+    onStartUpdate: (() -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
+    val storeName = state.updateStoreName
+    val versionSuffix = state.availableUpdateVersion?.takeIf { it.contains('.') }?.let { " (v$it)" }.orEmpty()
     val statusText = when {
-        state.isCheckingForUpdates -> "Installed ${AppBuildInfo.versionName} · Checking for updates..."
-        state.isUpdateRequired -> "Installed ${AppBuildInfo.versionName} · Update required (${state.availableUpdateVersion ?: "latest"})"
-        state.isUpdateAvailable -> "Installed ${AppBuildInfo.versionName} · Version ${state.availableUpdateVersion} available"
-        else -> "Installed ${AppBuildInfo.versionName} · Up to date"
+        state.isCheckingForUpdates -> "Installed ${AppBuildInfo.versionName} · Checking $storeName..."
+        state.isUpdateRequired -> "Installed ${AppBuildInfo.versionName} · Update required on $storeName"
+        state.isUpdateDownloaded -> "Update downloaded from $storeName · Ready to install"
+        state.isUpdateAvailable -> "Installed ${AppBuildInfo.versionName} · Update$versionSuffix available on $storeName"
+        else -> "Installed ${AppBuildInfo.versionName} · Checked via $storeName"
     }
 
     PcCard(Modifier.fillMaxWidth()) {
@@ -846,13 +909,17 @@ private fun AppUpdatesCard(
                     modifier = Modifier.weight(1f),
                 )
 
-                if (state.isUpdateAvailable || state.isUpdateRequired) {
+                if (state.isUpdateAvailable || state.isUpdateRequired || state.isUpdateDownloaded) {
                     PrimaryButton(
-                        text = "Download update",
+                        text = if (state.isUpdateDownloaded) "Install update" else "Update",
                         onClick = {
-                            val url = state.updateDownloadUrl
-                            if (PcConnectApi.isSafeHttpsUrl(url)) {
-                                runCatching { uriHandler.openUri(url) }
+                            if (onStartUpdate != null) {
+                                onStartUpdate()
+                            } else {
+                                val url = state.updateDownloadUrl
+                                if (PcConnectApi.isSafeHttpsUrl(url)) {
+                                    runCatching { uriHandler.openUri(url) }
+                                }
                             }
                         },
                         height = 42.dp,

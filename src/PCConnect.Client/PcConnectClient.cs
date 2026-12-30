@@ -173,72 +173,8 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
         Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) &&
         uri.Scheme == Uri.UriSchemeHttps;
 
-    public static bool TryCompareVersions(string? left, string? right, out int comparison)
-    {
-        comparison = 0;
-        var a = ParseVersionSegments(left);
-        var b = ParseVersionSegments(right);
-        if (a is null || b is null)
-        {
-            return false;
-        }
-
-        var max = Math.Max(a.Length, b.Length);
-        for (var i = 0; i < max; i++)
-        {
-            var leftPart = i < a.Length ? a[i] : 0;
-            var rightPart = i < b.Length ? b[i] : 0;
-            var cmp = leftPart.CompareTo(rightPart);
-            if (cmp != 0)
-            {
-                comparison = cmp;
-                return true;
-            }
-        }
-
-        comparison = 0;
-        return true;
-    }
-
-    private static int[]? ParseVersionSegments(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return null;
-        }
-
-        var cleaned = raw.Trim();
-        if (cleaned.StartsWith('v') || cleaned.StartsWith('V'))
-        {
-            cleaned = cleaned[1..];
-        }
-
-        var suffixIndex = cleaned.IndexOfAny(['-', '+']);
-        if (suffixIndex >= 0)
-        {
-            cleaned = cleaned[..suffixIndex];
-        }
-
-        cleaned = cleaned.Trim();
-        if (cleaned.Length == 0)
-        {
-            return null;
-        }
-
-        var parts = cleaned.Split('.');
-        var segments = new int[parts.Length];
-        for (var i = 0; i < parts.Length; i++)
-        {
-            if (!int.TryParse(parts[i], out var value) || value < 0)
-            {
-                return null;
-            }
-
-            segments[i] = value;
-        }
-
-        return segments;
-    }
+    public static bool TryCompareVersions(string? left, string? right, out int comparison) =>
+        PCConnect.Core.Versioning.ClientVersionComparer.TryCompare(left, right, out comparison);
 
     private static bool TryGetCaseInsensitive(
         IReadOnlyDictionary<string, string> map,

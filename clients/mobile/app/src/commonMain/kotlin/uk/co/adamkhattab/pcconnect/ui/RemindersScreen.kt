@@ -20,11 +20,12 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -193,23 +196,49 @@ fun RemindersScreen(
             }
         } else {
             Box(Modifier.fillMaxSize()) {
+                val isLandscape = LocalIsLandscape.current
                 Column(Modifier.fillMaxSize()) {
-                    // View mode switcher: List vs Calendar
-                    Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        SegmentedPair(
-                            options = listOf("List", "Calendar"),
-                            selectedIndex = if (viewTab == RemindersViewTab.List) 0 else 1,
-                            onSelect = { viewTab = if (it == 0) RemindersViewTab.List else RemindersViewTab.Calendar },
-                        )
-                    }
+                    if (isLandscape && state.reminders.isNotEmpty()) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SegmentedPair(
+                                options = listOf("List", "Calendar"),
+                                selectedIndex = if (viewTab == RemindersViewTab.List) 0 else 1,
+                                onSelect = { viewTab = if (it == 0) RemindersViewTab.List else RemindersViewTab.Calendar },
+                                compact = true,
+                                modifier = Modifier.width(210.dp),
+                            )
+                            ReminderSearchBar(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                                onClear = { searchQuery = "" },
+                                height = 40.dp,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    } else {
+                        // View mode switcher: List vs Calendar
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            SegmentedPair(
+                                options = listOf("List", "Calendar"),
+                                selectedIndex = if (viewTab == RemindersViewTab.List) 0 else 1,
+                                onSelect = { viewTab = if (it == 0) RemindersViewTab.List else RemindersViewTab.Calendar },
+                            )
+                        }
 
-                    if (state.reminders.isNotEmpty()) {
-                        ReminderSearchBar(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                            onClear = { searchQuery = "" },
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
-                        )
+                        if (state.reminders.isNotEmpty()) {
+                            ReminderSearchBar(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                                onClear = { searchQuery = "" },
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                            )
+                        }
                     }
 
                     if (state.reminders.isEmpty()) {
@@ -275,19 +304,19 @@ fun RemindersScreen(
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(16.dp)
+                        .padding(if (isLandscape) 12.dp else 16.dp)
                         .graphicsLayer {
                             scaleX = fabScale
                             scaleY = fabScale
                         }
                         .shadow(10.dp, PcShapes.Tile, ambientColor = PcColors.Primary, spotColor = PcColors.Primary)
-                        .size(56.dp)
+                        .size(if (isLandscape) 50.dp else 56.dp)
                         .clip(PcShapes.Tile)
                         .background(PcColors.Primary)
                         .clickable(interactionSource = fabInteraction, indication = null, onClick = onAdd),
                     contentAlignment = Alignment.Center,
                 ) {
-                    PcIcon(PcIcons.Add, "New reminder", size = 26.dp, tint = Color.White)
+                    PcIcon(PcIcons.Add, "New reminder", size = if (isLandscape) 24.dp else 26.dp, tint = Color.White)
                 }
             }
         }
@@ -331,11 +360,12 @@ private fun ReminderSearchBar(
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 42.dp,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(height)
             .clip(PcShapes.Control)
             .background(PcColors.Surface)
             .border(1.dp, PcColors.Border, PcShapes.Control)
@@ -638,14 +668,13 @@ private fun RemindersCalendarView(
         )
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            PcCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp)) {
+    val isLandscape = LocalIsLandscape.current
+    val dayCellHeight = if (isLandscape) 34.dp else 40.dp
+    val dayCircleSize = if (isLandscape) 32.dp else 36.dp
+
+    val calendarCard: @Composable () -> Unit = {
+        PcCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(if (isLandscape) 10.dp else 14.dp)) {
                     // Month navigation header
                     Row(
                         Modifier.fillMaxWidth(),
@@ -868,49 +897,56 @@ private fun RemindersCalendarView(
                                                                 Box(
                                                                     Modifier
                                                                         .weight(1f)
-                                                                        .aspectRatio(1f)
-                                                                        .clip(CircleShape)
-                                                                        .then(
-                                                                            when {
-                                                                                isPicked -> Modifier.background(PcColors.Primary)
-                                                                                isCurrent -> Modifier.border(1.5.dp, PcColors.Primary, CircleShape)
-                                                                                else -> Modifier
-                                                                            },
-                                                                        )
+                                                                        .height(dayCellHeight)
                                                                         .clickable {
                                                                             selectedDate = if (selectedDate == date) null else date
                                                                         },
                                                                     contentAlignment = Alignment.Center,
                                                                 ) {
-                                                                    Column(
-                                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                                        verticalArrangement = Arrangement.Center,
-                                                                    ) {
-                                                                        Text(
-                                                                            dayNum.toString(),
-                                                                            color = when {
-                                                                                isPicked -> Color.White
-                                                                                isCurrent -> PcColors.Primary
-                                                                                else -> PcColors.Ink
-                                                                            },
-                                                                            style = PcType.BodySmall.copy(
-                                                                                fontWeight = if (isPicked || isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                                                    Box(
+                                                                        Modifier
+                                                                            .size(dayCircleSize)
+                                                                            .clip(CircleShape)
+                                                                            .then(
+                                                                                when {
+                                                                                    isPicked -> Modifier.background(PcColors.Primary)
+                                                                                    isCurrent -> Modifier.border(1.5.dp, PcColors.Primary, CircleShape)
+                                                                                    else -> Modifier
+                                                                                },
                                                                             ),
-                                                                        )
-
-                                                                        if (hasEvents) {
-                                                                            Box(
-                                                                                Modifier
-                                                                                    .padding(top = 2.dp)
-                                                                                    .size(4.dp)
-                                                                                    .clip(CircleShape)
-                                                                                    .background(if (isPicked) Color.White else PcColors.Primary),
+                                                                        contentAlignment = Alignment.Center,
+                                                                    ) {
+                                                                        Column(
+                                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                                            verticalArrangement = Arrangement.Center,
+                                                                        ) {
+                                                                            Text(
+                                                                                dayNum.toString(),
+                                                                                color = when {
+                                                                                    isPicked -> Color.White
+                                                                                    isCurrent -> PcColors.Primary
+                                                                                    else -> PcColors.Ink
+                                                                                },
+                                                                                style = PcType.BodySmall.copy(
+                                                                                    fontSize = if (isLandscape) 12.5.sp else 13.5.sp,
+                                                                                    fontWeight = if (isPicked || isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                                                                ),
                                                                             )
+
+                                                                            if (hasEvents) {
+                                                                                Box(
+                                                                                    Modifier
+                                                                                        .padding(top = 1.dp)
+                                                                                        .size(4.dp)
+                                                                                        .clip(CircleShape)
+                                                                                        .background(if (isPicked) Color.White else PcColors.Primary),
+                                                                                )
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
                                                             } else {
-                                                                Box(Modifier.weight(1f).aspectRatio(1f))
+                                                                Box(Modifier.weight(1f).height(dayCellHeight))
                                                             }
                                                         }
                                                     }
@@ -989,14 +1025,14 @@ private fun RemindersCalendarView(
             }
         }
 
-        // Reminders for selected day (or whole month)
-        val filterDate = selectedDate
-        val calTitle = if (filterDate != null) {
-            "Reminders on ${AppViewModel.describeDay(filterDate)}"
-        } else {
-            "All reminders in ${viewMonth.month.fullDisplayName}"
-        }
+    val filterDate = selectedDate
+    val calTitle = if (filterDate != null) {
+        "Reminders on ${AppViewModel.describeDay(filterDate)}"
+    } else {
+        "All reminders in ${viewMonth.month.fullDisplayName}"
+    }
 
+    val listContent: LazyListScope.() -> Unit = {
         if (filteredCalendarReminders.isEmpty()) {
             item(key = "calendar:empty", contentType = "empty") {
                 PcCard(Modifier.fillMaxWidth()) {
@@ -1024,6 +1060,35 @@ private fun RemindersCalendarView(
                 onInspect = onInspect,
                 onEdit = onEdit,
             )
+        }
+    }
+
+    if (isLandscape) {
+        Row(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .width(318.dp)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, top = 4.dp, bottom = 16.dp),
+            ) {
+                calendarCard()
+            }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxHeight(),
+                contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 4.dp, bottom = 84.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = listContent,
+            )
+        }
+    } else {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item { calendarCard() }
+            listContent()
         }
     }
 }
@@ -1373,9 +1438,9 @@ private fun ReminderRow(
             Text(
                 reminder.body,
                 color = if (done) PcColors.InkFaint else PcColors.Ink,
-                style = PcType.Body,
+                style = PcType.Body.copy(fontSize = 15.sp, lineHeight = 20.sp),
                 textDecoration = if (done) TextDecoration.LineThrough else null,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
 
@@ -1388,7 +1453,7 @@ private fun ReminderRow(
         Column(horizontalAlignment = Alignment.End) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (reminder.isFromGoogleCalendar) {
                     PcIcon(
@@ -1401,20 +1466,11 @@ private fun ReminderRow(
                 Text(
                     timeText,
                     color = if (done) PcColors.InkFaint else PcColors.Ink,
-                    style = PcType.MonoTime,
+                    style = PcType.TimeLabel,
+                    maxLines = 1,
                 )
             }
             if (dayText != null) Caption(dayText)
-        }
-
-        Box(
-            Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onEdit),
-            contentAlignment = Alignment.Center,
-        ) {
-            PcIcon(PcIcons.Edit, "Edit reminder", size = 18.dp, tint = PcColors.InkFaint)
         }
     }
 }
@@ -1439,6 +1495,7 @@ private fun NothingScheduled(modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReminderDetailDialog(
     reminder: Reminder,
@@ -1528,6 +1585,8 @@ internal fun ReminderDetailDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp),
         containerColor = PcColors.Surface,
         shape = PcShapes.Dialog,
         title = {
@@ -1548,9 +1607,9 @@ internal fun ReminderDetailDialog(
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(reminder.body, color = PcColors.Ink, style = PcType.Heading)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     StatusPill(text = statusLabel, ink = statusInk, background = statusBg, dot = statusDot)
                     if (reminder.isFromGoogleCalendar) {
@@ -2002,9 +2061,21 @@ internal fun ReminderDetailDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text("Close", color = PcColors.InkSoft, style = PcType.BodySmall.copy(fontSize = 14.sp))
+                }
                 if (!isRecurring && onToggleComplete != null) {
-                    TextButton(onClick = onToggleComplete) {
+                    TextButton(
+                        onClick = onToggleComplete,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
                         Text(
                             if (reminder.isCompleted) "Reopen" else "Done",
                             color = PcColors.OnlineInk,
@@ -2012,10 +2083,16 @@ internal fun ReminderDetailDialog(
                         )
                     }
                 }
-                TextButton(onClick = onEdit) {
+                TextButton(
+                    onClick = onEdit,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
                     Text("Edit", color = PcColors.Primary, style = PcType.BodyStrong)
                 }
-                TextButton(onClick = onDelete) {
+                TextButton(
+                    onClick = onDelete,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
                     Text(
                         if (isRecurring) "Delete series" else "Delete",
                         color = PcColors.DangerInk,
@@ -2024,11 +2101,7 @@ internal fun ReminderDetailDialog(
                 }
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = PcColors.InkSoft, style = PcType.BodySmall.copy(fontSize = 14.sp))
-            }
-        },
+        dismissButton = null,
     )
 
     editingOccurrence?.let { occ ->

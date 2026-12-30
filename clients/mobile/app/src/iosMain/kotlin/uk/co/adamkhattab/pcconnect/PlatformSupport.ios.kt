@@ -11,6 +11,8 @@ import androidx.compose.ui.backhandler.BackHandler
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
@@ -196,4 +198,54 @@ class IosOfflineStorage(
     override fun read(): String? = bridge.readOfflineCache()
     override fun write(payload: String) = bridge.writeOfflineCache(payload)
     override fun clear() = bridge.clearOfflineCache()
+}
+
+/**
+ * Checks Apple's iTunes Lookup API for an App Store release. While the iOS app
+ * has not yet been published (`resultCount == 0`), reports no update quietly.
+ */
+class IosStoreUpdateController : StoreUpdateController {
+    override val storeName: String = "App Store"
+    private val httpClient = createPlatformHttpClient()
+    private var lastStoreUrl: String = "https://apps.apple.com"
+
+    override suspend fun checkForUpdate(): StoreUpdateInfo {
+        val rawBundleId = platform.Foundation.NSBundle.mainBundle.bundleIdentifier
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "com.adamkhattab.pcconnect"
+        val bundleId = rawBundleId.removeSuffix(".debug")
+        val url = "https://itunes.apple.com/lookup?bundleId=${TimeSupport.encodeUrlQueryComponent(bundleId)}"
+
+        return runCatching {
+            val response = httpClient.get(url)
+            val body = response.bodyAsText()
+            val info = uk.co.adamkhattab.pcconnect.data.PcConnectApi.parseItunesLookupResponse(
+                payload = body,
+                currentVersion = AppBuildInfo.versionName,
+                fallbackStoreUrl = "https://apps.apple.com",
+            )
+            if (uk.co.adamkhattab.pcconnect.data.PcConnectApi.isSafeHttpsUrl(info.storeUrl)) {
+                lastStoreUrl = info.storeUrl
+            }
+            info
+        }.getOrDefault(
+            StoreUpdateInfo(
+                isUpdateAvailable = false,
+                storeName = storeName,
+                storeUrl = lastStoreUrl,
+            ),
+        )
+    }
+
+    override fun startUpdate() {
+        val target = lastStoreUrl
+        if (!uk.co.adamkhattab.pcconnect.data.PcConnectApi.isSafeHttpsUrl(target)) return
+        val nsUrl = platform.Foundation.NSURL.URLWithString(target) ?: return
+        platform.UIKit.UIApplication.sharedApplication.openURL(nsUrl)
+    }
+
+    override fun completeUpdate() {
+        startUpdate()
+    }
 }

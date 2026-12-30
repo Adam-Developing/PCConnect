@@ -1,11 +1,14 @@
 package uk.co.adamkhattab.pcconnect
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -18,16 +21,139 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.google.android.play.core.appupdate.AppUpdateManager
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.InstallStateUpdatedListener
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.InstallStatus
+import com.google.android.play.core.install.model.UpdateAvailability
+import kotlinx.coroutines.suspendCancellableCoroutine
 import uk.co.adamkhattab.pcconnect.ui.AppViewModel
 import uk.co.adamkhattab.pcconnect.ui.PcConnectApp
 import uk.co.adamkhattab.pcconnect.ui.PcConnectTheme
 import uk.co.adamkhattab.pcconnect.ui.resolveIsDarkTheme
+import kotlin.coroutines.resume
 
 // FragmentActivity rather than ComponentActivity: BiometricPrompt needs a
 // fragment host to show its system dialog.
 class MainActivity : FragmentActivity() {
 
     private var isBiometricPromptActive = false
+    private var isPlayUpdatePromptActive = false
+
+    private val appUpdateManager: AppUpdateManager by lazy {
+        AppUpdateManagerFactory.create(applicationContext)
+    }
+
+    private val playUpdateLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) {
+        isPlayUpdatePromptActive = false
+    }
+
+    private val installStateListener = InstallStateUpdatedListener { state ->
+        if (state.installStatus() == InstallStatus.DOWNLOADED) {
+            viewModel.onStoreUpdateDownloaded()
+        }
+    }
+
+    private val storeUpdateController: StoreUpdateController by lazy {
+        object : StoreUpdateController {
+            override val storeName: String = "Google Play"
+
+            override suspend fun checkForUpdate(): StoreUpdateInfo =
+                suspendCancellableCoroutine { cont ->
+                    runCatching {
+                        appUpdateManager.appUpdateInfo
+                            .addOnSuccessListener { info ->
+                                if (!cont.isActive) return@addOnSuccessListener
+                                val ready = info.installStatus() == InstallStatus.DOWNLOADED
+                                val available = info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE &&
+                                    info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
+                                val version = info.availableVersionCode().takeIf { it > 0 }?.toString()
+                                cont.resume(
+                                    StoreUpdateInfo(
+                                        isUpdateAvailable = available || ready,
+                                        availableVersion = version,
+                                        isDownloadedReadyToInstall = ready,
+                                        storeName = storeName,
+                                        storeUrl = PLAY_STORE_URL,
+                                    ),
+                                )
+                            }
+                            .addOnFailureListener {
+                                if (!cont.isActive) return@addOnFailureListener
+                                cont.resume(
+                                    StoreUpdateInfo(
+                                        isUpdateAvailable = false,
+                                        storeName = storeName,
+                                        storeUrl = PLAY_STORE_URL,
+                                    ),
+                                )
+                            }
+                    }.onFailure {
+                        if (cont.isActive) {
+                            cont.resume(
+                                StoreUpdateInfo(
+                                    isUpdateAvailable = false,
+                                    storeName = storeName,
+                                    storeUrl = PLAY_STORE_URL,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+            override fun startUpdate() {
+                runCatching {
+                    appUpdateManager.appUpdateInfo
+                        .addOnSuccessListener { info ->
+                            if (info.installStatus() == InstallStatus.DOWNLOADED) {
+                                appUpdateManager.completeUpdate()
+                            } else if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE &&
+                                info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
+                            ) {
+                                isPlayUpdatePromptActive = true
+                                val started = runCatching {
+                                    appUpdateManager.startUpdateFlowForResult(
+                                        info,
+                                        playUpdateLauncher,
+                                        AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build(),
+                                    )
+                                }.getOrDefault(false)
+                                if (!started) {
+                                    isPlayUpdatePromptActive = false
+                                    openPlayStoreListing()
+                                }
+                            } else {
+                                openPlayStoreListing()
+                            }
+                        }
+                        .addOnFailureListener { openPlayStoreListing() }
+                }.onFailure { openPlayStoreListing() }
+            }
+
+            override fun completeUpdate() {
+                runCatching { appUpdateManager.completeUpdate() }
+            }
+        }
+    }
+
+    private fun openPlayStoreListing() {
+        val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$PLAY_PACKAGE_ID")).apply {
+            setPackage("com.android.vending")
+        }
+        val openedMarket = runCatching {
+            startActivity(marketIntent)
+            true
+        }.getOrDefault(false)
+        if (!openedMarket) {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PLAY_STORE_URL)))
+            }
+        }
+    }
 
     private val viewModel: AppViewModel by lazy {
         val application = application as PcConnectApplication
@@ -45,6 +171,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        viewModel.attachStoreUpdater(storeUpdateController)
+        runCatching { appUpdateManager.registerListener(installStateListener) }
 
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
@@ -89,16 +217,28 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!isBiometricPromptActive) {
+        if (!isBiometricPromptActive && !isPlayUpdatePromptActive) {
             viewModel.refreshDevicesQuietly()
+        }
+        runCatching {
+            appUpdateManager.appUpdateInfo.addOnSuccessListener { info ->
+                if (info.installStatus() == InstallStatus.DOWNLOADED) {
+                    viewModel.onStoreUpdateDownloaded()
+                }
+            }
         }
     }
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && !isBiometricPromptActive) {
+        if (!isChangingConfigurations && !isBiometricPromptActive && !isPlayUpdatePromptActive) {
             viewModel.lockIfEnabled()
         }
+    }
+
+    override fun onDestroy() {
+        runCatching { appUpdateManager.unregisterListener(installStateListener) }
+        super.onDestroy()
     }
 
     /**
@@ -160,5 +300,10 @@ class MainActivity : FragmentActivity() {
             isBiometricPromptActive = false
             onResult(false)
         }
+    }
+
+    companion object {
+        private const val PLAY_PACKAGE_ID = "com.adamkhattab.pcconnect"
+        private const val PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=$PLAY_PACKAGE_ID"
     }
 }

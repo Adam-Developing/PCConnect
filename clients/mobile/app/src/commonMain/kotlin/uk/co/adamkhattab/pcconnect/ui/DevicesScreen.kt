@@ -79,6 +79,7 @@ fun DevicesScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
+            val isWide = LocalIsWideScreen.current
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -89,15 +90,36 @@ fun DevicesScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(state.devices, key = { it.id }) { device ->
-                    DeviceCard(
-                        device = device,
-                        showReminderCount = state.remindersTargetable,
-                        onOpen = { onOpenDevice(device.id) },
-                        onCommand = { type -> onCommand(device.id, type) },
-                        onNewReminder = { onNewReminder(device.id) },
-                        modifier = Modifier.animateItem(),
-                    )
+                if (isWide) {
+                    items(state.devices.chunked(2), key = { pair -> pair.joinToString("-") { it.id } }) { pair ->
+                        Row(
+                            Modifier.fillMaxWidth().animateItem(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            pair.forEach { device ->
+                                DeviceCard(
+                                    device = device,
+                                    showReminderCount = state.remindersTargetable,
+                                    onOpen = { onOpenDevice(device.id) },
+                                    onCommand = { type -> onCommand(device.id, type) },
+                                    onNewReminder = { onNewReminder(device.id) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    items(state.devices, key = { it.id }) { device ->
+                        DeviceCard(
+                            device = device,
+                            showReminderCount = state.remindersTargetable,
+                            onOpen = { onOpenDevice(device.id) },
+                            onCommand = { type -> onCommand(device.id, type) },
+                            onNewReminder = { onNewReminder(device.id) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
                 }
 
                 item {

@@ -31,6 +31,15 @@ public sealed class DiscoveryOptions
         ["mobile"] = "https://play.google.com/store/apps/details?id=com.adamkhattab.pcconnect",
     };
 
+    /// <summary>
+    /// Host/container directory scanned for self-hosted Windows <c>.exe</c>
+    /// installers (and optional <c>latest.json</c>). Dropping a newer <c>.exe</c>
+    /// here automatically advertises it via <c>GET /v2/meta/discovery</c>.
+    /// </summary>
+    public string? DesktopReleasesDirectory { get; set; } = "/app/releases";
+
+    public string DesktopReleasesBaseUrl { get; set; } = "https://pcconnect.adamdeveloping.co.uk/downloads/v2";
+
     public DateTimeOffset? LegacySunsetAt { get; set; }
 
     public List<string> Capabilities { get; init; } =

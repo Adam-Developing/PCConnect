@@ -37,6 +37,7 @@ builder.Services.Configure<WebOptions>(builder.Configuration.GetSection("Web"));
 
 builder.Services.AddPcConnectInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<IRealtimeNotifier, SignalRNotifier>();
+builder.Services.AddSingleton<PCConnect.Api.Services.DesktopReleaseDetector>();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {

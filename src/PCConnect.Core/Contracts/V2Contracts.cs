@@ -327,6 +327,15 @@ public sealed record AccountExport(
 
 // ── meta ─────────────────────────────────────────────────────────────────────
 
+public sealed record DesktopReleaseInfo(
+    string Version,
+    string DownloadUrl,
+    string? FileName = null,
+    long? SizeBytes = null,
+    string? Sha256 = null,
+    string? Notes = null,
+    DateTimeOffset? PublishedAt = null);
+
 public sealed record DiscoveryResponse(
     string ApiVersion,
     string RealtimeUrl,
@@ -336,7 +345,8 @@ public sealed record DiscoveryResponse(
     IReadOnlyList<string> Capabilities,
     DateTimeOffset ServerTime,
     string? CaptchaSiteKey = null,
-    IReadOnlyDictionary<string, string>? ClientDownloadUrls = null);
+    IReadOnlyDictionary<string, string>? ClientDownloadUrls = null,
+    DesktopReleaseInfo? DesktopRelease = null);
 
 public sealed record HealthResponse(string Status, IReadOnlyDictionary<string, string> Checks);
 

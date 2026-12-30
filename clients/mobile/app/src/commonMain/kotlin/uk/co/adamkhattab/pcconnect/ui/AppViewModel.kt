@@ -48,6 +48,8 @@ import kotlinx.datetime.toLocalDateTime
 import uk.co.adamkhattab.pcconnect.AppBuildInfo
 import uk.co.adamkhattab.pcconnect.DisplayLocale
 import uk.co.adamkhattab.pcconnect.PlatformLock
+import uk.co.adamkhattab.pcconnect.StoreUpdateController
+import uk.co.adamkhattab.pcconnect.StoreUpdateInfo
 import uk.co.adamkhattab.pcconnect.TimeSupport
 import uk.co.adamkhattab.pcconnect.atEndOfDayInstant
 import uk.co.adamkhattab.pcconnect.formatTwoDigits
@@ -76,7 +78,9 @@ data class AppState(
     val updateNotice: String? = null,
     val isUpdateRequired: Boolean = false,
     val isUpdateAvailable: Boolean = false,
+    val isUpdateDownloaded: Boolean = false,
     val availableUpdateVersion: String? = null,
+    val updateStoreName: String = "Google Play",
     val updateDownloadUrl: String = PcConnectApi.DEFAULT_MOBILE_DOWNLOAD_URL,
     val isUpdateBannerDismissed: Boolean = false,
     val isCheckingForUpdates: Boolean = false,
@@ -109,6 +113,67 @@ data class AppState(
     val isGoogleCalendarBusy: Boolean = false,
 )
 
+internal data class ResolvedMobileUpdate(
+    val updateNotice: String?,
+    val isUpdateRequired: Boolean,
+    val isUpdateAvailable: Boolean,
+    val isUpdateDownloaded: Boolean,
+    val availableUpdateVersion: String?,
+    val updateStoreName: String,
+    val updateDownloadUrl: String,
+    val isUpdateBannerDismissed: Boolean,
+)
+
+internal fun resolveMobileUpdateState(
+    currentVersion: String,
+    discovery: uk.co.adamkhattab.pcconnect.data.Discovery?,
+    storeInfo: StoreUpdateInfo?,
+    fallbackStoreName: String,
+    dismissedVersion: String?,
+): ResolvedMobileUpdate {
+    val belowMin = discovery != null && PcConnectApi.isBelowMinimum(discovery, currentVersion)
+    val downloaded = storeInfo?.isDownloadedReadyToInstall == true
+    val storeAvailable = !belowMin && (storeInfo?.isUpdateAvailable == true || downloaded)
+    val storeName = storeInfo?.storeName ?: fallbackStoreName
+    val availableVersion = if (belowMin) {
+        discovery?.let { PcConnectApi.recommendedVersion(it) }
+    } else {
+        storeInfo?.availableVersion
+    }
+    val downloadUrl = if (belowMin) {
+        PcConnectApi.resolveDownloadUrl(discovery)
+    } else {
+        storeInfo?.storeUrl?.takeIf { PcConnectApi.isSafeHttpsUrl(it) }
+            ?: PcConnectApi.resolveDownloadUrl(discovery)
+    }
+
+    val dismissKey = availableVersion?.takeIf { it.isNotBlank() } ?: "store-update"
+    val dismissed = !belowMin &&
+        !downloaded &&
+        storeAvailable &&
+        dismissedVersion.equals(dismissKey, ignoreCase = true)
+
+    val displayVersion = availableVersion?.takeIf { it.contains('.') }?.let { " (v$it)" }.orEmpty()
+    val notice = when {
+        belowMin -> "This version of PCConnect ($currentVersion) is no longer supported. " +
+            "Please update from $storeName to keep using it."
+        downloaded -> "Update downloaded from $storeName. Tap Install to restart."
+        storeAvailable && !dismissed -> "An update$displayVersion is available on $storeName. Please update."
+        else -> null
+    }
+
+    return ResolvedMobileUpdate(
+        updateNotice = notice,
+        isUpdateRequired = belowMin,
+        isUpdateAvailable = storeAvailable,
+        isUpdateDownloaded = downloaded,
+        availableUpdateVersion = availableVersion,
+        updateStoreName = storeName,
+        updateDownloadUrl = downloadUrl,
+        isUpdateBannerDismissed = dismissed,
+    )
+}
+
 class AppViewModel(
     private val api: PcConnectApi,
     private val tokens: TokenStore,
@@ -133,6 +198,12 @@ class AppViewModel(
     private var nextPendingCommandId: Long = 1L
     private var nextLockSessionId: Long = 1L
     private var lastVersionCheckMs: Long = 0L
+    private var storeUpdater: StoreUpdateController? = null
+
+    fun attachStoreUpdater(controller: StoreUpdateController) {
+        storeUpdater = controller
+        _state.update { it.copy(updateStoreName = controller.storeName) }
+    }
 
     val realtime = RealtimeClient(api, viewModelScope)
 
@@ -272,6 +343,26 @@ class AppViewModel(
         }
     }
 
+    fun onStoreUpdateDownloaded() {
+        _state.update {
+            it.copy(
+                isUpdateAvailable = true,
+                isUpdateDownloaded = true,
+                isUpdateBannerDismissed = false,
+                updateNotice = "Update downloaded from ${it.updateStoreName}. Tap Install to restart.",
+            )
+        }
+    }
+
+    fun startOrCompleteStoreUpdate() {
+        val updater = storeUpdater ?: return
+        if (_state.value.isUpdateDownloaded) {
+            updater.completeUpdate()
+        } else {
+            updater.startUpdate()
+        }
+    }
+
     private suspend fun checkVersion(manual: Boolean = false) {
         if (manual) {
             _state.update { it.copy(isCheckingForUpdates = true) }
@@ -279,7 +370,11 @@ class AppViewModel(
 
         try {
             val discovery = runCatching { api.discovery() }.getOrNull()
-            if (discovery == null) {
+            val storeInfo = storeUpdater?.let { updater ->
+                runCatching { updater.checkForUpdate() }.getOrNull()
+            }
+
+            if (discovery == null && storeInfo == null) {
                 if (manual) {
                     emitMessage("Could not check for updates right now.")
                 }
@@ -287,48 +382,53 @@ class AppViewModel(
             }
 
             lastVersionCheckMs = TimeSupport.currentTimeMillis()
-            val targetable = Capabilities.REMINDER_TARGETS in discovery.capabilities
-            offlineStore?.saveRemindersTargetable(targetable)
-
             val currentVersion = AppBuildInfo.versionName
-            val belowMin = PcConnectApi.isBelowMinimum(discovery, currentVersion)
-            val updateAvail = !belowMin && PcConnectApi.isUpdateAvailable(discovery, currentVersion)
-            val recommended = PcConnectApi.recommendedVersion(discovery)
-            val downloadUrl = PcConnectApi.resolveDownloadUrl(discovery)
 
-            if (manual && updateAvail) {
+            val targetable = discovery?.let { Capabilities.REMINDER_TARGETS in it.capabilities }
+                ?: _state.value.remindersTargetable
+            if (discovery != null) {
+                offlineStore?.saveRemindersTargetable(targetable)
+            }
+
+            // Server discovery is used ONLY for the unsupported-API minimum gate on mobile;
+            // non-forceful mobile update prompts come from the native store (Google Play / App Store).
+            if (manual && !storeInfo?.availableVersion.isNullOrBlank() && storeInfo?.isUpdateAvailable == true) {
+                tokens.dismissedUpdateVersion = null
+            } else if (manual && storeInfo?.isUpdateAvailable == true) {
                 tokens.dismissedUpdateVersion = null
             }
 
-            val dismissed = !belowMin &&
-                recommended != null &&
-                tokens.dismissedUpdateVersion.equals(recommended, ignoreCase = true)
-
-            val notice = when {
-                belowMin -> "This version of PCConnect ($currentVersion) is no longer supported. " +
-                    "Update to ${recommended ?: "the latest version"} to keep using it."
-                updateAvail && !dismissed -> "Update available: PCConnect $recommended is ready."
-                else -> null
-            }
+            val resolved = resolveMobileUpdateState(
+                currentVersion = currentVersion,
+                discovery = discovery,
+                storeInfo = storeInfo,
+                fallbackStoreName = storeUpdater?.storeName ?: _state.value.updateStoreName,
+                dismissedVersion = tokens.dismissedUpdateVersion,
+            )
 
             _state.update {
                 it.copy(
                     remindersTargetable = targetable,
-                    updateNotice = notice,
-                    isUpdateRequired = belowMin,
-                    isUpdateAvailable = updateAvail,
-                    availableUpdateVersion = recommended,
-                    updateDownloadUrl = downloadUrl,
-                    isUpdateBannerDismissed = dismissed,
+                    updateNotice = resolved.updateNotice,
+                    isUpdateRequired = resolved.isUpdateRequired,
+                    isUpdateAvailable = resolved.isUpdateAvailable,
+                    isUpdateDownloaded = resolved.isUpdateDownloaded,
+                    availableUpdateVersion = resolved.availableUpdateVersion,
+                    updateStoreName = resolved.updateStoreName,
+                    updateDownloadUrl = resolved.updateDownloadUrl,
+                    isUpdateBannerDismissed = resolved.isUpdateBannerDismissed,
                 )
             }
 
             if (manual) {
+                val displayVersion = resolved.availableUpdateVersion?.takeIf { it.contains('.') }?.let { " (v$it)" }.orEmpty()
                 when {
-                    belowMin || updateAvail ->
-                        emitMessage("Update ${recommended ?: "available"} is ready to download.")
+                    resolved.isUpdateDownloaded ->
+                        emitMessage("Update downloaded from ${resolved.updateStoreName}. Tap Install to restart.")
+                    resolved.isUpdateRequired || resolved.isUpdateAvailable ->
+                        emitMessage("An update$displayVersion is available on ${resolved.updateStoreName}. Please update.")
                     else ->
-                        emitMessage("PCConnect is up to date ($currentVersion).")
+                        emitMessage("No updates found on ${resolved.updateStoreName} ($currentVersion).")
                 }
             }
         } finally {
@@ -345,11 +445,9 @@ class AppViewModel(
 
     fun dismissUpdateNotice() {
         val current = _state.value
-        if (current.isUpdateRequired) return
-        val version = current.availableUpdateVersion
-        if (!version.isNullOrBlank()) {
-            tokens.dismissedUpdateVersion = version
-        }
+        if (current.isUpdateRequired || current.isUpdateDownloaded) return
+        val dismissKey = current.availableUpdateVersion?.takeIf { it.isNotBlank() } ?: "store-update"
+        tokens.dismissedUpdateVersion = dismissKey
         _state.update { it.copy(isUpdateBannerDismissed = true, updateNotice = null) }
     }
 
@@ -396,7 +494,9 @@ class AppViewModel(
             updateNotice = previous.updateNotice,
             isUpdateRequired = previous.isUpdateRequired,
             isUpdateAvailable = previous.isUpdateAvailable,
+            isUpdateDownloaded = previous.isUpdateDownloaded,
             availableUpdateVersion = previous.availableUpdateVersion,
+            updateStoreName = previous.updateStoreName,
             updateDownloadUrl = previous.updateDownloadUrl,
             isUpdateBannerDismissed = previous.isUpdateBannerDismissed,
             appLockEnabled = tokens.appLockEnabled,

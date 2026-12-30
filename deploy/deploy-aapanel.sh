@@ -65,13 +65,23 @@ if [ -z "${RESEND_API_KEY:-}" ]; then
 fi
 
 echo "==> Ensuring persistent host directories exist..."
-mkdir -p "$postgres_dir" "$backup_dir"
+mkdir -p "$postgres_dir" "$backup_dir" "$webroot/downloads/v2"
 # `postgres:18-alpine` runs as uid:gid 70:70 (Alpine's `postgres` user).
 chown -R 70:70 "$postgres_dir"
 chmod 700 "$postgres_dir" "$backup_dir"
+if id -u www >/dev/null 2>&1; then
+    chown www:www "$webroot/downloads/v2"
+fi
+chmod 755 "$webroot/downloads/v2"
+
+if [ -f "$repo_root/deploy/release-desktop-exe.sh" ]; then
+    chmod +x "$repo_root/deploy/release-desktop-exe.sh"
+    ln -sf "$repo_root/deploy/release-desktop-exe.sh" /usr/local/bin/pcconnect-release
+fi
 
 echo "==> Building and starting PCConnect v2 Docker services..."
-docker compose -f "$repo_root/deploy/docker-compose.yml" --env-file "$env_file" up -d --build --remove-orphans
+DESKTOP_RELEASES_DIR="$webroot/downloads/v2" \
+    docker compose -f "$repo_root/deploy/docker-compose.yml" --env-file "$env_file" up -d --build --remove-orphans
 
 echo "==> Waiting for v2 API readiness on http://127.0.0.1:${api_port}/readyz ..."
 ready=0

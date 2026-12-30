@@ -143,6 +143,8 @@ internal val DarkPcPalette = PcPalette(
 )
 
 internal val LocalPcPalette = staticCompositionLocalOf { LightPcPalette }
+val LocalIsLandscape = staticCompositionLocalOf { false }
+val LocalIsWideScreen = staticCompositionLocalOf { false }
 
 /**
  * The PCConnect palette.
@@ -246,6 +248,7 @@ object PcType {
     val NavLabel = TextStyle(fontFamily = Sans, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium)
 
     /** Times and log lines line up under each other. */
+    val TimeLabel = TextStyle(fontFamily = Sans, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
     val MonoTime = TextStyle(fontFamily = Mono, fontSize = 13.5f.sp, lineHeight = 18.sp)
     val MonoSmall = TextStyle(fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp)
 }

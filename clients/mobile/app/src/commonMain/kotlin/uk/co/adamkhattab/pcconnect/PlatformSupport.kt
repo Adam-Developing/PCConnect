@@ -32,6 +32,21 @@ expect object AppBuildInfo {
     val isDebug: Boolean
 }
 
+data class StoreUpdateInfo(
+    val isUpdateAvailable: Boolean,
+    val availableVersion: String? = null,
+    val isDownloadedReadyToInstall: Boolean = false,
+    val storeName: String,
+    val storeUrl: String,
+)
+
+interface StoreUpdateController {
+    val storeName: String
+    suspend fun checkForUpdate(): StoreUpdateInfo
+    fun startUpdate()
+    fun completeUpdate()
+}
+
 internal expect fun platformLog(level: LogLevel, tag: String, text: String, error: Throwable?)
 
 internal expect fun secureRandomBytes(size: Int): ByteArray

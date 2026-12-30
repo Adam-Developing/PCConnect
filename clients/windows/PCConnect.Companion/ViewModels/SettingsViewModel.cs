@@ -67,6 +67,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public event Func<Task>? RemindersRefreshRequested;
     public event Action<bool>? GoogleCalendarConnectionChanged;
     public event Func<Task<bool>>? UpdateCheckRequested;
+    public event Func<Task>? StartUpdateRequested;
+    public event Action? CancelUpdateRequested;
     public event Action? OpenUpdateDownloadRequested;
 
     [ObservableProperty]
@@ -87,9 +89,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     private bool _isCheckingForUpdates;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStartUpdate))]
+    private bool _isDownloadingUpdate;
+
+    [ObservableProperty]
+    private int _updateDownloadProgress;
+
+    [ObservableProperty]
     private string _updateStatusSummary = "Checking for updates...";
 
     public bool HasUpdateAction => IsUpdateAvailable || IsUpdateRequired;
+
+    public bool CanStartUpdate => HasUpdateAction && !IsDownloadingUpdate;
 
     [ObservableProperty]
     private bool _isGoogleCalendarConfigured;
@@ -273,8 +284,34 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    public void ApplyUpdateDownloadState(bool isDownloading, int progress, string? message = null)
+    {
+        IsDownloadingUpdate = isDownloading;
+        UpdateDownloadProgress = progress;
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            UpdateStatusSummary = message;
+        }
+        else if (isDownloading)
+        {
+            UpdateStatusSummary = $"Downloading PCConnect v{AvailableUpdateVersion}... {progress}%";
+        }
+    }
+
     [RelayCommand]
-    private void DownloadUpdate() => OpenUpdateDownloadRequested?.Invoke();
+    private async Task DownloadUpdateAsync()
+    {
+        if (StartUpdateRequested is not null)
+        {
+            await StartUpdateRequested();
+            return;
+        }
+
+        OpenUpdateDownloadRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private void CancelUpdateDownload() => CancelUpdateRequested?.Invoke();
 
     /// <summary>Binds the settings page to whichever account device is this machine.</summary>
     public async Task AttachAsync(DeviceItem? thisPc)

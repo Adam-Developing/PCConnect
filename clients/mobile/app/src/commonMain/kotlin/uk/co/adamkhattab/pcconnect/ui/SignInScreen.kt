@@ -3,12 +3,15 @@ package uk.co.adamkhattab.pcconnect.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -35,6 +39,7 @@ fun SignInScreen(
     state: AppState,
     baseUrl: String,
     onSignIn: (String, String) -> Unit,
+    onStartUpdate: (() -> Unit)? = null,
     onDismissUpdate: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -45,32 +50,39 @@ fun SignInScreen(
 
     val canSubmit = email.isNotBlank() && password.isNotBlank() && !state.isLoading
 
-    Column(
-        modifier
+    BoxWithConstraints(
+        modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
+            .padding(horizontal = 24.dp, vertical = 18.dp),
+        contentAlignment = Alignment.Center,
     ) {
+        val compact = maxWidth > maxHeight && maxHeight < 520.dp
+        Column(
+            Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.Center,
+        ) {
         state.updateNotice?.let { notice ->
             UpdateNoticeBanner(
                 notice = notice,
                 isRequired = state.isUpdateRequired,
+                isDownloaded = state.isUpdateDownloaded,
                 downloadUrl = state.updateDownloadUrl,
-                onDismiss = if (state.isUpdateRequired) null else onDismissUpdate,
+                onUpdate = onStartUpdate,
+                onDismiss = if (state.isUpdateRequired || state.isUpdateDownloaded) null else onDismissUpdate,
             )
-            Box(Modifier.height(18.dp))
+            Box(Modifier.height(if (compact) 12.dp else 18.dp))
         }
 
         Image(
             painter = painterResource(PcIcons.Logo),
             contentDescription = null,
-            modifier = Modifier.size(60.dp).clip(PcShapes.Tile),
+            modifier = Modifier.size(if (compact) 48.dp else 60.dp).clip(PcShapes.Tile),
             contentScale = ContentScale.Crop,
         )
 
-        Box(Modifier.height(20.dp))
+        Box(Modifier.height(if (compact) 12.dp else 20.dp))
 
         Text(
             "Sign in",
@@ -153,6 +165,7 @@ fun SignInScreen(
         state.message?.let {
             Box(Modifier.height(16.dp))
             Text(it, color = PcColors.DangerInk, style = PcType.Caption)
+        }
         }
     }
 }

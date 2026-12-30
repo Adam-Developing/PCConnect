@@ -170,6 +170,98 @@ class VersionGateTest {
         assertEquals(null, tokens.readRefreshToken())
         assertEquals("8.1.0", tokens.dismissedUpdateVersion)
     }
+
+    @Test
+    fun ios_itunes_lookup_handles_unreleased_and_newer_store_versions() {
+        val unreleased = """{"resultCount":0,"results":[]}"""
+        val infoUnreleased = PcConnectApi.parseItunesLookupResponse(unreleased, "8.0.0")
+        assertFalse(infoUnreleased.isUpdateAvailable)
+        assertEquals("App Store", infoUnreleased.storeName)
+
+        val releasedNewer = """
+            {"resultCount":1,"results":[{"version":"8.2.0","trackViewUrl":"https://apps.apple.com/gb/app/pcconnect/id123456"}]}
+        """.trimIndent()
+        val infoNewer = PcConnectApi.parseItunesLookupResponse(releasedNewer, "8.0.0-debug")
+        assertTrue(infoNewer.isUpdateAvailable)
+        assertEquals("8.2.0", infoNewer.availableVersion)
+        assertEquals("https://apps.apple.com/gb/app/pcconnect/id123456", infoNewer.storeUrl)
+
+        val releasedSame = """
+            {"resultCount":1,"results":[{"version":"8.0.0","trackViewUrl":"https://apps.apple.com/gb/app/pcconnect/id123456"}]}
+        """.trimIndent()
+        assertFalse(PcConnectApi.parseItunesLookupResponse(releasedSame, "8.0.0-debug").isUpdateAvailable)
+    }
+
+    @Test
+    fun mobile_updates_follow_store_controller_not_server_recommended_version() {
+        val serverDiscovery = discovery.copy(
+            minimumSupportedClient = mapOf("mobile" to "8.0.0"),
+            recommendedClient = mapOf("mobile" to "9.9.9"),
+        )
+        val noStoreUpdate = StoreUpdateInfo(
+            isUpdateAvailable = false,
+            storeName = "Google Play",
+            storeUrl = "https://play.google.com/store/apps/details?id=com.adamkhattab.pcconnect",
+        )
+
+        val none = uk.co.adamkhattab.pcconnect.ui.resolveMobileUpdateState(
+            currentVersion = "8.0.0",
+            discovery = serverDiscovery,
+            storeInfo = noStoreUpdate,
+            fallbackStoreName = "Google Play",
+            dismissedVersion = null,
+        )
+        assertFalse(none.isUpdateAvailable)
+        assertFalse(none.isUpdateRequired)
+        assertEquals(null, none.updateNotice)
+
+        // Google Play reports an update -> non-forceful notice appears.
+        val storeUpdate = noStoreUpdate.copy(isUpdateAvailable = true, availableVersion = "8.1.0")
+        val available = uk.co.adamkhattab.pcconnect.ui.resolveMobileUpdateState(
+            currentVersion = "8.0.0",
+            discovery = serverDiscovery,
+            storeInfo = storeUpdate,
+            fallbackStoreName = "Google Play",
+            dismissedVersion = null,
+        )
+        assertTrue(available.isUpdateAvailable)
+        assertTrue(available.updateNotice?.contains("Google Play") == true)
+        assertTrue(available.updateNotice?.contains("8.1.0") == true)
+
+        // Dismissed version hides banner while keeping Settings Update action available.
+        val dismissed = uk.co.adamkhattab.pcconnect.ui.resolveMobileUpdateState(
+            currentVersion = "8.0.0",
+            discovery = serverDiscovery,
+            storeInfo = storeUpdate,
+            fallbackStoreName = "Google Play",
+            dismissedVersion = "8.1.0",
+        )
+        assertTrue(dismissed.isUpdateAvailable)
+        assertTrue(dismissed.isUpdateBannerDismissed)
+        assertEquals(null, dismissed.updateNotice)
+
+        // Downloaded flexible update overrides dismissal to show Install.
+        val downloaded = uk.co.adamkhattab.pcconnect.ui.resolveMobileUpdateState(
+            currentVersion = "8.0.0",
+            discovery = serverDiscovery,
+            storeInfo = storeUpdate.copy(isDownloadedReadyToInstall = true),
+            fallbackStoreName = "Google Play",
+            dismissedVersion = "8.1.0",
+        )
+        assertTrue(downloaded.isUpdateDownloaded)
+        assertFalse(downloaded.isUpdateBannerDismissed)
+        assertTrue(downloaded.updateNotice?.contains("Install") == true)
+
+        // Below minimumSupportedClient still marks update as required.
+        val required = uk.co.adamkhattab.pcconnect.ui.resolveMobileUpdateState(
+            currentVersion = "8.0.0",
+            discovery = serverDiscovery.copy(minimumSupportedClient = mapOf("mobile" to "9.0.0")),
+            storeInfo = noStoreUpdate,
+            fallbackStoreName = "Google Play",
+            dismissedVersion = null,
+        )
+        assertTrue(required.isUpdateRequired)
+    }
 }
 
 class CommandVocabularyTest {

@@ -912,12 +912,50 @@ public sealed class DesktopTimeAndSettingsTests
             await shell.CheckForUpdatesAsync(manual: false);
             shell.AvailableUpdateVersion.ShouldBe("5.2.0");
             shell.IsUpdateBannerVisible.ShouldBeTrue();
+            shell.IsUpdatePromptOpen.ShouldBeTrue();
         }
         finally
         {
             if (File.Exists(tempPath))
             {
                 File.Delete(tempPath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task DesktopSelfUpdater_verifies_mz_header_and_sha256_and_rejects_tampered_files()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"pcconnect_updater_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var fakeExePath = Path.Combine(tempDir, "PCConnect-Setup-5.1.0.exe");
+            var fakeExeBytes = new byte[128];
+            fakeExeBytes[0] = (byte)'M';
+            fakeExeBytes[1] = (byte)'Z';
+            fakeExeBytes[10] = 0x42;
+            await File.WriteAllBytesAsync(fakeExePath, fakeExeBytes);
+            var validHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(fakeExeBytes));
+
+            // Matching MZ + SHA-256 passes.
+            await DesktopSelfUpdater.VerifyDownloadedInstallerAsync(fakeExePath, validHash);
+
+            // Wrong SHA-256 is rejected.
+            await Should.ThrowAsync<InvalidOperationException>(() =>
+                DesktopSelfUpdater.VerifyDownloadedInstallerAsync(fakeExePath, new string('0', 64)));
+
+            // HTML error response (no MZ magic header) is rejected even without SHA-256.
+            var htmlPath = Path.Combine(tempDir, "not-an-exe.exe");
+            await File.WriteAllTextAsync(htmlPath, "<html>404 Not Found - This is not a valid Windows PE executable file at all.</html>");
+            await Should.ThrowAsync<InvalidOperationException>(() =>
+                DesktopSelfUpdater.VerifyDownloadedInstallerAsync(htmlPath, expectedSha256: null));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
             }
         }
     }

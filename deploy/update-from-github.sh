@@ -118,6 +118,10 @@ fi
 chmod 600 "$env_file"
 
 chmod +x "$repo_root/deploy/deploy-aapanel.sh" "$repo_root/deploy/update-from-github.sh"
+if [ -f "$repo_root/deploy/release-desktop-exe.sh" ]; then
+    chmod +x "$repo_root/deploy/release-desktop-exe.sh"
+    ln -sf "$repo_root/deploy/release-desktop-exe.sh" /usr/local/bin/pcconnect-release
+fi
 if [ "$(readlink -f /usr/local/bin/pcconnect-update 2>/dev/null || true)" != "$repo_root/deploy/update-from-github.sh" ]; then
     ln -sf "$repo_root/deploy/update-from-github.sh" /usr/local/bin/pcconnect-update
 fi

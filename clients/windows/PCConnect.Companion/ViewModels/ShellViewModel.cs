@@ -25,7 +25,8 @@ public partial class ShellViewModel(
     SettingsViewModel appSettings,
     ILogger<ShellViewModel> logger,
     ReminderSnoozeService? snoozeService = null,
-    ReminderOfflineStore? offlineStore = null) : ObservableObject
+    ReminderOfflineStore? offlineStore = null,
+    DesktopSelfUpdater? selfUpdater = null) : ObservableObject
 {
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowFloatingReminderToast))]
@@ -59,15 +60,38 @@ public partial class ShellViewModel(
     [ObservableProperty]
     private string _updateDownloadUrl = DefaultDesktopDownloadUrl;
 
+    [ObservableProperty]
+    private bool _isUpdatePromptOpen;
+
+    [ObservableProperty]
+    private bool _isDownloadingUpdate;
+
+    [ObservableProperty]
+    private int _updateDownloadProgress;
+
+    [ObservableProperty]
+    private string _updateDownloadStatus = string.Empty;
+
+    [ObservableProperty]
+    private string _updateReleaseNotes = string.Empty;
+
+    public string CurrentVersion => api.Options.ClientVersion;
+
     public bool IsUpdateBannerVisible =>
         !string.IsNullOrWhiteSpace(UpdateNotice) &&
         (IsUpdateRequired ||
+         IsDownloadingUpdate ||
          (IsUpdateAvailable &&
           !string.Equals(settings.DismissedUpdateVersion, AvailableUpdateVersion, StringComparison.OrdinalIgnoreCase)));
+
+    public event Action? ShutdownForUpdateRequested;
 
     private const string DefaultDesktopDownloadUrl = "https://pcconnect.adamdeveloping.co.uk/download";
     private readonly SemaphoreSlim _updateCheckLock = new(1, 1);
     private DateTimeOffset _lastUpdateCheckUtc = DateTimeOffset.MinValue;
+    private DesktopReleaseInfo? _latestDesktopRelease;
+    private CancellationTokenSource? _updateDownloadCts;
+    private string _promptedUpdateVersion = string.Empty;
 
     [ObservableProperty]
     private bool _isRealtimeConnected;
@@ -342,6 +366,8 @@ public partial class ShellViewModel(
             appSettings.RemindersRefreshRequested += () => reminders.LoadAsync();
             appSettings.GoogleCalendarConnectionChanged += connected => reminders.NotifyGoogleCalendarConnected(connected);
             appSettings.UpdateCheckRequested += () => CheckForUpdatesAsync(manual: true);
+            appSettings.StartUpdateRequested += StartUpdateAsync;
+            appSettings.CancelUpdateRequested += CancelUpdateDownload;
             appSettings.OpenUpdateDownloadRequested += OpenUpdateDownload;
             reminders.GoogleCalendarStatusUpdated += status => UiDispatcher.Run(() => appSettings.ApplyGoogleCalendarStatus(status));
             settings.TimeFormatChanged += () => UiDispatcher.Run(() =>
@@ -534,20 +560,28 @@ public partial class ShellViewModel(
             var targetable = discovery.Capabilities.Contains("reminders.targets");
             var required = PcConnectClient.IsBelowMinimum(discovery, "desktop", api.Options.ClientVersion);
             var available = !required && PcConnectClient.IsUpdateAvailable(discovery, "desktop", api.Options.ClientVersion);
-            var recommended = PcConnectClient.GetRecommendedVersion(discovery, "desktop") ?? string.Empty;
-            var downloadUrl = PcConnectClient.GetSafeDownloadUrl(discovery, "desktop", BuildDefaultDownloadUrl());
+            var recommended = discovery.DesktopRelease?.Version ?? PcConnectClient.GetRecommendedVersion(discovery, "desktop") ?? string.Empty;
+            var downloadUrl = PcConnectClient.GetSafeDownloadUrl(
+                discovery,
+                "desktop",
+                discovery.DesktopRelease?.DownloadUrl ?? BuildDefaultDownloadUrl());
+            var releaseNotes = discovery.DesktopRelease?.Notes?.Trim() ?? string.Empty;
+            var desktopRelease = discovery.DesktopRelease;
 
             UiDispatcher.Run(() =>
             {
                 reminders.IsTargetable = targetable;
+                _latestDesktopRelease = desktopRelease;
                 IsUpdateRequired = required;
                 IsUpdateAvailable = available;
                 AvailableUpdateVersion = recommended;
                 UpdateDownloadUrl = downloadUrl;
+                UpdateReleaseNotes = releaseNotes;
 
                 if (manual && available)
                 {
                     settings.DismissedUpdateVersion = string.Empty;
+                    _promptedUpdateVersion = string.Empty;
                 }
 
                 if (required)
@@ -560,11 +594,18 @@ public partial class ShellViewModel(
                 else if (available)
                 {
                     UpdateNotice =
-                        $"Update available: PCConnect {recommended} is ready (you have {api.Options.ClientVersion}).";
+                        $"A new version of PCConnect (v{recommended}) is available. Would you like to update?";
+                    var notDismissed = !string.Equals(settings.DismissedUpdateVersion, recommended, StringComparison.OrdinalIgnoreCase);
+                    if (notDismissed && (manual || !string.Equals(_promptedUpdateVersion, recommended, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _promptedUpdateVersion = recommended;
+                        IsUpdatePromptOpen = true;
+                    }
                 }
                 else
                 {
                     UpdateNotice = string.Empty;
+                    IsUpdatePromptOpen = false;
                 }
 
                 OnPropertyChanged(nameof(IsUpdateBannerVisible));
@@ -602,6 +643,84 @@ public partial class ShellViewModel(
     }
 
     [RelayCommand]
+    private async Task StartUpdateAsync()
+    {
+        if (IsDownloadingUpdate)
+        {
+            return;
+        }
+
+        var release = _latestDesktopRelease;
+        if (release is null && DesktopSelfUpdater.IsDirectExeRelease(null, UpdateDownloadUrl))
+        {
+            release = new DesktopReleaseInfo(
+                Version: string.IsNullOrWhiteSpace(AvailableUpdateVersion) ? "latest" : AvailableUpdateVersion,
+                DownloadUrl: UpdateDownloadUrl);
+        }
+
+        if (release is null || !DesktopSelfUpdater.IsDirectExeRelease(release, UpdateDownloadUrl))
+        {
+            IsUpdatePromptOpen = false;
+            OpenUpdateDownload();
+            return;
+        }
+
+        var updater = selfUpdater ?? new DesktopSelfUpdater();
+        _updateDownloadCts?.Cancel();
+        _updateDownloadCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _updateDownloadCts = cts;
+
+        IsDownloadingUpdate = true;
+        UpdateDownloadProgress = 0;
+        UpdateDownloadStatus = $"Downloading PCConnect v{release.Version}...";
+        OnPropertyChanged(nameof(IsUpdateBannerVisible));
+        appSettings.ApplyUpdateDownloadState(isDownloading: true, progress: 0, UpdateDownloadStatus);
+
+        try
+        {
+            var progress = new Progress<int>(pct => UiDispatcher.Run(() =>
+            {
+                UpdateDownloadProgress = pct;
+                UpdateDownloadStatus = $"Downloading PCConnect v{release.Version}... {pct}%";
+                appSettings.ApplyUpdateDownloadState(isDownloading: true, progress: pct, UpdateDownloadStatus);
+            }));
+
+            var installerPath = await updater.DownloadAndVerifyInstallerAsync(release, progress, cts.Token);
+            UpdateDownloadStatus = "Starting installer...";
+            appSettings.ApplyUpdateDownloadState(isDownloading: true, progress: 100, UpdateDownloadStatus);
+            DesktopSelfUpdater.LaunchInstaller(installerPath);
+            IsUpdatePromptOpen = false;
+            ShutdownForUpdateRequested?.Invoke();
+        }
+        catch (OperationCanceledException)
+        {
+            UpdateDownloadStatus = "Update download cancelled.";
+            appSettings.ApplyUpdateDownloadState(isDownloading: false, progress: 0, UpdateDownloadStatus);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Direct desktop update failed");
+            UpdateDownloadStatus = $"Could not download update: {ex.Message}";
+            appSettings.ApplyUpdateDownloadState(isDownloading: false, progress: 0, UpdateDownloadStatus);
+            IsUpdatePromptOpen = true;
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
+            OnPropertyChanged(nameof(IsUpdateBannerVisible));
+            if (ReferenceEquals(_updateDownloadCts, cts))
+            {
+                _updateDownloadCts = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    [RelayCommand]
+    private void CancelUpdateDownload() => _updateDownloadCts?.Cancel();
+
+    [RelayCommand]
     private void OpenUpdateDownload()
     {
         var candidate = UpdateDownloadUrl;
@@ -634,6 +753,13 @@ public partial class ShellViewModel(
     [RelayCommand]
     private void DismissUpdateBanner()
     {
+        if (IsDownloadingUpdate)
+        {
+            CancelUpdateDownload();
+            return;
+        }
+
+        IsUpdatePromptOpen = false;
         if (IsUpdateRequired || string.IsNullOrWhiteSpace(AvailableUpdateVersion))
         {
             return;
@@ -911,7 +1037,7 @@ public partial class ShellViewModel(
                     wait = TimeSpan.FromSeconds(5);
                 }
 
-                if (DateTimeOffset.UtcNow - _lastUpdateCheckUtc >= TimeSpan.FromHours(6))
+                if (DateTimeOffset.UtcNow - _lastUpdateCheckUtc >= TimeSpan.FromMinutes(15))
                 {
                     _ = CheckForUpdatesAsync(manual: false);
                 }

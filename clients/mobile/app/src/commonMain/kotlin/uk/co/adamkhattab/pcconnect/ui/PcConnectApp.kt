@@ -25,13 +25,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
@@ -148,8 +150,9 @@ fun PcConnectApp(
                     state = state,
                     baseUrl = viewModel.baseUrl,
                     onSignIn = viewModel::signIn,
+                    onStartUpdate = viewModel::startOrCompleteStoreUpdate,
                     onDismissUpdate = viewModel::dismissUpdateNotice,
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars),
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
                 )
             }
 
@@ -163,7 +166,7 @@ fun PcConnectApp(
                     onClearError = viewModel::clearAppLockError,
                     onSignOut = viewModel::signOut,
                     onExitApp = onExitApp,
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars),
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
                 )
             }
 
@@ -172,90 +175,113 @@ fun PcConnectApp(
 
                 PlatformBackHandler(enabled = openDevice != null) { openDeviceId = null }
 
-                Scaffold(
-                    containerColor = PcColors.Bg,
-                    contentWindowInsets = WindowInsets.systemBars,
-                    snackbarHost = {
-                        SnackbarHost(snackbar) { data ->
-                            Snackbar(
-                                snackbarData = data,
-                                shape = PcShapes.Control,
-                                containerColor = PcColors.SnackbarBg,
-                                contentColor = PcColors.SnackbarInk,
-                                actionColor = PcColors.SnackbarAction,
-                                dismissActionContentColor = PcColors.SnackbarDismiss,
-                            )
-                        }
-                    },
-                    bottomBar = {
-                        AnimatedVisibility(
-                            visible = openDevice == null,
-                            enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                            exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
-                        ) {
-                            BottomNav(selected = tab, onSelect = { tabOrdinal = it.ordinal })
-                        }
-                    },
-                ) { padding ->
-                    val layoutDir = LocalLayoutDirection.current
-                    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    val safePadding = PaddingValues(
-                        start = padding.calculateLeftPadding(layoutDir),
-                        top = padding.calculateTopPadding(),
-                        end = padding.calculateRightPadding(layoutDir),
-                        bottom = maxOf(padding.calculateBottomPadding(), navBarBottom),
-                    )
-                    Column(Modifier.fillMaxSize().padding(safePadding)) {
-                        AnimatedVisibility(
-                            visible = openDevice == null,
-                            enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                            exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
-                        ) {
-                            PcTopBar(
-                                title = when (tab) {
-                                    Tab.Pcs -> "My PCs"
-                                    Tab.Reminders -> "Reminders"
-                                    Tab.Settings -> "Settings"
-                                },
-                                trailing = {
-                                    if (tab != Tab.Settings) {
-                                        ConnectionPill(state.realtimeConnected)
-                                        IconAction(PcIcons.Refresh, "Refresh", viewModel::refresh)
-                                    }
-                                },
-                            )
-                        }
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val isLandscape = maxWidth > maxHeight && maxWidth >= 540.dp
+                    val isWideScreen = maxWidth >= 600.dp
 
-                        AnimatedVisibility(
-                            visible = state.isLoading,
-                            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-                            exit = fadeOut(tween(150)) + shrinkVertically(tween(180)),
-                        ) {
-                            Box(Modifier.fillMaxWidth().height(2.dp)) {
-                                LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth().height(2.dp),
-                                    color = PcColors.Primary,
-                                    trackColor = Color.Transparent,
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = state.updateNotice != null,
-                            enter = fadeIn(tween(200)) + expandVertically(tween(220)),
-                            exit = fadeOut(tween(160)) + shrinkVertically(tween(180)),
-                        ) {
-                            state.updateNotice?.let { notice ->
-                                Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                                    UpdateNoticeBanner(
-                                        notice = notice,
-                                        isRequired = state.isUpdateRequired,
-                                        downloadUrl = state.updateDownloadUrl,
-                                        onDismiss = if (state.isUpdateRequired) null else viewModel::dismissUpdateNotice,
+                    CompositionLocalProvider(
+                        LocalIsLandscape provides isLandscape,
+                        LocalIsWideScreen provides isWideScreen,
+                    ) {
+                        Scaffold(
+                            containerColor = PcColors.Bg,
+                            contentWindowInsets = WindowInsets.safeDrawing,
+                            snackbarHost = {
+                                SnackbarHost(snackbar) { data ->
+                                    Snackbar(
+                                        snackbarData = data,
+                                        shape = PcShapes.Control,
+                                        containerColor = PcColors.SnackbarBg,
+                                        contentColor = PcColors.SnackbarInk,
+                                        actionColor = PcColors.SnackbarAction,
+                                        dismissActionContentColor = PcColors.SnackbarDismiss,
                                     )
                                 }
-                            }
-                        }
+                            },
+                            bottomBar = {
+                                AnimatedVisibility(
+                                    visible = openDevice == null && !isLandscape,
+                                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                                    exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+                                ) {
+                                    BottomNav(selected = tab, onSelect = { tabOrdinal = it.ordinal })
+                                }
+                            },
+                        ) { padding ->
+                            val layoutDir = LocalLayoutDirection.current
+                            val navBarBottom = if (isLandscape) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                            val safePadding = PaddingValues(
+                                start = padding.calculateLeftPadding(layoutDir),
+                                top = padding.calculateTopPadding(),
+                                end = padding.calculateRightPadding(layoutDir),
+                                bottom = maxOf(padding.calculateBottomPadding(), navBarBottom),
+                            )
+                            Row(Modifier.fillMaxSize().padding(safePadding)) {
+                                AnimatedVisibility(
+                                    visible = openDevice == null && isLandscape,
+                                    enter = fadeIn(tween(180)),
+                                    exit = fadeOut(tween(140)),
+                                ) {
+                                    SideNavRail(
+                                        selected = tab,
+                                        onSelect = { tabOrdinal = it.ordinal },
+                                    )
+                                }
+
+                                Column(Modifier.weight(1f).fillMaxHeight()) {
+                                    AnimatedVisibility(
+                                        visible = openDevice == null,
+                                        enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                                        exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+                                    ) {
+                                        PcTopBar(
+                                            title = when (tab) {
+                                                Tab.Pcs -> "My PCs"
+                                                Tab.Reminders -> "Reminders"
+                                                Tab.Settings -> "Settings"
+                                            },
+                                            compact = isLandscape,
+                                            trailing = {
+                                                if (tab != Tab.Settings) {
+                                                    ConnectionPill(state.realtimeConnected)
+                                                    IconAction(PcIcons.Refresh, "Refresh", viewModel::refresh)
+                                                }
+                                            },
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = state.isLoading,
+                                        enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                                        exit = fadeOut(tween(150)) + shrinkVertically(tween(180)),
+                                    ) {
+                                        Box(Modifier.fillMaxWidth().height(2.dp)) {
+                                            LinearProgressIndicator(
+                                                modifier = Modifier.fillMaxWidth().height(2.dp),
+                                                color = PcColors.Primary,
+                                                trackColor = Color.Transparent,
+                                            )
+                                        }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = state.updateNotice != null,
+                                        enter = fadeIn(tween(200)) + expandVertically(tween(220)),
+                                        exit = fadeOut(tween(160)) + shrinkVertically(tween(180)),
+                                    ) {
+                                        state.updateNotice?.let { notice ->
+                                            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                                UpdateNoticeBanner(
+                                                    notice = notice,
+                                                    isRequired = state.isUpdateRequired,
+                                                    isDownloaded = state.isUpdateDownloaded,
+                                                    downloadUrl = state.updateDownloadUrl,
+                                                    onUpdate = viewModel::startOrCompleteStoreUpdate,
+                                                    onDismiss = if (state.isUpdateRequired || state.isUpdateDownloaded) null else viewModel::dismissUpdateNotice,
+                                                )
+                                            }
+                                        }
+                                    }
 
                         val currentNav: AppNavScreen = openDeviceId?.let { AppNavScreen.DeviceDetail(it) }
                             ?: AppNavScreen.TabView(tab)
@@ -352,10 +378,14 @@ fun PcConnectApp(
                                             baseUrl = viewModel.baseUrl,
                                             onBaseUrl = { viewModel.baseUrl = it },
                                             onCheckForUpdates = viewModel::checkForUpdates,
+                                            onStartUpdate = viewModel::startOrCompleteStoreUpdate,
                                             onChangePassword = viewModel::changePassword,
                                             onSignOut = viewModel::signOut,
                                         )
                                     }
+                                }
+                            }
+                        }
                                 }
                             }
                         }
@@ -554,12 +584,63 @@ private fun BottomNav(selected: Tab, onSelect: (Tab) -> Unit) {
 }
 
 @Composable
+private fun SideNavRail(selected: Tab, onSelect: (Tab) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxHeight()
+            .width(78.dp)
+            .background(PcColors.Surface),
+    ) {
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(horizontal = 6.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Tab.entries.forEach { entry ->
+                val active = entry == selected
+                val bg = if (active) PcColors.PrimaryTint else Color.Transparent
+                val ink = if (active) PcColors.Primary else PcColors.InkSoft
+
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(bg)
+                        .clickable { onSelect(entry) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    PcIcon(entry.icon, entry.label, size = 22.dp, tint = ink)
+                    Box(Modifier.height(3.dp))
+                    Text(
+                        entry.label,
+                        color = ink,
+                        style = PcType.NavLabel.copy(
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Box(Modifier.fillMaxHeight().width(1.dp).background(PcColors.Border))
+    }
+}
+
+@Composable
 internal fun UpdateNoticeBanner(
     notice: String,
     isRequired: Boolean,
     downloadUrl: String,
     onDismiss: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    isDownloaded: Boolean = false,
+    onUpdate: (() -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     val bg = if (isRequired) PcColors.WarnBg else PcColors.PrimaryTint
@@ -597,7 +678,7 @@ internal fun UpdateNoticeBanner(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (!isRequired && onDismiss != null) {
+            if (!isRequired && !isDownloaded && onDismiss != null) {
                 TextButton(
                     onClick = onDismiss,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -606,19 +687,23 @@ internal fun UpdateNoticeBanner(
                 }
             }
 
-            if (PcConnectApi.isSafeHttpsUrl(downloadUrl)) {
+            if (onUpdate != null || PcConnectApi.isSafeHttpsUrl(downloadUrl)) {
                 Box(
                     Modifier
                         .clip(PcShapes.Pill)
                         .background(accent)
                         .clickable {
-                            runCatching { uriHandler.openUri(downloadUrl) }
+                            if (onUpdate != null) {
+                                onUpdate()
+                            } else {
+                                runCatching { uriHandler.openUri(downloadUrl) }
+                            }
                         }
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "Update",
+                        if (isDownloaded) "Install" else "Update",
                         color = Color.White,
                         style = PcType.Label.copy(fontWeight = FontWeight.SemiBold),
                     )

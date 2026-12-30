@@ -724,9 +724,10 @@
           </Border.Style>
           <DockPanel LastChildFill="True">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-              <Button Content="Update" Command="{Binding OpenUpdateDownloadCommand}"
+              <Button Content="Yes, update" Command="{Binding StartUpdateCommand}"
+                      IsEnabled="{Binding IsDownloadingUpdate, Converter={StaticResource NotBool}}"
                       Style="{StaticResource PrimaryButton}" Height="28" Padding="12,0" FontSize="12" />
-              <Button Content="Later" Command="{Binding DismissUpdateBannerCommand}"
+              <Button Content="Not now" Command="{Binding DismissUpdateBannerCommand}"
                       Style="{StaticResource LinkButton}" FontSize="12" Padding="8,2" Margin="4,0,0,0"
                       Visibility="{Binding IsUpdateRequired, Converter={StaticResource NotBoolToVis}}" />
             </StackPanel>
@@ -1029,27 +1030,37 @@
           </Border.Style>
           <DockPanel LastChildFill="True">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
-              <Button Content="Update" Command="{Binding OpenUpdateDownloadCommand}"
+              <Button Content="Yes, update" Command="{Binding StartUpdateCommand}"
                       Style="{StaticResource PrimaryButton}" Height="30" Padding="14,0" FontSize="12.5"
-                      VerticalAlignment="Center" />
-              <Button Content="Later" Command="{Binding DismissUpdateBannerCommand}"
+                      VerticalAlignment="Center"
+                      Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource NotBoolToVis}}" />
+              <Button Content="Not now" Command="{Binding DismissUpdateBannerCommand}"
                       Height="30" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
                       VerticalAlignment="Center"
                       Visibility="{Binding IsUpdateRequired, Converter={StaticResource NotBoolToVis}}" />
             </StackPanel>
-            <TextBlock Text="{Binding UpdateNotice}" FontSize="13" FontWeight="Medium"
-                       TextWrapping="Wrap" VerticalAlignment="Center">
-              <TextBlock.Style>
-                <Style TargetType="TextBlock">
-                  <Setter Property="Foreground" Value="{StaticResource Ink}" />
-                  <Style.Triggers>
-                    <DataTrigger Binding="{Binding IsUpdateRequired}" Value="True">
-                      <Setter Property="Foreground" Value="{StaticResource WarnInk}" />
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </TextBlock.Style>
-            </TextBlock>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="{Binding UpdateNotice}" FontSize="13" FontWeight="Medium"
+                         TextWrapping="Wrap" VerticalAlignment="Center"
+                         Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource NotBoolToVis}}">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{StaticResource Ink}" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsUpdateRequired}" Value="True">
+                        <Setter Property="Foreground" Value="{StaticResource WarnInk}" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+              <StackPanel Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="{Binding UpdateDownloadStatus}" FontSize="12.5" FontWeight="Medium"
+                           Foreground="{StaticResource Ink}" />
+                <ProgressBar Value="{Binding UpdateDownloadProgress, Mode=OneWay}" Minimum="0" Maximum="100"
+                             Height="5" Margin="0,5,0,0" />
+              </StackPanel>
+            </StackPanel>
           </DockPanel>
         </Border>
 
@@ -2955,8 +2966,15 @@
                                 Command="{Binding DownloadUpdateCommand}"
                                 Style="{StaticResource PrimaryButton}"
                                 Height="32" Padding="14,0" FontSize="12.5" Margin="8,0,0,0"
-                                Visibility="{Binding HasUpdateAction, Converter={StaticResource BoolToVis}}" />
+                                Visibility="{Binding CanStartUpdate, Converter={StaticResource BoolToVis}}" />
+                        <Button Content="Cancel"
+                                Command="{Binding CancelUpdateDownloadCommand}"
+                                Height="32" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
+                                Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVis}}" />
                       </StackPanel>
+                      <ProgressBar Value="{Binding UpdateDownloadProgress, Mode=OneWay}" Minimum="0" Maximum="100"
+                                   Height="5" Margin="36,10,0,0"
+                                   Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
                   </Border>
 
@@ -3314,6 +3332,71 @@
         </Grid>
       </Grid>
     </Grid>
+    <!-- ══════════════════════════ Non-forceful Update Prompt Modal ══════════════════════════ -->
+    <Grid Panel.ZIndex="1050"
+          Visibility="{Binding IsUpdatePromptOpen, Converter={StaticResource BoolToVis}}">
+      <Border Background="#70000000" />
+      <Grid Width="420" MaxWidth="420" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Border CornerRadius="12" Background="{StaticResource Surface}">
+          <Border.Effect>
+            <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.22" Color="#000000" />
+          </Border.Effect>
+        </Border>
+        <Border Style="{StaticResource Card}" CornerRadius="12" Padding="24">
+          <StackPanel>
+            <DockPanel LastChildFill="True">
+              <Button DockPanel.Dock="Right" Command="{Binding DismissUpdateBannerCommand}"
+                      Width="28" Height="28" Padding="0" Background="Transparent" BorderThickness="0"
+                      Cursor="Hand" ToolTip="Close">
+                <Path Data="{StaticResource Icon.Close}" Fill="{StaticResource InkSoft}"
+                      Width="14" Height="14" Stretch="Uniform" />
+              </Button>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Path Data="{StaticResource Icon.Refresh}" Fill="{StaticResource Primary}"
+                      Width="18" Height="18" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center" />
+                <TextBlock Text="Update available" Style="{StaticResource CardTitle}" VerticalAlignment="Center" />
+              </StackPanel>
+            </DockPanel>
+
+            <TextBlock Margin="0,12,0,0" FontSize="13.5" LineHeight="20" TextWrapping="Wrap"
+                       Foreground="{StaticResource Ink}">
+              <Run Text="PCConnect v" /><Run Text="{Binding AvailableUpdateVersion, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" is ready to install (you currently have v" /><Run Text="{Binding CurrentVersion, Mode=OneWay}" /><Run Text="). Would you like to update now?" />
+            </TextBlock>
+
+            <Border Background="{StaticResource Track}" CornerRadius="8" Padding="12,10" Margin="0,12,0,0"
+                    Visibility="{Binding UpdateReleaseNotes, Converter={StaticResource TextToVis}}">
+              <TextBlock Text="{Binding UpdateReleaseNotes}" FontSize="12.5" TextWrapping="Wrap"
+                         Foreground="{StaticResource InkSoft}" />
+            </Border>
+
+            <StackPanel Margin="0,14,0,0"
+                        Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="{Binding UpdateDownloadStatus}" FontSize="12.5" Foreground="{StaticResource Ink}" />
+              <ProgressBar Value="{Binding UpdateDownloadProgress, Mode=OneWay}" Minimum="0" Maximum="100"
+                           Height="6" Margin="0,6,0,0" />
+            </StackPanel>
+
+            <TextBlock Text="{Binding UpdateDownloadStatus}" FontSize="12.5" TextWrapping="Wrap"
+                       Foreground="{StaticResource DangerInk}" Margin="0,10,0,0"
+                       Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource NotBoolToVis}}" />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+              <Button Content="Not now" Command="{Binding DismissUpdateBannerCommand}"
+                      Height="34" Padding="16,0" FontSize="13"
+                      Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource NotBoolToVis}}" />
+              <Button Content="Cancel download" Command="{Binding CancelUpdateDownloadCommand}"
+                      Height="34" Padding="16,0" FontSize="13"
+                      Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVis}}" />
+              <Button Content="Yes, update" Command="{Binding StartUpdateCommand}"
+                      Style="{StaticResource PrimaryButton}" Height="34" Padding="18,0" FontSize="13"
+                      Margin="8,0,0,0"
+                      Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource NotBoolToVis}}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Grid>
+
     <!-- ══════════════════════════ Event Detail Popup Modal ══════════════════════════ -->
     <Grid x:Name="EventDetailOverlay" Visibility="Collapsed" Panel.ZIndex="1000">
       <!-- Backdrop Dimmer (click anywhere else to dismiss) -->

@@ -585,14 +585,15 @@ fun SegmentedPair(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     Row(
         modifier
             .fillMaxWidth()
             .clip(PcShapes.Control)
             .background(PcColors.Track)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(if (compact) 3.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
     ) {
         options.forEachIndexed { index, label ->
             val selected = index == selectedIndex
@@ -610,7 +611,7 @@ fun SegmentedPair(
             Box(
                 Modifier
                     .weight(1f)
-                    .height(38.dp)
+                    .height(if (compact) 34.dp else 38.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(bg)
                     .clickable { onSelect(index) },
@@ -620,8 +621,10 @@ fun SegmentedPair(
                     label,
                     color = textColor,
                     style = PcType.BodySmall.copy(
+                        fontSize = if (compact) 13.sp else 14.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     ),
+                    maxLines = 1,
                 )
             }
         }
@@ -634,13 +637,14 @@ fun SegmentedPair(
 fun PcTopBar(
     title: String,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     trailing: @Composable (RowScope.() -> Unit)? = null,
 ) {
     Row(
         modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .padding(start = 20.dp, end = 16.dp),
+            .height(if (compact) 46.dp else 56.dp)
+            .padding(start = if (compact) 16.dp else 20.dp, end = if (compact) 12.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -653,7 +657,15 @@ fun PcTopBar(
             label = "PcTopBarTitle",
             modifier = Modifier.weight(1f),
         ) { titleText ->
-            ScreenTitle(titleText)
+            if (compact) {
+                Text(
+                    titleText,
+                    color = PcColors.Ink,
+                    style = PcType.Screen.copy(fontSize = 19.sp, lineHeight = 23.sp),
+                )
+            } else {
+                ScreenTitle(titleText)
+            }
         }
         trailing?.invoke(this)
     }
