@@ -123,6 +123,52 @@ class VersionGateTest {
         assertTrue(PcConnectApi.compareVersions("8.0", "8.0.1") < 0)
         assertTrue(PcConnectApi.compareVersions("8.1", "8.0.9") > 0)
         assertEquals(0, PcConnectApi.compareVersions("8.0.0", "8.0.0"))
+        assertEquals(0, PcConnectApi.compareVersions("8.0.1-debug", "8.0.1"))
+        assertTrue(PcConnectApi.compareVersions("8.0.1-debug", "8.0.0") > 0)
+        assertTrue(PcConnectApi.compareVersions("8.0.0-debug", "8.1.0") < 0)
+    }
+
+    @Test
+    fun recommended_update_is_detected_non_forcefully_and_handles_suffixes() {
+        assertTrue(PcConnectApi.isUpdateAvailable(discovery, "8.0.0"))
+        assertTrue(PcConnectApi.isUpdateAvailable(discovery, "8.0.0-debug"))
+        assertFalse(PcConnectApi.isUpdateAvailable(discovery, "8.1.0"))
+        assertFalse(PcConnectApi.isUpdateAvailable(discovery, "8.1.0-debug"))
+        assertFalse(PcConnectApi.isUpdateAvailable(discovery, "8.2.0"))
+        assertEquals("8.1.0", PcConnectApi.recommendedVersion(discovery))
+    }
+
+    @Test
+    fun download_url_resolution_requires_https() {
+        val withUrl = discovery.copy(
+            clientDownloadUrls = mapOf("Mobile" to "https://pcconnect.adamdeveloping.co.uk/android"),
+        )
+        assertEquals(
+            "https://pcconnect.adamdeveloping.co.uk/android",
+            PcConnectApi.resolveDownloadUrl(withUrl),
+        )
+
+        val unsafe = discovery.copy(
+            clientDownloadUrls = mapOf("mobile" to "javascript:alert(1)"),
+        )
+        assertEquals(
+            PcConnectApi.DEFAULT_MOBILE_DOWNLOAD_URL,
+            PcConnectApi.resolveDownloadUrl(unsafe),
+        )
+    }
+
+    @Test
+    fun dismissed_update_version_survives_sign_out_clear() {
+        val tokens = uk.co.adamkhattab.pcconnect.data.TokenStore(
+            uk.co.adamkhattab.pcconnect.data.InMemoryKeyValueStorage(),
+        )
+        tokens.writeRefreshToken("refresh-1")
+        tokens.dismissedUpdateVersion = "8.1.0"
+
+        tokens.clear()
+
+        assertEquals(null, tokens.readRefreshToken())
+        assertEquals("8.1.0", tokens.dismissedUpdateVersion)
     }
 }
 

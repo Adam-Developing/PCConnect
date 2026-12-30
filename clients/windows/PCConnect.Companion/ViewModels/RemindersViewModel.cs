@@ -101,6 +101,7 @@ public partial class RemindersViewModel(
     public event Action? OccurrencesChanged;
     public event Action<DateTimeOffset, DateTimeOffset>? SelectedRangeChanged;
     public event Action<string, ReminderResponse>? LocalIdMapped;
+    public event Action? ManualRefreshRequested;
 
     private DateOnly _viewMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
 
@@ -641,6 +642,7 @@ public partial class RemindersViewModel(
         IsRefreshing = true;
         try
         {
+            ManualRefreshRequested?.Invoke();
             var minDelayTask = Task.Delay(650);
             var devicesTask = devices.LoadAsync();
             await TrySyncGoogleCalendarOnRefreshAsync();

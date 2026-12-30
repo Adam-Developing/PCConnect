@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import uk.co.adamkhattab.pcconnect.AppBuildInfo
 import uk.co.adamkhattab.pcconnect.data.CommandTypes
 import uk.co.adamkhattab.pcconnect.data.GoogleCalendarStatus
+import uk.co.adamkhattab.pcconnect.data.PcConnectApi
 import uk.co.adamkhattab.pcconnect.data.ThemeMode
 
 @Composable
@@ -63,6 +64,7 @@ fun SettingsScreen(
     onDisconnectGoogleCalendar: () -> Unit = {},
     baseUrl: String,
     onBaseUrl: (String) -> Unit,
+    onCheckForUpdates: () -> Unit = {},
     onChangePassword: (String, String) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
@@ -104,6 +106,12 @@ fun SettingsScreen(
             )
         }
         item { ActivityCard(state) }
+        item {
+            AppUpdatesCard(
+                state = state,
+                onCheckForUpdates = onCheckForUpdates,
+            )
+        }
         item { AdvancedCard(baseUrl = baseUrl, onBaseUrl = onBaseUrl) }
 
         item {
@@ -787,6 +795,75 @@ private fun ActivityCard(state: AppState) {
  * runtime (06 §1) — the app this replaces compiled a developer's LAN address
  * into a release build.
  */
+@Composable
+private fun AppUpdatesCard(
+    state: AppState,
+    onCheckForUpdates: () -> Unit,
+) {
+    val uriHandler = LocalUriHandler.current
+    val statusText = when {
+        state.isCheckingForUpdates -> "Installed ${AppBuildInfo.versionName} · Checking for updates..."
+        state.isUpdateRequired -> "Installed ${AppBuildInfo.versionName} · Update required (${state.availableUpdateVersion ?: "latest"})"
+        state.isUpdateAvailable -> "Installed ${AppBuildInfo.versionName} · Version ${state.availableUpdateVersion} available"
+        else -> "Installed ${AppBuildInfo.versionName} · Up to date"
+    }
+
+    PcCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (state.isUpdateRequired) PcColors.WarnBg else PcColors.PrimaryTint),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PcIcon(
+                        PcIcons.Refresh,
+                        contentDescription = null,
+                        size = 22.dp,
+                        tint = if (state.isUpdateRequired) PcColors.WarnInk else PcColors.Primary,
+                    )
+                }
+
+                Column(Modifier.weight(1f)) {
+                    Text("App updates", color = PcColors.Ink, style = PcType.BodyStrong)
+                    Caption(statusText)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuietButton(
+                    text = if (state.isCheckingForUpdates) "Checking..." else "Check for updates",
+                    onClick = onCheckForUpdates,
+                    enabled = !state.isCheckingForUpdates,
+                    height = 42.dp,
+                    modifier = Modifier.weight(1f),
+                )
+
+                if (state.isUpdateAvailable || state.isUpdateRequired) {
+                    PrimaryButton(
+                        text = "Download update",
+                        onClick = {
+                            val url = state.updateDownloadUrl
+                            if (PcConnectApi.isSafeHttpsUrl(url)) {
+                                runCatching { uriHandler.openUri(url) }
+                            }
+                        },
+                        height = 42.dp,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AdvancedCard(baseUrl: String, onBaseUrl: (String) -> Unit) {
     var draft by rememberSaveable(baseUrl) { mutableStateOf(baseUrl) }

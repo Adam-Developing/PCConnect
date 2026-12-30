@@ -707,6 +707,44 @@
           Background="{StaticResource Ground}">
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Width="400" Margin="0,24" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <!-- Non-forceful update banner on sign-in screen -->
+        <Border CornerRadius="10" Padding="14,10" Margin="0,0,0,14" BorderThickness="1"
+                Visibility="{Binding IsUpdateBannerVisible, Converter={StaticResource BoolToVis}}">
+          <Border.Style>
+            <Style TargetType="Border">
+              <Setter Property="Background" Value="{StaticResource PrimaryTint}" />
+              <Setter Property="BorderBrush" Value="{StaticResource Primary}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsUpdateRequired}" Value="True">
+                  <Setter Property="Background" Value="{StaticResource WarnTint}" />
+                  <Setter Property="BorderBrush" Value="{StaticResource WarnDot}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Border.Style>
+          <DockPanel LastChildFill="True">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+              <Button Content="Update" Command="{Binding OpenUpdateDownloadCommand}"
+                      Style="{StaticResource PrimaryButton}" Height="28" Padding="12,0" FontSize="12" />
+              <Button Content="Later" Command="{Binding DismissUpdateBannerCommand}"
+                      Style="{StaticResource LinkButton}" FontSize="12" Padding="8,2" Margin="4,0,0,0"
+                      Visibility="{Binding IsUpdateRequired, Converter={StaticResource NotBoolToVis}}" />
+            </StackPanel>
+            <TextBlock Text="{Binding UpdateNotice}" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Foreground" Value="{StaticResource Ink}" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsUpdateRequired}" Value="True">
+                      <Setter Property="Foreground" Value="{StaticResource WarnInk}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </DockPanel>
+        </Border>
+
         <Border Style="{StaticResource Card}" Padding="28">
           <StackPanel>
             <Image Source="pack://application:,,,/PCConnect.Companion;component/Resources/logo.png"
@@ -968,16 +1006,55 @@
 
       <!-- ── content ─────────────────────────────────────────────────── -->
       <Grid Grid.Column="1" Background="{StaticResource Ground}">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-        <!-- the update prompt: the lever that ends the legacy era (04 §2) -->
-        <Border VerticalAlignment="Top" Background="{StaticResource WarnTint}" Padding="20,10"
+        <!-- Update prompt (non-forceful for recommended updates, warning for unsupported builds) -->
+        <Border Grid.Row="0" Padding="24,10" BorderThickness="0,0,0,1"
                 Panel.ZIndex="2"
-                Visibility="{Binding UpdateNotice, Converter={StaticResource TextToVis}}">
-          <TextBlock Text="{Binding UpdateNotice}" Foreground="{StaticResource WarnInk}" FontSize="13" />
+                Visibility="{Binding IsUpdateBannerVisible, Converter={StaticResource BoolToVis}}">
+          <Border.Style>
+            <Style TargetType="Border">
+              <Setter Property="Background" Value="{StaticResource PrimaryTint}" />
+              <Setter Property="BorderBrush" Value="{StaticResource Border}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsUpdateRequired}" Value="True">
+                  <Setter Property="Background" Value="{StaticResource WarnTint}" />
+                  <Setter Property="BorderBrush" Value="{StaticResource WarnDot}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Border.Style>
+          <DockPanel LastChildFill="True">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+              <Button Content="Update" Command="{Binding OpenUpdateDownloadCommand}"
+                      Style="{StaticResource PrimaryButton}" Height="30" Padding="14,0" FontSize="12.5"
+                      VerticalAlignment="Center" />
+              <Button Content="Later" Command="{Binding DismissUpdateBannerCommand}"
+                      Height="30" Padding="12,0" FontSize="12.5" Margin="8,0,0,0"
+                      VerticalAlignment="Center"
+                      Visibility="{Binding IsUpdateRequired, Converter={StaticResource NotBoolToVis}}" />
+            </StackPanel>
+            <TextBlock Text="{Binding UpdateNotice}" FontSize="13" FontWeight="Medium"
+                       TextWrapping="Wrap" VerticalAlignment="Center">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Foreground" Value="{StaticResource Ink}" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsUpdateRequired}" Value="True">
+                      <Setter Property="Foreground" Value="{StaticResource WarnInk}" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </DockPanel>
         </Border>
 
         <!-- ═══ This PC ═══ -->
-        <Grid x:Name="ThisPcPageGrid" Style="{StaticResource AnimatedPageGrid}"
+        <Grid x:Name="ThisPcPageGrid" Grid.Row="1" Style="{StaticResource AnimatedPageGrid}"
               Visibility="{Binding Page, Converter={StaticResource EnumToVis}, ConverterParameter=ThisPc}">
           <Grid Margin="32,28">
             <Grid.RowDefinitions>
@@ -1396,7 +1473,7 @@
         </Grid>
 
         <!-- ═══ Other PCs ═══ -->
-        <Grid x:Name="OtherPcsPageGrid" Style="{StaticResource AnimatedPageGrid}"
+        <Grid x:Name="OtherPcsPageGrid" Grid.Row="1" Style="{StaticResource AnimatedPageGrid}"
               Visibility="{Binding Page, Converter={StaticResource EnumToVis}, ConverterParameter=OtherPcs}">
           <Grid DataContext="{Binding Devices}" Margin="32,28">
             <Grid.RowDefinitions>
@@ -1623,7 +1700,7 @@
         </Grid>
 
         <!-- ═══ Reminders ═══ -->
-        <Grid x:Name="RemindersPageGrid" Style="{StaticResource AnimatedPageGrid}"
+        <Grid x:Name="RemindersPageGrid" Grid.Row="1" Style="{StaticResource AnimatedPageGrid}"
               Visibility="{Binding Page, Converter={StaticResource EnumToVis}, ConverterParameter=Reminders}">
           <Grid DataContext="{Binding Reminders}" Margin="32,28">
             <Grid.RowDefinitions>
@@ -2677,7 +2754,7 @@
         </Grid>
 
         <!-- ═══ Settings ═══ -->
-        <Grid x:Name="SettingsPageGrid" Style="{StaticResource AnimatedPageGrid}"
+        <Grid x:Name="SettingsPageGrid" Grid.Row="1" Style="{StaticResource AnimatedPageGrid}"
               Visibility="{Binding Page, Converter={StaticResource EnumToVis}, ConverterParameter=Settings}">
           <Grid DataContext="{Binding AppSettings}" Margin="32,28">
             <Grid.RowDefinitions>
@@ -2855,6 +2932,32 @@
                                    Text="Show times in 24-hour format (14:30) instead of 12-hour (2:30 PM)." />
                       </StackPanel>
                     </DockPanel>
+                  </Border>
+
+                  <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                    <StackPanel>
+                      <DockPanel>
+                        <Path Data="{StaticResource Icon.Refresh}" Fill="{StaticResource InkSoft}"
+                              Width="22" Height="22" Stretch="Uniform" DockPanel.Dock="Left"
+                              VerticalAlignment="Center" />
+                        <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                          <TextBlock Text="App updates" Style="{StaticResource Body}" />
+                          <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                     Text="{Binding UpdateStatusSummary}" />
+                        </StackPanel>
+                      </DockPanel>
+                      <StackPanel Orientation="Horizontal" Margin="36,12,0,0">
+                        <Button Content="Check for updates"
+                                Command="{Binding CheckForUpdatesCommand}"
+                                IsEnabled="{Binding IsCheckingForUpdates, Converter={StaticResource NotBool}}"
+                                Height="32" Padding="12,0" FontSize="12.5" />
+                        <Button Content="Update"
+                                Command="{Binding DownloadUpdateCommand}"
+                                Style="{StaticResource PrimaryButton}"
+                                Height="32" Padding="14,0" FontSize="12.5" Margin="8,0,0,0"
+                                Visibility="{Binding HasUpdateAction, Converter={StaticResource BoolToVis}}" />
+                      </StackPanel>
+                    </StackPanel>
                   </Border>
 
                   <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource Caption}"

@@ -95,6 +95,8 @@ class TokenStore(private val storage: KeyValueStorage) {
     private var cachedAppLockEnabled: Boolean? = null
     private var cachedRequireBiometric: Boolean? = null
     private var cachedMobileProtected: Set<String>? = null
+    private var dismissedUpdateLoaded = false
+    private var cachedDismissedUpdateVersion: String? = null
 
     fun readRefreshToken(): String? = lock.withLock {
         if (!refreshLoaded) {
@@ -112,6 +114,7 @@ class TokenStore(private val storage: KeyValueStorage) {
 
     fun clear() = lock.withLock {
         val currentTheme = cachedThemeMode
+        val currentDismissedUpdate = readDismissedUpdateVersionUnlocked()
         cachedRefreshToken = null
         refreshLoaded = true
         cachedBaseUrl = null
@@ -121,7 +124,31 @@ class TokenStore(private val storage: KeyValueStorage) {
         cachedMobileProtected = emptySet()
         cachedThemeMode = currentTheme
         storage.clearPreservingTheme(KEY_THEME_MODE)
+        cachedDismissedUpdateVersion = currentDismissedUpdate
+        dismissedUpdateLoaded = true
+        if (currentDismissedUpdate != null) {
+            storage.setString(KEY_DISMISSED_UPDATE_VERSION, currentDismissedUpdate)
+        }
     }
+
+    private fun readDismissedUpdateVersionUnlocked(): String? {
+        if (!dismissedUpdateLoaded) {
+            cachedDismissedUpdateVersion = storage.getString(KEY_DISMISSED_UPDATE_VERSION)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            dismissedUpdateLoaded = true
+        }
+        return cachedDismissedUpdateVersion
+    }
+
+    var dismissedUpdateVersion: String?
+        get() = lock.withLock { readDismissedUpdateVersionUnlocked() }
+        set(value) = lock.withLock {
+            val normalized = value?.trim()?.takeIf { it.isNotEmpty() }
+            cachedDismissedUpdateVersion = normalized
+            dismissedUpdateLoaded = true
+            storage.setString(KEY_DISMISSED_UPDATE_VERSION, normalized)
+        }
 
     var themeMode: ThemeMode
         get() = lock.withLock {
@@ -204,5 +231,6 @@ class TokenStore(private val storage: KeyValueStorage) {
         const val KEY_BIOMETRIC = "requireBiometric"
         const val KEY_PASSWORD_VERIFIER = "passwordVerifier"
         const val KEY_MOBILE_PROTECTED_COMMANDS = "mobileProtectedCommands"
+        const val KEY_DISMISSED_UPDATE_VERSION = "dismissedUpdateVersion"
     }
 }

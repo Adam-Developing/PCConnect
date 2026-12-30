@@ -74,6 +74,12 @@ data class AppState(
     val messageId: Long = 0L,
     val canUndo: Boolean = false,
     val updateNotice: String? = null,
+    val isUpdateRequired: Boolean = false,
+    val isUpdateAvailable: Boolean = false,
+    val availableUpdateVersion: String? = null,
+    val updateDownloadUrl: String = PcConnectApi.DEFAULT_MOBILE_DOWNLOAD_URL,
+    val isUpdateBannerDismissed: Boolean = false,
+    val isCheckingForUpdates: Boolean = false,
     val realtimeConnected: Boolean = false,
     val profile: Profile? = null,
     val devices: List<Device> = emptyList(),
@@ -126,6 +132,7 @@ class AppViewModel(
     private var nextMessageId: Long = 1L
     private var nextPendingCommandId: Long = 1L
     private var nextLockSessionId: Long = 1L
+    private var lastVersionCheckMs: Long = 0L
 
     val realtime = RealtimeClient(api, viewModelScope)
 
@@ -265,22 +272,85 @@ class AppViewModel(
         }
     }
 
-    private suspend fun checkVersion() {
-        val discovery = runCatching { api.discovery() }.getOrNull() ?: return
-        val targetable = Capabilities.REMINDER_TARGETS in discovery.capabilities
-        offlineStore?.saveRemindersTargetable(targetable)
-
-        _state.update {
-            it.copy(
-                remindersTargetable = targetable,
-                updateNotice = if (PcConnectApi.isBelowMinimum(discovery, AppBuildInfo.versionName)) {
-                    "This version of PCConnect is no longer supported. " +
-                        "Update to ${discovery.recommendedClient["mobile"] ?: "the latest version"} to keep using it."
-                } else {
-                    it.updateNotice
-                },
-            )
+    private suspend fun checkVersion(manual: Boolean = false) {
+        if (manual) {
+            _state.update { it.copy(isCheckingForUpdates = true) }
         }
+
+        try {
+            val discovery = runCatching { api.discovery() }.getOrNull()
+            if (discovery == null) {
+                if (manual) {
+                    emitMessage("Could not check for updates right now.")
+                }
+                return
+            }
+
+            lastVersionCheckMs = TimeSupport.currentTimeMillis()
+            val targetable = Capabilities.REMINDER_TARGETS in discovery.capabilities
+            offlineStore?.saveRemindersTargetable(targetable)
+
+            val currentVersion = AppBuildInfo.versionName
+            val belowMin = PcConnectApi.isBelowMinimum(discovery, currentVersion)
+            val updateAvail = !belowMin && PcConnectApi.isUpdateAvailable(discovery, currentVersion)
+            val recommended = PcConnectApi.recommendedVersion(discovery)
+            val downloadUrl = PcConnectApi.resolveDownloadUrl(discovery)
+
+            if (manual && updateAvail) {
+                tokens.dismissedUpdateVersion = null
+            }
+
+            val dismissed = !belowMin &&
+                recommended != null &&
+                tokens.dismissedUpdateVersion.equals(recommended, ignoreCase = true)
+
+            val notice = when {
+                belowMin -> "This version of PCConnect ($currentVersion) is no longer supported. " +
+                    "Update to ${recommended ?: "the latest version"} to keep using it."
+                updateAvail && !dismissed -> "Update available: PCConnect $recommended is ready."
+                else -> null
+            }
+
+            _state.update {
+                it.copy(
+                    remindersTargetable = targetable,
+                    updateNotice = notice,
+                    isUpdateRequired = belowMin,
+                    isUpdateAvailable = updateAvail,
+                    availableUpdateVersion = recommended,
+                    updateDownloadUrl = downloadUrl,
+                    isUpdateBannerDismissed = dismissed,
+                )
+            }
+
+            if (manual) {
+                when {
+                    belowMin || updateAvail ->
+                        emitMessage("Update ${recommended ?: "available"} is ready to download.")
+                    else ->
+                        emitMessage("PCConnect is up to date ($currentVersion).")
+                }
+            }
+        } finally {
+            if (manual) {
+                _state.update { it.copy(isCheckingForUpdates = false) }
+            }
+        }
+    }
+
+    fun checkForUpdates() {
+        if (_state.value.isCheckingForUpdates) return
+        viewModelScope.launch { checkVersion(manual = true) }
+    }
+
+    fun dismissUpdateNotice() {
+        val current = _state.value
+        if (current.isUpdateRequired) return
+        val version = current.availableUpdateVersion
+        if (!version.isNullOrBlank()) {
+            tokens.dismissedUpdateVersion = version
+        }
+        _state.update { it.copy(isUpdateBannerDismissed = true, updateNotice = null) }
     }
 
     // ── session ──────────────────────────────────────────────────────────────
@@ -319,9 +389,16 @@ class AppViewModel(
         realtime.stop()
         api.signOut()
         offlineStore?.clear()
+        val previous = _state.value
         _state.value = AppState(
             message = "Signed out.",
-            remindersTargetable = _state.value.remindersTargetable,
+            remindersTargetable = previous.remindersTargetable,
+            updateNotice = previous.updateNotice,
+            isUpdateRequired = previous.isUpdateRequired,
+            isUpdateAvailable = previous.isUpdateAvailable,
+            availableUpdateVersion = previous.availableUpdateVersion,
+            updateDownloadUrl = previous.updateDownloadUrl,
+            isUpdateBannerDismissed = previous.isUpdateBannerDismissed,
             appLockEnabled = tokens.appLockEnabled,
             isAppLocked = false,
             biometricEnabled = tokens.requireBiometricForDestructive,
@@ -385,6 +462,9 @@ class AppViewModel(
             flushOfflineOutbox()
             syncGoogleCalendarOnManualRefresh()
             refreshAll()
+            if (TimeSupport.currentTimeMillis() - lastVersionCheckMs >= 15L * 60L * 1000L) {
+                checkVersion(manual = false)
+            }
         } catch (error: Throwable) {
             if (offlineStore != null && ReminderOfflineStore.isTransientOffline(error)) {
                 emitMessage("Offline — showing saved reminders. Changes will sync when connected.")

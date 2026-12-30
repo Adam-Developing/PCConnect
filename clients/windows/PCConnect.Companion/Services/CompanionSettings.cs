@@ -177,6 +177,19 @@ public sealed class CompanionSettings
         }
     }
 
+    public string DismissedUpdateVersion
+    {
+        get => _state.DismissedUpdateVersion ?? string.Empty;
+        set
+        {
+            var normalized = value?.Trim() ?? string.Empty;
+            if (!string.Equals(_state.DismissedUpdateVersion, normalized, StringComparison.Ordinal))
+            {
+                Update(_state with { DismissedUpdateVersion = normalized });
+            }
+        }
+    }
+
     public const int CurrentWindowPlacementVersion = 2;
 
     public double? WindowLeft => _state.WindowLeft;
@@ -256,6 +269,7 @@ public sealed class CompanionSettings
                     DefaultSnoozeMinutes = loaded.DefaultSnoozeMinutes > 0 ? loaded.DefaultSnoozeMinutes : 10,
                     IsActivityOpen = loaded.IsActivityOpen,
                     LastEmail = loaded.LastEmail ?? string.Empty,
+                    DismissedUpdateVersion = loaded.DismissedUpdateVersion?.Trim() ?? string.Empty,
                     HasCompletedFirstOpen = loaded.HasCompletedFirstOpen || !string.IsNullOrWhiteSpace(loaded.ThisDeviceId),
                 };
             }
@@ -398,6 +412,7 @@ public sealed class CompanionSettings
         a.IsActivityOpen == b.IsActivityOpen &&
         string.Equals(a.SelectedOtherDeviceId, b.SelectedOtherDeviceId, StringComparison.Ordinal) &&
         string.Equals(a.LastEmail, b.LastEmail, StringComparison.Ordinal) &&
+        string.Equals(a.DismissedUpdateVersion, b.DismissedUpdateVersion, StringComparison.Ordinal) &&
         a.WindowLeft == b.WindowLeft &&
         a.WindowTop == b.WindowTop &&
         a.WindowWidth == b.WindowWidth &&
@@ -489,6 +504,8 @@ public sealed class CompanionSettings
         public string? SelectedOtherDeviceId { get; init; }
 
         public string LastEmail { get; init; } = string.Empty;
+
+        public string DismissedUpdateVersion { get; init; } = string.Empty;
 
         public double? WindowLeft { get; init; }
 

@@ -793,6 +793,135 @@ public sealed class DesktopTimeAndSettingsTests
         reminders.HasCheckedRows.ShouldBeFalse();
     }
 
+    [Fact]
+    public void Client_version_helpers_handle_prerelease_suffixes_case_and_safe_download_urls()
+    {
+        var discovery = new DiscoveryResponse(
+            "2.0.0",
+            "wss://pcconnect.adamdeveloping.co.uk/rt",
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["Desktop"] = "5.0.0" },
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["Desktop"] = "5.1.0" },
+            new Dictionary<string, DateTimeOffset?>(),
+            ["reminders.targets"],
+            DateTimeOffset.UtcNow,
+            ClientDownloadUrls: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Desktop"] = "https://pcconnect.adamdeveloping.co.uk/download",
+            });
+
+        PcConnectClient.IsBelowMinimum(discovery, "desktop", "5.0.0-debug").ShouldBeFalse();
+        PcConnectClient.IsBelowMinimum(discovery, "desktop", "4.9.9-test").ShouldBeTrue();
+        PcConnectClient.IsUpdateAvailable(discovery, "desktop", "5.0.0-debug").ShouldBeTrue();
+        PcConnectClient.IsUpdateAvailable(discovery, "desktop", "5.1.0-test+sha").ShouldBeFalse();
+        PcConnectClient.IsUpdateAvailable(discovery, "desktop", "5.1").ShouldBeFalse();
+        PcConnectClient.GetRecommendedVersion(discovery, "desktop").ShouldBe("5.1.0");
+        PcConnectClient.GetSafeDownloadUrl(discovery, "desktop", "https://fallback.example/dl")
+            .ShouldBe("https://pcconnect.adamdeveloping.co.uk/download");
+
+        var unsafeDiscovery = discovery with
+        {
+            ClientDownloadUrls = new Dictionary<string, string>
+            {
+                ["desktop"] = "javascript:alert(1)",
+                ["mobile"] = "http://insecure.example/app.apk",
+            },
+        };
+        PcConnectClient.GetSafeDownloadUrl(unsafeDiscovery, "desktop", "https://fallback.example/dl")
+            .ShouldBe("https://fallback.example/dl");
+        PcConnectClient.GetSafeDownloadUrl(unsafeDiscovery, "mobile", "https://play.google.com/store")
+            .ShouldBe("https://play.google.com/store");
+    }
+
+    [Fact]
+    public async Task Shell_detects_non_forceful_updates_persists_dismissal_per_version_and_resets_on_manual_check()
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"pcconnect_update_dismiss_{Guid.NewGuid():N}.json");
+        try
+        {
+            var recommended = "5.1.0";
+            using var http = new HttpClient(new StubHandler(req =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                if (path.EndsWith("/meta/discovery", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, new DiscoveryResponse(
+                        "2.0.0",
+                        "https://pcconnect.adamdeveloping.co.uk/rt",
+                        new Dictionary<string, string> { ["desktop"] = "5.0.0" },
+                        new Dictionary<string, string> { ["desktop"] = recommended },
+                        new Dictionary<string, DateTimeOffset?>(),
+                        ["reminders.targets"],
+                        DateTimeOffset.UtcNow,
+                        ClientDownloadUrls: new Dictionary<string, string>
+                        {
+                            ["desktop"] = "https://pcconnect.adamdeveloping.co.uk/download",
+                        })));
+                }
+
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, new Page<DeviceResponse>([], null)));
+            }));
+
+            var client = new PcConnectClient(
+                http,
+                new PcConnectClientOptions
+                {
+                    BaseAddress = "https://pcconnect.adamdeveloping.co.uk",
+                    ClientVersion = "5.0.0",
+                },
+                new InMemoryTokenStore());
+            var realtime = new PcConnectRealtimeClient(client, NullLogger<PcConnectRealtimeClient>.Instance);
+            var settings = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempPath);
+            var devices = new DevicesViewModel(client, NullLogger<DevicesViewModel>.Instance, settings: settings);
+            var reminders = new RemindersViewModel(client, devices, NullLogger<RemindersViewModel>.Instance, settings: settings);
+            var account = new AccountViewModel(client, NullLogger<AccountViewModel>.Instance);
+            var startup = new StartupRegistration(NullLogger<StartupRegistration>.Instance);
+            var settingsVm = new SettingsViewModel(client, settings, startup, devices, NullLogger<SettingsViewModel>.Instance);
+            var pipe = new PCConnect.Agent.Execution.ProvisioningPipeClient(
+                NullLogger<PCConnect.Agent.Execution.ProvisioningPipeClient>.Instance,
+                pipeName: $"pcconnect-test-pipe-{Guid.NewGuid():N}",
+                connectTimeout: TimeSpan.FromMilliseconds(15));
+            var shell = new ShellViewModel(client, realtime, settings, pipe, devices, reminders, account, settingsVm, NullLogger<ShellViewModel>.Instance);
+
+            await shell.InitialiseAsync();
+
+            shell.IsUpdateRequired.ShouldBeFalse();
+            shell.IsUpdateAvailable.ShouldBeTrue();
+            shell.AvailableUpdateVersion.ShouldBe("5.1.0");
+            shell.IsUpdateBannerVisible.ShouldBeTrue();
+            shell.UpdateNotice.ShouldContain("5.1.0");
+            settingsVm.HasUpdateAction.ShouldBeTrue();
+            settingsVm.UpdateStatusSummary.ShouldContain("5.1.0");
+
+            // Dismissing hides 5.1.0 non-forcefully and persists it across reloads.
+            shell.DismissUpdateBannerCommand.Execute(null);
+            shell.IsUpdateBannerVisible.ShouldBeFalse();
+            settings.DismissedUpdateVersion.ShouldBe("5.1.0");
+
+            var reloaded = new CompanionSettings(NullLogger<CompanionSettings>.Instance, tempPath);
+            reloaded.DismissedUpdateVersion.ShouldBe("5.1.0");
+
+            // Manual check from Settings re-surfaces the dismissed update.
+            await settingsVm.CheckForUpdatesCommand.ExecuteAsync(null);
+            shell.IsUpdateBannerVisible.ShouldBeTrue();
+            settings.DismissedUpdateVersion.ShouldBeEmpty();
+
+            // Dismiss 5.1.0 again, then publish 5.2.0 -> banner automatically re-appears.
+            shell.DismissUpdateBannerCommand.Execute(null);
+            shell.IsUpdateBannerVisible.ShouldBeFalse();
+            recommended = "5.2.0";
+            await shell.CheckForUpdatesAsync(manual: false);
+            shell.AvailableUpdateVersion.ShouldBe("5.2.0");
+            shell.IsUpdateBannerVisible.ShouldBeTrue();
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+    }
+
     private static HttpResponseMessage JsonResponse(HttpStatusCode status, object payload) =>
         new(status)
         {

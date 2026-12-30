@@ -35,6 +35,7 @@ fun SignInScreen(
     state: AppState,
     baseUrl: String,
     onSignIn: (String, String) -> Unit,
+    onDismissUpdate: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var email by rememberSaveable { mutableStateOf("") }
@@ -52,6 +53,16 @@ fun SignInScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
+        state.updateNotice?.let { notice ->
+            UpdateNoticeBanner(
+                notice = notice,
+                isRequired = state.isUpdateRequired,
+                downloadUrl = state.updateDownloadUrl,
+                onDismiss = if (state.isUpdateRequired) null else onDismissUpdate,
+            )
+            Box(Modifier.height(18.dp))
+        }
+
         Image(
             painter = painterResource(PcIcons.Logo),
             contentDescription = null,

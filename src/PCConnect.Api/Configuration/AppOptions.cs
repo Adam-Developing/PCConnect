@@ -13,16 +13,22 @@ public sealed class DiscoveryOptions
 
     public string RealtimeUrl { get; set; } = "wss://pcconnect.adamdeveloping.co.uk/rt";
 
-    public Dictionary<string, string> MinimumSupportedClient { get; init; } = new(StringComparer.Ordinal)
+    public Dictionary<string, string> MinimumSupportedClient { get; init; } = new(StringComparer.OrdinalIgnoreCase)
     {
         ["desktop"] = "5.0.0",
         ["mobile"] = "8.0.0",
     };
 
-    public Dictionary<string, string> RecommendedClient { get; init; } = new(StringComparer.Ordinal)
+    public Dictionary<string, string> RecommendedClient { get; init; } = new(StringComparer.OrdinalIgnoreCase)
     {
         ["desktop"] = "5.0.0",
         ["mobile"] = "8.0.0",
+    };
+
+    public Dictionary<string, string> ClientDownloadUrls { get; init; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["desktop"] = "https://pcconnect.adamdeveloping.co.uk/download",
+        ["mobile"] = "https://play.google.com/store/apps/details?id=com.adamkhattab.pcconnect",
     };
 
     public DateTimeOffset? LegacySunsetAt { get; set; }

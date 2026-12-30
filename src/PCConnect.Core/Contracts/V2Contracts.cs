@@ -335,7 +335,8 @@ public sealed record DiscoveryResponse(
     IReadOnlyDictionary<string, DateTimeOffset?> LegacySunset,
     IReadOnlyList<string> Capabilities,
     DateTimeOffset ServerTime,
-    string? CaptchaSiteKey = null);
+    string? CaptchaSiteKey = null,
+    IReadOnlyDictionary<string, string>? ClientDownloadUrls = null);
 
 public sealed record HealthResponse(string Status, IReadOnlyDictionary<string, string> Checks);
 

@@ -42,6 +42,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -57,12 +58,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.jetbrains.compose.resources.DrawableResource
 import uk.co.adamkhattab.pcconnect.PlatformBackHandler
 import uk.co.adamkhattab.pcconnect.data.CommandTypes
+import uk.co.adamkhattab.pcconnect.data.PcConnectApi
 import uk.co.adamkhattab.pcconnect.data.Reminder
 
 enum class Tab(val label: String, val icon: DrawableResource) {
@@ -144,6 +148,7 @@ fun PcConnectApp(
                     state = state,
                     baseUrl = viewModel.baseUrl,
                     onSignIn = viewModel::signIn,
+                    onDismissUpdate = viewModel::dismissUpdateNotice,
                     modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars),
                 )
             }
@@ -242,7 +247,12 @@ fun PcConnectApp(
                         ) {
                             state.updateNotice?.let { notice ->
                                 Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                                    InfoNote(notice, icon = PcIcons.Info, background = PcColors.WarnBg, iconTint = PcColors.WarnInk)
+                                    UpdateNoticeBanner(
+                                        notice = notice,
+                                        isRequired = state.isUpdateRequired,
+                                        downloadUrl = state.updateDownloadUrl,
+                                        onDismiss = if (state.isUpdateRequired) null else viewModel::dismissUpdateNotice,
+                                    )
                                 }
                             }
                         }
@@ -341,6 +351,7 @@ fun PcConnectApp(
                                             onDisconnectGoogleCalendar = viewModel::disconnectGoogleCalendar,
                                             baseUrl = viewModel.baseUrl,
                                             onBaseUrl = { viewModel.baseUrl = it },
+                                            onCheckForUpdates = viewModel::checkForUpdates,
                                             onChangePassword = viewModel::changePassword,
                                             onSignOut = viewModel::signOut,
                                         )
@@ -536,6 +547,81 @@ private fun BottomNav(selected: Tab, onSelect: (Tab) -> Unit) {
                             ),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun UpdateNoticeBanner(
+    notice: String,
+    isRequired: Boolean,
+    downloadUrl: String,
+    onDismiss: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val uriHandler = LocalUriHandler.current
+    val bg = if (isRequired) PcColors.WarnBg else PcColors.PrimaryTint
+    val accent = if (isRequired) PcColors.WarnInk else PcColors.Primary
+    val textColor = if (isRequired) PcColors.WarnInk else PcColors.Ink
+
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(PcShapes.Card)
+            .background(bg)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            PcIcon(
+                if (isRequired) PcIcons.Info else PcIcons.Refresh,
+                contentDescription = null,
+                size = 18.dp,
+                tint = accent,
+            )
+            Text(
+                notice,
+                color = textColor,
+                style = PcType.BodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!isRequired && onDismiss != null) {
+                TextButton(
+                    onClick = onDismiss,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text("Later", color = PcColors.InkSoft, style = PcType.BodySmall)
+                }
+            }
+
+            if (PcConnectApi.isSafeHttpsUrl(downloadUrl)) {
+                Box(
+                    Modifier
+                        .clip(PcShapes.Pill)
+                        .background(accent)
+                        .clickable {
+                            runCatching { uriHandler.openUri(downloadUrl) }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Update",
+                        color = Color.White,
+                        style = PcType.Label.copy(fontWeight = FontWeight.SemiBold),
+                    )
                 }
             }
         }

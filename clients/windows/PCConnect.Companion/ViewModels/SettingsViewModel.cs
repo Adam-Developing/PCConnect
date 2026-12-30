@@ -66,6 +66,30 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public event Func<Task>? RemindersRefreshRequested;
     public event Action<bool>? GoogleCalendarConnectionChanged;
+    public event Func<Task<bool>>? UpdateCheckRequested;
+    public event Action? OpenUpdateDownloadRequested;
+
+    [ObservableProperty]
+    private string _currentVersion = string.Empty;
+
+    [ObservableProperty]
+    private string _availableUpdateVersion = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdateAction))]
+    private bool _isUpdateAvailable;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdateAction))]
+    private bool _isUpdateRequired;
+
+    [ObservableProperty]
+    private bool _isCheckingForUpdates;
+
+    [ObservableProperty]
+    private string _updateStatusSummary = "Checking for updates...";
+
+    public bool HasUpdateAction => IsUpdateAvailable || IsUpdateRequired;
 
     [ObservableProperty]
     private bool _isGoogleCalendarConfigured;
@@ -186,7 +210,71 @@ public sealed partial class SettingsViewModel : ObservableObject
         RebuildSwatches();
         RebuildCommands(settings.AllowedCommands, settings.PasswordRequiredCommands);
         RebuildActivity();
+        CurrentVersion = api.Options.ClientVersion;
+        if (string.IsNullOrWhiteSpace(UpdateStatusSummary) || UpdateStatusSummary == "Checking for updates...")
+        {
+            UpdateStatusSummary = $"Installed version {CurrentVersion}";
+        }
     }
+
+    public void ApplyUpdateStatus(
+        string currentVersion,
+        bool isRequired,
+        bool isAvailable,
+        string? recommendedVersion,
+        bool checkedNow,
+        bool checkFailed = false)
+    {
+        CurrentVersion = string.IsNullOrWhiteSpace(currentVersion) ? api.Options.ClientVersion : currentVersion;
+        IsUpdateRequired = isRequired;
+        IsUpdateAvailable = isAvailable;
+        AvailableUpdateVersion = recommendedVersion ?? string.Empty;
+
+        if (checkFailed)
+        {
+            UpdateStatusSummary = $"Installed {CurrentVersion} · Could not check for updates.";
+        }
+        else if (isRequired)
+        {
+            var target = string.IsNullOrWhiteSpace(AvailableUpdateVersion) ? "the latest version" : $"v{AvailableUpdateVersion}";
+            UpdateStatusSummary = $"Installed {CurrentVersion} · Update required ({target}).";
+        }
+        else if (isAvailable)
+        {
+            UpdateStatusSummary = $"Installed {CurrentVersion} · Version {AvailableUpdateVersion} is available.";
+        }
+        else if (checkedNow)
+        {
+            UpdateStatusSummary = $"Installed {CurrentVersion} · You are up to date.";
+        }
+        else
+        {
+            UpdateStatusSummary = $"Installed version {CurrentVersion}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
+    {
+        if (IsCheckingForUpdates || UpdateCheckRequested is null)
+        {
+            return;
+        }
+
+        IsCheckingForUpdates = true;
+        UpdateStatusSummary = $"Installed {CurrentVersion} · Checking for updates...";
+        try
+        {
+            await UpdateCheckRequested();
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
+        }
+    }
+
+    [RelayCommand]
+    private void DownloadUpdate() => OpenUpdateDownloadRequested?.Invoke();
 
     /// <summary>Binds the settings page to whichever account device is this machine.</summary>
     public async Task AttachAsync(DeviceItem? thisPc)

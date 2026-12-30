@@ -41,7 +41,33 @@ public partial class ShellViewModel(
     private string _email = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUpdateBannerVisible))]
     private string _updateNotice = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUpdateBannerVisible))]
+    private bool _isUpdateRequired;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUpdateBannerVisible))]
+    private bool _isUpdateAvailable;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUpdateBannerVisible))]
+    private string _availableUpdateVersion = string.Empty;
+
+    [ObservableProperty]
+    private string _updateDownloadUrl = DefaultDesktopDownloadUrl;
+
+    public bool IsUpdateBannerVisible =>
+        !string.IsNullOrWhiteSpace(UpdateNotice) &&
+        (IsUpdateRequired ||
+         (IsUpdateAvailable &&
+          !string.Equals(settings.DismissedUpdateVersion, AvailableUpdateVersion, StringComparison.OrdinalIgnoreCase)));
+
+    private const string DefaultDesktopDownloadUrl = "https://pcconnect.adamdeveloping.co.uk/download";
+    private readonly SemaphoreSlim _updateCheckLock = new(1, 1);
+    private DateTimeOffset _lastUpdateCheckUtc = DateTimeOffset.MinValue;
 
     [ObservableProperty]
     private bool _isRealtimeConnected;
@@ -249,6 +275,13 @@ public partial class ShellViewModel(
                 UiDispatcher.Run(() => OnPropertyChanged(nameof(ShowFloatingReminderToast)));
             }
         };
+        reminders.ManualRefreshRequested += () =>
+        {
+            if (DateTimeOffset.UtcNow - _lastUpdateCheckUtc >= TimeSpan.FromMinutes(15))
+            {
+                _ = CheckForUpdatesAsync(manual: false);
+            }
+        };
     }
 
     public void StartClock()
@@ -308,6 +341,8 @@ public partial class ShellViewModel(
             _isSettingsHooked = true;
             appSettings.RemindersRefreshRequested += () => reminders.LoadAsync();
             appSettings.GoogleCalendarConnectionChanged += connected => reminders.NotifyGoogleCalendarConnected(connected);
+            appSettings.UpdateCheckRequested += () => CheckForUpdatesAsync(manual: true);
+            appSettings.OpenUpdateDownloadRequested += OpenUpdateDownload;
             reminders.GoogleCalendarStatusUpdated += status => UiDispatcher.Run(() => appSettings.ApplyGoogleCalendarStatus(status));
             settings.TimeFormatChanged += () => UiDispatcher.Run(() =>
             {
@@ -333,27 +368,7 @@ public partial class ShellViewModel(
             });
         }
 
-        try
-        {
-            var discovery = await api.GetDiscoveryAsync();
-
-            // The reminder sheet only offers "Choose PCs" when the server can
-            // actually honour it (04 §2).
-            reminders.IsTargetable = discovery?.Capabilities.Contains("reminders.targets") ?? false;
-
-            if (discovery is not null &&
-                PcConnectClient.IsBelowMinimum(discovery, "desktop", api.Options.ClientVersion))
-            {
-                UpdateNotice =
-                    $"This version of PCConnect ({api.Options.ClientVersion}) is no longer supported. " +
-                    $"Install {discovery.RecommendedClient.GetValueOrDefault("desktop", "the latest version")} to keep using it.";
-            }
-        }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
-        {
-            StatusMessage = "Could not reach the PCConnect server.";
-            logger.LogWarning(ex, "Discovery failed at startup");
-        }
+        await CheckForUpdatesAsync(manual: false);
 
         try
         {
@@ -479,6 +494,155 @@ public partial class ShellViewModel(
         }
     }
 
+    private string BuildDefaultDownloadUrl()
+    {
+        var baseUrl = api.Options.BaseAddress?.Trim().TrimEnd('/');
+        if (!string.IsNullOrWhiteSpace(baseUrl) &&
+            Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) &&
+            uri.Scheme == Uri.UriSchemeHttps)
+        {
+            return $"{uri.GetLeftPart(UriPartial.Authority)}/download";
+        }
+
+        return DefaultDesktopDownloadUrl;
+    }
+
+    public async Task<bool> CheckForUpdatesAsync(bool manual = false)
+    {
+        if (!await _updateCheckLock.WaitAsync(0))
+        {
+            return false;
+        }
+
+        try
+        {
+            var discovery = await api.GetDiscoveryAsync();
+            _lastUpdateCheckUtc = DateTimeOffset.UtcNow;
+
+            if (discovery is null)
+            {
+                UiDispatcher.Run(() => appSettings.ApplyUpdateStatus(
+                    api.Options.ClientVersion,
+                    IsUpdateRequired,
+                    IsUpdateAvailable,
+                    AvailableUpdateVersion,
+                    checkedNow: false,
+                    checkFailed: true));
+                return false;
+            }
+
+            var targetable = discovery.Capabilities.Contains("reminders.targets");
+            var required = PcConnectClient.IsBelowMinimum(discovery, "desktop", api.Options.ClientVersion);
+            var available = !required && PcConnectClient.IsUpdateAvailable(discovery, "desktop", api.Options.ClientVersion);
+            var recommended = PcConnectClient.GetRecommendedVersion(discovery, "desktop") ?? string.Empty;
+            var downloadUrl = PcConnectClient.GetSafeDownloadUrl(discovery, "desktop", BuildDefaultDownloadUrl());
+
+            UiDispatcher.Run(() =>
+            {
+                reminders.IsTargetable = targetable;
+                IsUpdateRequired = required;
+                IsUpdateAvailable = available;
+                AvailableUpdateVersion = recommended;
+                UpdateDownloadUrl = downloadUrl;
+
+                if (manual && available)
+                {
+                    settings.DismissedUpdateVersion = string.Empty;
+                }
+
+                if (required)
+                {
+                    var target = string.IsNullOrWhiteSpace(recommended) ? "the latest version" : recommended;
+                    UpdateNotice =
+                        $"This version of PCConnect ({api.Options.ClientVersion}) is no longer supported. " +
+                        $"Update to {target} to keep using it.";
+                }
+                else if (available)
+                {
+                    UpdateNotice =
+                        $"Update available: PCConnect {recommended} is ready (you have {api.Options.ClientVersion}).";
+                }
+                else
+                {
+                    UpdateNotice = string.Empty;
+                }
+
+                OnPropertyChanged(nameof(IsUpdateBannerVisible));
+                appSettings.ApplyUpdateStatus(
+                    api.Options.ClientVersion,
+                    required,
+                    available,
+                    recommended,
+                    checkedNow: true);
+            });
+
+            return true;
+        }
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
+        {
+            if (!IsSignedIn && string.IsNullOrWhiteSpace(StatusMessage))
+            {
+                StatusMessage = "Could not reach the PCConnect server.";
+            }
+
+            logger.LogWarning(ex, "Discovery failed while checking for updates");
+            UiDispatcher.Run(() => appSettings.ApplyUpdateStatus(
+                api.Options.ClientVersion,
+                IsUpdateRequired,
+                IsUpdateAvailable,
+                AvailableUpdateVersion,
+                checkedNow: false,
+                checkFailed: true));
+            return false;
+        }
+        finally
+        {
+            _updateCheckLock.Release();
+        }
+    }
+
+    [RelayCommand]
+    private void OpenUpdateDownload()
+    {
+        var candidate = UpdateDownloadUrl;
+        if (!PcConnectClient.IsSafeHttpsUrl(candidate))
+        {
+            candidate = BuildDefaultDownloadUrl();
+        }
+
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            StatusMessage = "Could not open the update download page.";
+            return;
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not open browser for update download URL");
+            StatusMessage = "Could not open your web browser.";
+        }
+    }
+
+    [RelayCommand]
+    private void DismissUpdateBanner()
+    {
+        if (IsUpdateRequired || string.IsNullOrWhiteSpace(AvailableUpdateVersion))
+        {
+            return;
+        }
+
+        settings.DismissedUpdateVersion = AvailableUpdateVersion;
+        OnPropertyChanged(nameof(IsUpdateBannerVisible));
+    }
+
     [RelayCommand]
     private void OpenPasswordReset()
     {
@@ -575,6 +739,10 @@ public partial class ShellViewModel(
                 devices.LoadAsync(),
                 reminders.LoadAsync(),
                 appSettings.LoadGoogleCalendarAsync());
+            if (DateTimeOffset.UtcNow - _lastUpdateCheckUtc >= TimeSpan.FromMinutes(5))
+            {
+                await CheckForUpdatesAsync(manual: false);
+            }
             await RefreshWeekOccurrencesAsync();
 
             await ResolveThisPcAsync();
@@ -741,6 +909,11 @@ public partial class ShellViewModel(
                 else
                 {
                     wait = TimeSpan.FromSeconds(5);
+                }
+
+                if (DateTimeOffset.UtcNow - _lastUpdateCheckUtc >= TimeSpan.FromHours(6))
+                {
+                    _ = CheckForUpdatesAsync(manual: false);
                 }
 
                 await Task.Delay(wait, ct).ConfigureAwait(false);

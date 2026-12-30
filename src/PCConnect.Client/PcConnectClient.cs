@@ -126,14 +126,142 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
     /// </summary>
     public static bool IsBelowMinimum(DiscoveryResponse discovery, string clientKey, string currentVersion)
     {
-        if (!discovery.MinimumSupportedClient.TryGetValue(clientKey, out var minimum))
+        if (!TryGetCaseInsensitive(discovery.MinimumSupportedClient, clientKey, out var minimum))
         {
             return false;
         }
 
-        return Version.TryParse(minimum, out var required)
-            && Version.TryParse(currentVersion, out var actual)
-            && actual < required;
+        return TryCompareVersions(currentVersion, minimum, out var comparison) && comparison < 0;
+    }
+
+    /// <summary>
+    /// Compares the running build against the server's recommended version so
+    /// clients can show a non-forceful update prompt when a newer build exists.
+    /// </summary>
+    public static bool IsUpdateAvailable(DiscoveryResponse discovery, string clientKey, string currentVersion)
+    {
+        if (!TryGetCaseInsensitive(discovery.RecommendedClient, clientKey, out var recommended))
+        {
+            return false;
+        }
+
+        return TryCompareVersions(currentVersion, recommended, out var comparison) && comparison < 0;
+    }
+
+    public static string? GetRecommendedVersion(DiscoveryResponse discovery, string clientKey) =>
+        TryGetCaseInsensitive(discovery.RecommendedClient, clientKey, out var recommended) &&
+        !string.IsNullOrWhiteSpace(recommended)
+            ? recommended.Trim()
+            : null;
+
+    public static string GetSafeDownloadUrl(DiscoveryResponse? discovery, string clientKey, string fallbackHttpsUrl)
+    {
+        if (discovery?.ClientDownloadUrls is not null &&
+            TryGetCaseInsensitive(discovery.ClientDownloadUrls, clientKey, out var candidate) &&
+            IsSafeHttpsUrl(candidate))
+        {
+            return candidate.Trim();
+        }
+
+        return IsSafeHttpsUrl(fallbackHttpsUrl)
+            ? fallbackHttpsUrl.Trim()
+            : "https://pcconnect.adamdeveloping.co.uk/download";
+    }
+
+    public static bool IsSafeHttpsUrl(string? value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) &&
+        uri.Scheme == Uri.UriSchemeHttps;
+
+    public static bool TryCompareVersions(string? left, string? right, out int comparison)
+    {
+        comparison = 0;
+        var a = ParseVersionSegments(left);
+        var b = ParseVersionSegments(right);
+        if (a is null || b is null)
+        {
+            return false;
+        }
+
+        var max = Math.Max(a.Length, b.Length);
+        for (var i = 0; i < max; i++)
+        {
+            var leftPart = i < a.Length ? a[i] : 0;
+            var rightPart = i < b.Length ? b[i] : 0;
+            var cmp = leftPart.CompareTo(rightPart);
+            if (cmp != 0)
+            {
+                comparison = cmp;
+                return true;
+            }
+        }
+
+        comparison = 0;
+        return true;
+    }
+
+    private static int[]? ParseVersionSegments(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var cleaned = raw.Trim();
+        if (cleaned.StartsWith('v') || cleaned.StartsWith('V'))
+        {
+            cleaned = cleaned[1..];
+        }
+
+        var suffixIndex = cleaned.IndexOfAny(['-', '+']);
+        if (suffixIndex >= 0)
+        {
+            cleaned = cleaned[..suffixIndex];
+        }
+
+        cleaned = cleaned.Trim();
+        if (cleaned.Length == 0)
+        {
+            return null;
+        }
+
+        var parts = cleaned.Split('.');
+        var segments = new int[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!int.TryParse(parts[i], out var value) || value < 0)
+            {
+                return null;
+            }
+
+            segments[i] = value;
+        }
+
+        return segments;
+    }
+
+    private static bool TryGetCaseInsensitive(
+        IReadOnlyDictionary<string, string> map,
+        string key,
+        out string value)
+    {
+        if (map.TryGetValue(key, out var direct))
+        {
+            value = direct;
+            return true;
+        }
+
+        foreach (var pair in map)
+        {
+            if (string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase))
+            {
+                value = pair.Value;
+                return true;
+            }
+        }
+
+        value = string.Empty;
+        return false;
     }
 
     // ── authentication ───────────────────────────────────────────────────────

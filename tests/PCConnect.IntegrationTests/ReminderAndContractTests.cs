@@ -516,6 +516,11 @@ public class ContractTests(ApiFixture fixture)
 
         discovery!.MinimumSupportedClient.ShouldContainKey("desktop");
         discovery.MinimumSupportedClient.ShouldContainKey("mobile");
+        discovery.RecommendedClient.ShouldContainKey("desktop");
+        discovery.RecommendedClient.ShouldContainKey("mobile");
+        discovery.ClientDownloadUrls.ShouldNotBeNull();
+        discovery.ClientDownloadUrls!.ShouldContainKey("desktop");
+        discovery.ClientDownloadUrls.ShouldContainKey("mobile");
         discovery.Capabilities.ShouldContain("commands.ttl");
         discovery.Capabilities.ShouldContain("commands.stepup");
         discovery.RealtimeUrl.ShouldNotBeNullOrWhiteSpace();
@@ -523,6 +528,7 @@ public class ContractTests(ApiFixture fixture)
         // This is the lever that ends the legacy era (04 §2).
         PCConnect.Client.PcConnectClient.IsBelowMinimum(discovery, "desktop", "4.5.0").ShouldBeTrue();
         PCConnect.Client.PcConnectClient.IsBelowMinimum(discovery, "desktop", "5.0.0").ShouldBeFalse();
+        PCConnect.Client.PcConnectClient.IsUpdateAvailable(discovery, "desktop", "5.0.0").ShouldBeFalse();
     }
 
     [Fact]

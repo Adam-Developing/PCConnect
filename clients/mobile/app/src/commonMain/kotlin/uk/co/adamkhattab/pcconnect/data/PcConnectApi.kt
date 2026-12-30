@@ -408,14 +408,48 @@ class PcConnectApi(
         @PublishedApi
         internal const val TAG = "PCConnect.Api"
 
+        const val DEFAULT_MOBILE_DOWNLOAD_URL =
+            "https://play.google.com/store/apps/details?id=com.adamkhattab.pcconnect"
+
         fun isBelowMinimum(discovery: Discovery, current: String): Boolean {
-            val minimum = discovery.minimumSupportedClient["mobile"] ?: return false
-            return compareVersions(current, minimum) < 0
+            val minimum = lookupCaseInsensitive(discovery.minimumSupportedClient, "mobile") ?: return false
+            val comparison = compareVersionsOrNull(current, minimum) ?: return false
+            return comparison < 0
         }
 
-        fun compareVersions(left: String, right: String): Int {
-            val a = left.split('.').map { it.toIntOrNull() ?: 0 }
-            val b = right.split('.').map { it.toIntOrNull() ?: 0 }
+        fun isUpdateAvailable(discovery: Discovery, current: String): Boolean {
+            val recommended = lookupCaseInsensitive(discovery.recommendedClient, "mobile") ?: return false
+            val comparison = compareVersionsOrNull(current, recommended) ?: return false
+            return comparison < 0
+        }
+
+        fun recommendedVersion(discovery: Discovery): String? =
+            lookupCaseInsensitive(discovery.recommendedClient, "mobile")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+
+        fun resolveDownloadUrl(
+            discovery: Discovery?,
+            fallbackUrl: String = DEFAULT_MOBILE_DOWNLOAD_URL,
+        ): String {
+            val candidate = discovery?.clientDownloadUrls
+                ?.let { lookupCaseInsensitive(it, "mobile") }
+                ?.trim()
+            if (isSafeHttpsUrl(candidate)) return candidate!!
+            return if (isSafeHttpsUrl(fallbackUrl)) fallbackUrl.trim() else DEFAULT_MOBILE_DOWNLOAD_URL
+        }
+
+        fun isSafeHttpsUrl(url: String?): Boolean {
+            val value = url?.trim().orEmpty()
+            return value.startsWith("https://", ignoreCase = true) && value.length > "https://".length
+        }
+
+        fun compareVersions(left: String, right: String): Int =
+            compareVersionsOrNull(left, right) ?: 0
+
+        private fun compareVersionsOrNull(left: String, right: String): Int? {
+            val a = normalizeVersion(left) ?: return null
+            val b = normalizeVersion(right) ?: return null
 
             for (index in 0 until maxOf(a.size, b.size)) {
                 val comparison = (a.getOrElse(index) { 0 }).compareTo(b.getOrElse(index) { 0 })
@@ -424,5 +458,22 @@ class PcConnectApi(
 
             return 0
         }
+
+        private fun normalizeVersion(raw: String): List<Int>? {
+            val trimmed = raw.trim().removePrefix("v").removePrefix("V")
+            val core = trimmed.substringBefore('-').substringBefore('+').trim()
+            if (core.isEmpty()) return null
+            val segments = core.split('.')
+            val parsed = ArrayList<Int>(segments.size)
+            for (segment in segments) {
+                val value = segment.toIntOrNull() ?: return null
+                if (value < 0) return null
+                parsed.add(value)
+            }
+            return parsed
+        }
+
+        private fun lookupCaseInsensitive(map: Map<String, String>, key: String): String? =
+            map[key] ?: map.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
     }
 }

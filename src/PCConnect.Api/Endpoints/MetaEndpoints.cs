@@ -36,7 +36,8 @@ public static class MetaEndpoints
                 new Dictionary<string, DateTimeOffset?> { ["v1"] = value.LegacySunsetAt },
                 value.Capabilities,
                 clock.UtcNow,
-                captchaSiteKey));
+                captchaSiteKey,
+                value.ClientDownloadUrls));
         })
             .AllowAnonymous()
             .WithName("discovery");

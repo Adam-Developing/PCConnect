@@ -245,6 +245,7 @@ data class Discovery(
     val legacySunset: Map<String, String?>,
     val capabilities: List<String>,
     val serverTime: String,
+    val clientDownloadUrls: Map<String, String> = emptyMap(),
 )
 
 // ── integrations (Google Calendar) ───────────────────────────────────────────
