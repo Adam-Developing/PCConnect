@@ -695,7 +695,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 StatusMessage = string.Empty;
             }
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
             // Keep the local value. It remains editable and is retried the next
             // time this PC is resolved instead of snapping the control back.
@@ -815,9 +815,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             GoogleCalendarStatusSummary = "Complete Google sign-in in your browser...";
             StartGoogleCalendarAuthPolling();
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
-            GoogleCalendarError = ex.Message;
+            GoogleCalendarError = ex is PcConnectApiException ? ex.Message : "Could not reach the PCConnect server.";
             logger.LogWarning(ex, "Could not start Google Calendar OAuth");
         }
         catch (Exception ex)
@@ -850,7 +850,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                         UiDispatcher.Run(() => ApplyGoogleCalendarStatus(status));
                         if (RemindersRefreshRequested is { } refresh)
                         {
-                            await refresh();
+                            await UiDispatcher.RunAsync(() => refresh());
                         }
 
                         return;
@@ -903,9 +903,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 }
             }
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
-            GoogleCalendarError = ex.Message;
+            GoogleCalendarError = ex is PcConnectApiException ? ex.Message : "Could not reach the PCConnect server.";
             logger.LogWarning(ex, "Google Calendar sync failed");
         }
         finally
@@ -940,10 +940,10 @@ public sealed partial class SettingsViewModel : ObservableObject
                 }
             }
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
             GoogleCalendarSyncEnabled = previous;
-            GoogleCalendarError = ex.Message;
+            GoogleCalendarError = ex is PcConnectApiException ? ex.Message : "Could not reach the PCConnect server.";
             logger.LogWarning(ex, "Google Calendar sync toggle failed");
         }
         finally
@@ -997,10 +997,10 @@ public sealed partial class SettingsViewModel : ObservableObject
                 }
             }
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
             row.IsSelected = previous;
-            GoogleCalendarError = ex.Message;
+            GoogleCalendarError = ex is PcConnectApiException ? ex.Message : "Could not reach the PCConnect server.";
             logger.LogWarning(ex, "Google Calendar selection update failed");
         }
         finally
@@ -1032,9 +1032,9 @@ public sealed partial class SettingsViewModel : ObservableObject
                 await refresh();
             }
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
-            GoogleCalendarError = ex.Message;
+            GoogleCalendarError = ex is PcConnectApiException ? ex.Message : "Could not reach the PCConnect server.";
             logger.LogWarning(ex, "Google Calendar disconnect failed");
         }
         finally

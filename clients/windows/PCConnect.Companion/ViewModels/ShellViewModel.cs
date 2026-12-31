@@ -108,6 +108,7 @@ public partial class ShellViewModel(
         devices.IsLogOpen = false;
         reminders.ExitSelectionMode();
         reminders.ShowCompletedReminders = false;
+        reminders.RefreshUntouchedDefaultScheduleIfPast();
         Page = CompanionPage.ThisPc;
     }
 
@@ -482,9 +483,14 @@ public partial class ShellViewModel(
             StatusMessage = ex.Message;
             logger.LogInformation("Sign-in failed: {Code}", ex.Code);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             StatusMessage = "Could not reach the PCConnect server.";
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Sign-in failed unexpectedly");
+            StatusMessage = "Could not complete sign-in.";
         }
         finally
         {
@@ -621,19 +627,22 @@ public partial class ShellViewModel(
         }
         catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
-            if (!IsSignedIn && string.IsNullOrWhiteSpace(StatusMessage))
-            {
-                StatusMessage = "Could not reach the PCConnect server.";
-            }
-
             logger.LogWarning(ex, "Discovery failed while checking for updates");
-            UiDispatcher.Run(() => appSettings.ApplyUpdateStatus(
-                api.Options.ClientVersion,
-                IsUpdateRequired,
-                IsUpdateAvailable,
-                AvailableUpdateVersion,
-                checkedNow: false,
-                checkFailed: true));
+            UiDispatcher.Run(() =>
+            {
+                if (!IsSignedIn && string.IsNullOrWhiteSpace(StatusMessage))
+                {
+                    StatusMessage = "Could not reach the PCConnect server.";
+                }
+
+                appSettings.ApplyUpdateStatus(
+                    api.Options.ClientVersion,
+                    IsUpdateRequired,
+                    IsUpdateAvailable,
+                    AvailableUpdateVersion,
+                    checkedNow: false,
+                    checkFailed: true);
+            });
             return false;
         }
         finally
@@ -800,7 +809,15 @@ public partial class ShellViewModel(
     [RelayCommand]
     private async Task SignOutAsync()
     {
-        await api.LogoutAsync();
+        try
+        {
+            await api.LogoutAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Server logout request did not complete");
+        }
+
         offlineStore?.Clear();
         IsStartupHydrated = false;
         IsSignedIn = false;
@@ -906,20 +923,27 @@ public partial class ShellViewModel(
             realtime.ConnectionStateChanged += connected =>
                 UiDispatcher.RunAsync(async () =>
                 {
-                    IsRealtimeConnected = connected;
-                    if (connected)
+                    try
                     {
-                        if (StatusMessage.StartsWith("Offline", StringComparison.OrdinalIgnoreCase))
+                        IsRealtimeConnected = connected;
+                        if (connected)
                         {
-                            StatusMessage = string.Empty;
+                            if (StatusMessage.StartsWith("Offline", StringComparison.OrdinalIgnoreCase))
+                            {
+                                StatusMessage = string.Empty;
+                            }
+                            if (offlineStore is { HasPendingMutations: true })
+                            {
+                                await reminders.FlushOfflineAsync();
+                                await reminders.LoadAsync();
+                                await RefreshWeekOccurrencesAsync();
+                                RebuildWeek();
+                            }
                         }
-                        if (offlineStore is { HasPendingMutations: true })
-                        {
-                            await reminders.FlushOfflineAsync();
-                            await reminders.LoadAsync();
-                            await RefreshWeekOccurrencesAsync();
-                            RebuildWeek();
-                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Error handling realtime connection state change");
                     }
                 });
 
@@ -1010,12 +1034,19 @@ public partial class ShellViewModel(
             // on future reconnects means re-reading what the window shows.
             realtime.RecoverState = _ => UiDispatcher.RunAsync(async () =>
             {
-                await devices.LoadAsync();
-                await reminders.LoadAsync();
-                await RefreshWeekOccurrencesAsync();
-                await ResolveThisPcAsync();
-                RebuildWeek();
-                reminders.RefreshTargets();
+                try
+                {
+                    await devices.LoadAsync();
+                    await reminders.LoadAsync();
+                    await RefreshWeekOccurrencesAsync();
+                    await ResolveThisPcAsync();
+                    RebuildWeek();
+                    reminders.RefreshTargets();
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "State recovery after realtime reconnect failed");
+                }
             });
             _hasAttemptedInitialRealtimeConnect = true;
         }
@@ -1074,29 +1105,36 @@ public partial class ShellViewModel(
     /// </summary>
     public async Task ResolveThisPcAsync()
     {
-        var agent = await provisioning.WhoAmIAsync();
+        try
+        {
+            var agent = await provisioning.WhoAmIAsync();
 
-        if (agent.NeedsProvisioning)
-        {
-            await ProvisionThisPcAsync();
-            agent = await provisioning.WhoAmIAsync();
-        }
-        else if (agent.DeviceId is { Length: > 0 } foreignId && !devices.Items.Any(d => d.Id == foreignId))
-        {
-            // The agent on this PC holds credentials for a device not in the signed-in user's account
-            // (e.g. from a previous test user or wiped DB). Since the user is interactively logged in,
-            // re-provision for this account.
-            logger.LogInformation("Agent has device {DeviceId} which does not belong to signed-in account. Re-provisioning.", foreignId);
-            if (await provisioning.UnregisterAsync())
+            if (agent.NeedsProvisioning)
             {
                 await ProvisionThisPcAsync();
                 agent = await provisioning.WhoAmIAsync();
             }
-        }
+            else if (agent.DeviceId is { Length: > 0 } foreignId && !devices.Items.Any(d => d.Id == foreignId))
+            {
+                // The agent on this PC holds credentials for a device not in the signed-in user's account
+                // (e.g. from a previous test user or wiped DB). Since the user is interactively logged in,
+                // re-provision for this account.
+                logger.LogInformation("Agent has device {DeviceId} which does not belong to signed-in account. Re-provisioning.", foreignId);
+                if (await provisioning.UnregisterAsync())
+                {
+                    await ProvisionThisPcAsync();
+                    agent = await provisioning.WhoAmIAsync();
+                }
+            }
 
-        if (agent.DeviceId is { Length: > 0 } identified)
+            if (agent.DeviceId is { Length: > 0 } identified)
+            {
+                settings.ThisDeviceId = identified;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            settings.ThisDeviceId = identified;
+            logger.LogWarning(ex, "Could not query local agent during device resolution; using cached device identity");
         }
 
         ThisPc = devices.Items.FirstOrDefault(d => d.Id == settings.ThisDeviceId)
@@ -1471,8 +1509,8 @@ public partial class ShellViewModel(
         var daysFromMonday = ((int)today.DayOfWeek + 6) % 7;
         var monday = today.AddDays(-daysFromMonday);
         var sunday = monday.AddDays(6);
-        var startLocal = new DateTimeOffset(DateTime.SpecifyKind(monday.ToDateTime(TimeOnly.MinValue), DateTimeKind.Local));
-        var endLocal = new DateTimeOffset(DateTime.SpecifyKind(sunday.ToDateTime(new TimeOnly(23, 59, 59)), DateTimeKind.Local));
+        var startLocal = RemindersViewModel.SafeLocalToDateTimeOffset(monday.ToDateTime(TimeOnly.MinValue));
+        var endLocal = RemindersViewModel.SafeLocalToDateTimeOffset(sunday.ToDateTime(new TimeOnly(23, 59, 59)));
         return (startLocal.ToUniversalTime(), endLocal.ToUniversalTime());
     }
 
@@ -2001,7 +2039,7 @@ public partial class ShellViewModel(
                 var count = 0;
                 while (count < targetCount && count < 50 && (!untilLocal.HasValue || curDt <= untilLocal.Value))
                 {
-                    var dto = new DateTimeOffset(DateTime.SpecifyKind(curDt, DateTimeKind.Local));
+                    var dto = RemindersViewModel.SafeLocalToDateTimeOffset(curDt);
                     AddFallbackOccurrence(dto);
                     count++;
                     curDt = curDt.AddHours(intervalHours);
@@ -2017,7 +2055,7 @@ public partial class ShellViewModel(
                 {
                     if (Recurrence.OccursOn(rrule, startDate, cur))
                     {
-                        var dto = new DateTimeOffset(DateTime.SpecifyKind(cur.ToDateTime(timeOfDay), DateTimeKind.Local));
+                        var dto = RemindersViewModel.SafeLocalToDateTimeOffset(cur.ToDateTime(timeOfDay));
                         if (dto <= recurrenceUntil.Value)
                         {
                             candidates.Add(dto);
@@ -2041,7 +2079,7 @@ public partial class ShellViewModel(
                 {
                     if (Recurrence.OccursOn(rrule, startDate, cur))
                     {
-                        var dto = new DateTimeOffset(DateTime.SpecifyKind(cur.ToDateTime(timeOfDay), DateTimeKind.Local));
+                        var dto = RemindersViewModel.SafeLocalToDateTimeOffset(cur.ToDateTime(timeOfDay));
                         AddFallbackOccurrence(dto);
                         count++;
                     }
@@ -3157,6 +3195,7 @@ public partial class DevicesViewModel(
 
     internal static string OutcomeOf(string status, string? resultMessage) => status switch
     {
+        null or "" => "Unknown",
         "succeeded" => "Done",
         "expired" => "Expired · offline",
         "failed" => string.IsNullOrWhiteSpace(resultMessage) ? "Failed" : resultMessage,
@@ -3279,7 +3318,7 @@ public partial class DevicesViewModel(
                 _ = LoadAsync();
             }
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             StatusMessage = "Could not reach the PCConnect server.";
         }
@@ -3308,12 +3347,24 @@ public partial class DevicesViewModel(
             try
             {
                 var challenge = await challengeTask;
-                var verified = await api.VerifyStepUpWithPasswordAsync(challenge!.ChallengeId, password);
+                if (challenge is null)
+                {
+                    errorMessage = "Could not reach the PCConnect server.";
+                    continue;
+                }
+
+                var verified = await api.VerifyStepUpWithPasswordAsync(challenge.ChallengeId, password);
                 return verified?.StepUpToken;
             }
             catch (PcConnectApiException ex) when (ex.Code == PCConnect.Core.ErrorCodes.AuthStepUpInvalid)
             {
                 errorMessage = ex.Message;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or PcConnectApiException)
+            {
+                errorMessage = ex is PcConnectApiException apiEx
+                    ? apiEx.Message
+                    : "Could not reach the PCConnect server.";
             }
         }
     }
@@ -3336,7 +3387,7 @@ public partial class DevicesViewModel(
             }
             StatusMessage = $"Renamed to {trimmed}.";
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
             StatusMessage = "Could not rename that PC.";
             logger.LogWarning(ex, "Rename failed");

@@ -237,7 +237,7 @@ public sealed class PcConnectClient(HttpClient http, PcConnectClientOptions opti
                 await SendAsync<object>(HttpMethod.Post, "/v2/auth/logout",
                     new LogoutRequest(refresh), authenticated: false, ct);
             }
-            catch (PcConnectApiException)
+            catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException or OperationCanceledException)
             {
                 // Signing out locally matters more than the server's answer.
             }

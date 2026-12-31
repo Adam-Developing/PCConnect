@@ -14,8 +14,19 @@ namespace PCConnect.Companion.Views;
 /// </summary>
 public partial class StepUpWindow : Window
 {
+    private bool _isClosing;
+
     public StepUpWindow(string commandType, string deviceName, string deviceStatus, string? initialError = null)
     {
+        if (Application.Current is null)
+        {
+            _ = System.IO.Packaging.PackUriHelper.UriSchemePack;
+            Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/PCConnect.Companion;component/Resources/Theme.xaml", UriKind.Absolute),
+            });
+        }
+
         InitializeComponent();
 
         var verb = ShellViewModel.Describe(commandType);
@@ -24,7 +35,7 @@ public partial class StepUpWindow : Window
         DeviceStatusText.Text = deviceStatus;
         ConfirmButton.Content = $"{verb} {deviceName}";
 
-        if (Application.Current.TryFindResource(ShellViewModel.IconFor(commandType)) is Geometry glyph)
+        if (TryFindResource(ShellViewModel.IconFor(commandType)) is Geometry glyph)
         {
             CommandIcon.Data = glyph;
         }
@@ -42,6 +53,11 @@ public partial class StepUpWindow : Window
 
     private void OnConfirm(object sender, RoutedEventArgs e)
     {
+        if (_isClosing)
+        {
+            return;
+        }
+
         if (PasswordBox.Password.Length == 0)
         {
             ErrorText.Text = "Type your PCConnect password.";
@@ -53,10 +69,27 @@ public partial class StepUpWindow : Window
         AnimateAndClose(true);
     }
 
-    private void OnCancel(object sender, RoutedEventArgs e) => AnimateAndClose(false);
+    private void OnCancel(object sender, RoutedEventArgs e)
+    {
+        if (_isClosing)
+        {
+            return;
+        }
+
+        AnimateAndClose(false);
+    }
 
     private void AnimateAndClose(bool result)
     {
+        if (_isClosing)
+        {
+            return;
+        }
+
+        _isClosing = true;
+        ConfirmButton.IsEnabled = false;
+        PasswordBox.IsEnabled = false;
+
         if (Content is FrameworkElement root)
         {
             var scale = new ScaleTransform(1.0, 1.0);
@@ -71,14 +104,31 @@ public partial class StepUpWindow : Window
             {
                 EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseIn }
             };
-            fade.Completed += (_, _) => DialogResult = result;
+            fade.Completed += (_, _) => SetDialogResultSafely(result);
             scale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
             root.BeginAnimation(OpacityProperty, fade);
         }
         else
         {
+            SetDialogResultSafely(result);
+        }
+    }
+
+    private void SetDialogResultSafely(bool result)
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        try
+        {
             DialogResult = result;
+        }
+        catch (InvalidOperationException)
+        {
+            // Window was already closed or is not currently modal.
         }
     }
 
@@ -86,6 +136,7 @@ public partial class StepUpWindow : Window
     {
         if (e.Key == Key.Enter)
         {
+            e.Handled = true;
             OnConfirm(sender, e);
         }
     }

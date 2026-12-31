@@ -31,9 +31,12 @@ public partial class App : Application
     private InstanceCoordinator? _instanceCoordinator;
     private MainWindow? _mainWindow;
     private bool _isExiting;
+    private bool _exceptionHandlersRegistered;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        RegisterGlobalExceptionHandlers();
+
         // Keep the companion alive across full-screen reminder popup closes and
         // minimize-to-tray hides; shutdown only happens explicitly (Tray -> Exit
         // or closing the signed-out login window).
@@ -114,7 +117,15 @@ public partial class App : Application
 
         shell.ShutdownForUpdateRequested += () => Dispatcher.BeginInvoke(BeginExplicitShutdown);
 
-        await shell.InitialiseAsync();
+        try
+        {
+            await shell.InitialiseAsync();
+        }
+        catch (Exception ex)
+        {
+            appLogger.LogError(ex, "Initialisation failed during startup; continuing with tray and UI");
+            RecordDiagnosticError("Startup.InitialiseAsync", ex);
+        }
 
         var shouldShowConsole = StartupRegistration.ShouldShowConsoleOnStartup(
             isAutomaticStartup: isAutomaticStartup,
@@ -256,6 +267,91 @@ public partial class App : Application
         _ = Task.Run(() => server.RunAsync(_sessionServerCts.Token));
     }
 
+    private void RegisterGlobalExceptionHandlers()
+    {
+        if (_exceptionHandlersRegistered)
+        {
+            return;
+        }
+
+        _exceptionHandlersRegistered = true;
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            var logger = _host?.Services.GetService<ILoggerFactory>()?.CreateLogger<App>();
+            logger?.LogError(args.Exception, "Unhandled UI dispatcher exception");
+            RecordDiagnosticError("DispatcherUnhandledException", args.Exception);
+
+            if (args.Exception is OutOfMemoryException or AccessViolationException)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_host?.Services.GetService<ShellViewModel>() is { } shell)
+                {
+                    if (shell.IsSignedIn && _host.Services.GetService<RemindersViewModel>() is { } reminders)
+                    {
+                        reminders.ShowStatus("Something went wrong. Please try again.", isError: true);
+                    }
+                    else
+                    {
+                        shell.StatusMessage = "Something went wrong. Please try again.";
+                    }
+                }
+            }
+            catch
+            {
+                // Avoid throwing inside the last-chance UI exception handler.
+            }
+
+            args.Handled = true;
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            var logger = _host?.Services.GetService<ILoggerFactory>()?.CreateLogger<App>();
+            logger?.LogError(args.Exception, "Unobserved background task exception");
+            RecordDiagnosticError("UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex)
+            {
+                var logger = _host?.Services.GetService<ILoggerFactory>()?.CreateLogger<App>();
+                logger?.LogCritical(ex, "Unhandled AppDomain exception (terminating={Terminating})", args.IsTerminating);
+                RecordDiagnosticError($"AppDomain.UnhandledException(terminating={args.IsTerminating})", ex);
+            }
+        };
+    }
+
+    private static void RecordDiagnosticError(string source, Exception ex)
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PCConnect");
+            Directory.CreateDirectory(dir);
+            var logPath = Path.Combine(dir, "companion-errors.log");
+
+            if (File.Exists(logPath) && new FileInfo(logPath).Length > 512 * 1024)
+            {
+                File.WriteAllText(logPath, string.Empty);
+            }
+
+            var entry = $"[{DateTimeOffset.Now:O}] {source}{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}";
+            File.AppendAllText(logPath, entry);
+        }
+        catch
+        {
+            // Diagnostic logging must never throw.
+        }
+    }
+
     /// <summary>
     /// When running as a standalone/portable test build without the Windows
     /// service installed, automatically launches a sibling PCConnect.Agent.exe
@@ -275,9 +371,9 @@ public partial class App : Application
                 return;
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
-            // No Windows service or external agent is listening on the pipe yet.
+            // No reachable Windows service or external agent is listening on the pipe yet.
         }
 
         var nestedAgent = Path.Combine(AppContext.BaseDirectory, "agent", "PCConnect.Agent.exe");
@@ -319,7 +415,7 @@ public partial class App : Application
                         break;
                     }
                 }
-                catch (OperationCanceledException)
+                catch (Exception)
                 {
                     // Agent still initialising
                 }

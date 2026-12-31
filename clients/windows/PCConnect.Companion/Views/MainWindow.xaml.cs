@@ -42,6 +42,15 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        if (Application.Current is null)
+        {
+            _ = System.IO.Packaging.PackUriHelper.UriSchemePack;
+            Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/PCConnect.Companion;component/Resources/Theme.xaml", UriKind.Absolute),
+            });
+        }
+
         InitializeComponent();
 
         DataContextChanged += (_, _) =>
@@ -50,6 +59,7 @@ public partial class MainWindow : Window
             {
                 _subscribedShell.Reminders.BeforeRowsChanged -= OnBeforeRemindersRowsChanged;
                 _subscribedShell.Reminders.AfterRowsChanged -= OnAfterRemindersRowsChanged;
+                _subscribedShell.Reminders.EditStarted -= OnReminderEditStarted;
                 _subscribedShell.EventDetailOpenRequested -= OpenEventDetailModal;
                 _subscribedShell.EventDetailCloseRequested -= CloseEventDetailModal;
                 _subscribedShell.PropertyChanged -= OnShellPropertyChanged;
@@ -67,6 +77,7 @@ public partial class MainWindow : Window
                 shell.Reminders.RequestReopenChoice = RequestReopenChoiceAsync;
                 shell.Reminders.BeforeRowsChanged += OnBeforeRemindersRowsChanged;
                 shell.Reminders.AfterRowsChanged += OnAfterRemindersRowsChanged;
+                shell.Reminders.EditStarted += OnReminderEditStarted;
                 shell.EventDetailOpenRequested += OpenEventDetailModal;
                 shell.EventDetailCloseRequested += CloseEventDetailModal;
 
@@ -98,53 +109,19 @@ public partial class MainWindow : Window
             {
                 UpdateNavPill(shell.Page, animate: false);
             }
+            else if (!IsVisible)
+            {
+                CancelAllSmoothScrolls();
+            }
         };
 
-        // Escape closes the active overlay or modal; Ctrl+Z triggers reminder undo when not typing
+        Closed += (_, _) => CancelAllSmoothScrolls();
+
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Z &&
-                Keyboard.Modifiers == ModifierKeys.Control &&
-                Keyboard.FocusedElement is not TextBoxBase and not System.Windows.Controls.PasswordBox &&
-                DataContext is ShellViewModel { IsSignedIn: true, Reminders.CanUndo: true } undoShell)
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (HandlePreviewKey(key, Keyboard.Modifiers, Keyboard.FocusedElement))
             {
-                undoShell.Reminders.UndoCommand.Execute(null);
-                e.Handled = true;
-                return;
-            }
-
-            if (e.Key == Key.Escape && EventDetailOverlay.Visibility == Visibility.Visible)
-            {
-                CloseEventDetailModal();
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Escape && DataContext is ShellViewModel { Devices.IsLogOpen: true } shell)
-            {
-                shell.Devices.CloseLogCommand.Execute(null);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Escape &&
-                     DataContext is ShellViewModel { Page: CompanionPage.Reminders } remindersShell)
-            {
-                EndCalendarDrag();
-                if (remindersShell.Reminders.HasSearchQuery)
-                {
-                    remindersShell.Reminders.ClearSearchCommand.Execute(null);
-                }
-                else if (remindersShell.Reminders.IsSelectionMode || remindersShell.Reminders.HasCheckedRows)
-                {
-                    remindersShell.Reminders.ExitSelectionModeCommand.Execute(null);
-                }
-                else
-                {
-                    remindersShell.Reminders.ClearSelectionCommand.Execute(null);
-                }
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Escape &&
-                     DataContext is ShellViewModel { IsAccountMenuOpen: true } accountShell)
-            {
-                accountShell.IsAccountMenuOpen = false;
                 e.Handled = true;
             }
         };
@@ -168,6 +145,266 @@ public partial class MainWindow : Window
 
         PreviewMouseDown += OnWindowPreviewMouseDown;
         PreviewMouseWheel += OnWindowPreviewMouseWheel;
+    }
+
+    private void OnReminderEditStarted()
+    {
+        _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            if (NewBodyBox is { IsVisible: true })
+            {
+                NewBodyBox.Focus();
+                NewBodyBox.CaretIndex = NewBodyBox.Text.Length;
+            }
+        });
+    }
+
+    private void OnOccurrenceEditBoxIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is TextBox { IsVisible: true } tb)
+        {
+            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+            {
+                if (tb.IsVisible)
+                {
+                    tb.Focus();
+                    tb.CaretIndex = tb.Text.Length;
+                }
+            });
+        }
+    }
+
+    internal bool HandlePreviewKey(Key key, ModifierKeys modifiers, object? focusedElement)
+    {
+        if (DataContext is not ShellViewModel shell)
+        {
+            return false;
+        }
+
+        if (key == Key.Z &&
+            modifiers == ModifierKeys.Control &&
+            focusedElement is not TextBoxBase and not System.Windows.Controls.PasswordBox &&
+            shell.IsSignedIn &&
+            shell.Reminders.CanUndo)
+        {
+            shell.Reminders.UndoCommand.Execute(null);
+            return true;
+        }
+
+        if (key == Key.Return && modifiers == ModifierKeys.Control)
+        {
+            if (!shell.IsSignedIn)
+            {
+                FlushFocusedTextBoxBinding(EmailBox);
+                SignIn();
+                return true;
+            }
+
+            if (shell.IsUpdatePromptOpen || shell.Devices.IsLogOpen)
+            {
+                return true;
+            }
+
+            if (EventDetailOverlay.Visibility == Visibility.Visible && !_isEventDetailClosing)
+            {
+                if (shell.ActiveEventDetail?.Occurrences.FirstOrDefault(static o => o.IsEditing) is { } editingOcc)
+                {
+                    FlushFocusedTextBoxBinding(focusedElement);
+                    shell.SaveEditOccurrenceCommand.Execute(editingOcc);
+                }
+
+                return true;
+            }
+
+            if (shell.Page == CompanionPage.Reminders)
+            {
+                if (ReferenceEquals(focusedElement, ReminderSearchBox) &&
+                    !shell.Reminders.IsEditing &&
+                    string.IsNullOrWhiteSpace(shell.Reminders.NewBody))
+                {
+                    return true;
+                }
+
+                CommitReminderEditorInputs(focusedElement);
+                if (!shell.Reminders.IsBusy && shell.Reminders.AddCommand.CanExecute(null))
+                {
+                    shell.Reminders.AddCommand.Execute(null);
+                }
+
+                return true;
+            }
+
+            if (shell.Page == CompanionPage.OtherPcs)
+            {
+                FlushFocusedTextBoxBinding(focusedElement);
+                if (shell.Devices.IsRenameChanged && shell.Devices.RenameCommand.CanExecute(null))
+                {
+                    shell.Devices.RenameCommand.Execute(null);
+                }
+
+                return true;
+            }
+
+            if (shell.Page == CompanionPage.Settings)
+            {
+                FlushFocusedTextBoxBinding(focusedElement);
+                if (shell.AppSettings.IsPcNameChanged && shell.AppSettings.RenameThisPcCommand.CanExecute(null))
+                {
+                    shell.AppSettings.RenameThisPcCommand.Execute(null);
+                }
+
+                return true;
+            }
+
+            // Always swallow Ctrl+Enter so ButtonBase.OnKeyDown never triggers an arbitrary focused button.
+            return true;
+        }
+
+        if (key == Key.Return && modifiers == ModifierKeys.None)
+        {
+            if (!shell.IsSignedIn && ReferenceEquals(focusedElement, EmailBox))
+            {
+                FlushFocusedTextBoxBinding(EmailBox);
+                var currentPassword = _isPasswordRevealed ? PasswordRevealBox.Text : PasswordBox.Password;
+                if (string.IsNullOrEmpty(currentPassword))
+                {
+                    if (_isPasswordRevealed)
+                    {
+                        PasswordRevealBox.Focus();
+                    }
+                    else
+                    {
+                        PasswordBox.Focus();
+                    }
+                }
+                else
+                {
+                    SignIn();
+                }
+
+                return true;
+            }
+
+            if (EventDetailOverlay.Visibility == Visibility.Visible &&
+                !_isEventDetailClosing &&
+                focusedElement is TextBox { DataContext: OccurrenceItemViewModel { IsEditing: true } occ } occTb)
+            {
+                FlushFocusedTextBoxBinding(occTb);
+                shell.SaveEditOccurrenceCommand.Execute(occ);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (key == Key.Escape && modifiers == ModifierKeys.None)
+        {
+            if (shell.IsUpdatePromptOpen && !shell.IsDownloadingUpdate)
+            {
+                shell.DismissUpdateBannerCommand.Execute(null);
+                return true;
+            }
+
+            if (EventDetailOverlay.Visibility == Visibility.Visible && !_isEventDetailClosing)
+            {
+                if (shell.ActiveEventDetail?.Occurrences.FirstOrDefault(static o => o.IsEditing) is { } editingOcc)
+                {
+                    shell.CancelEditOccurrenceCommand.Execute(editingOcc);
+                }
+                else
+                {
+                    CloseEventDetailModal();
+                }
+
+                return true;
+            }
+
+            if (shell.Devices.IsLogOpen && !_isDeviceActivityClosing)
+            {
+                shell.Devices.CloseLogCommand.Execute(null);
+                return true;
+            }
+
+            if (shell.IsAccountMenuOpen)
+            {
+                shell.IsAccountMenuOpen = false;
+                return true;
+            }
+
+            if (shell.Page == CompanionPage.Reminders)
+            {
+                EndCalendarDrag();
+                if (shell.Reminders.IsEditing && IsElementOrChildOf(focusedElement as DependencyObject, ReminderEditorCard))
+                {
+                    shell.Reminders.CancelEditCommand.Execute(null);
+                }
+                else if (shell.Reminders.HasSearchQuery)
+                {
+                    shell.Reminders.ClearSearchCommand.Execute(null);
+                }
+                else if (shell.Reminders.IsSelectionMode || shell.Reminders.HasCheckedRows)
+                {
+                    shell.Reminders.ExitSelectionModeCommand.Execute(null);
+                }
+                else if (shell.Reminders.HasSelection)
+                {
+                    shell.Reminders.ClearSelectionCommand.Execute(null);
+                }
+                else if (shell.Reminders.IsEditing)
+                {
+                    shell.Reminders.CancelEditCommand.Execute(null);
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void CommitReminderEditorInputs(object? focusedElement)
+    {
+        if (ReminderEditorCard is not null)
+        {
+            foreach (var datePicker in FindVisualChildren<DatePickerBox>(ReminderEditorCard))
+            {
+                datePicker.CommitPendingInput();
+            }
+
+            foreach (var timePicker in FindVisualChildren<TimePickerBox>(ReminderEditorCard))
+            {
+                timePicker.CommitPendingInput();
+            }
+        }
+
+        FlushFocusedTextBoxBinding(focusedElement);
+        FlushFocusedTextBoxBinding(NewBodyBox);
+    }
+
+    private static void FlushFocusedTextBoxBinding(object? element)
+    {
+        if (element is TextBox tb)
+        {
+            tb.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        }
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                yield return match;
+            }
+
+            foreach (var nested in FindVisualChildren<T>(child))
+            {
+                yield return nested;
+            }
+        }
     }
 
     private void OnWindowPreviewMouseDown(object sender, MouseButtonEventArgs e)
@@ -244,7 +481,7 @@ public partial class MainWindow : Window
         // Moving upward in sidebar: incoming page slides down from above (-24 -> 0).
         double startY = (newPage > oldPage) ? 24 : -24;
 
-        if (targetGrid.RenderTransform is not TranslateTransform tt)
+        if (targetGrid.RenderTransform is not TranslateTransform { IsFrozen: false } tt)
         {
             tt = new TranslateTransform();
             targetGrid.RenderTransform = tt;
@@ -464,7 +701,7 @@ public partial class MainWindow : Window
 
     private static Button? CalendarDayAt(ItemsControl calendar, Point position)
     {
-        var hit = calendar.InputHitTest(position) as DependencyObject;
+        var hit = ResolveVisualSource(calendar.InputHitTest(position) as DependencyObject);
         while (hit is not null && hit != calendar)
         {
             if (hit is Button { DataContext: DayCell } button)
@@ -709,7 +946,10 @@ public partial class MainWindow : Window
                     continue;
                 }
 
-                var topY = container.TranslatePoint(new Point(0, 0), scrollViewer).Y;
+                if (!TryTranslateY(container, scrollViewer, out var topY))
+                {
+                    continue;
+                }
                 var bottomY = topY + container.ActualHeight;
                 if (bottomY > 2.0)
                 {
@@ -742,7 +982,10 @@ public partial class MainWindow : Window
                     continue;
                 }
 
-                var topY = container.TranslatePoint(new Point(0, 0), scrollViewer).Y;
+                if (!TryTranslateY(container, scrollViewer, out var topY))
+                {
+                    continue;
+                }
                 var bottomY = topY + container.ActualHeight;
                 if (bottomY > 2.0)
                 {
@@ -791,7 +1034,10 @@ public partial class MainWindow : Window
                     return false;
                 }
 
-                var currentY = container.TranslatePoint(new Point(0, 0), scrollViewer).Y;
+                if (!TryTranslateY(container, scrollViewer, out var currentY))
+                {
+                    return false;
+                }
                 var prevOffset = scrollViewer.VerticalOffset;
                 var nextOffset = ComputeCompensatedScrollOffset(prevOffset, scrollViewer.ScrollableHeight, targetViewportY, currentY);
                 scrollViewer.ScrollToVerticalOffset(nextOffset);
@@ -802,6 +1048,20 @@ public partial class MainWindow : Window
         }
 
         return false;
+    }
+
+    private static bool TryTranslateY(UIElement element, UIElement relativeTo, out double y)
+    {
+        try
+        {
+            y = element.TranslatePoint(new Point(0, 0), relativeTo).Y;
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            y = 0.0;
+            return false;
+        }
     }
 
     private void OnRemindersScrollChanged(object sender, ScrollChangedEventArgs e)
@@ -910,6 +1170,7 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Enter)
         {
+            e.Handled = true;
             SignIn();
         }
     }
@@ -1090,21 +1351,30 @@ public partial class MainWindow : Window
         AccountPopupCard.BeginAnimation(OpacityProperty, fadeAnim);
     }
 
-    private static bool IsElementOrChildOf(DependencyObject? source, DependencyObject target)
+    private static bool IsElementOrChildOf(DependencyObject? source, DependencyObject? target)
     {
-        while (source != null)
+        if (target is null)
         {
-            if (source == target) return true;
-            source = VisualTreeHelper.GetParent(source);
+            return false;
+        }
+
+        var current = ResolveVisualSource(source);
+        while (current != null)
+        {
+            if (current == target) return true;
+            current = VisualTreeHelper.GetParent(current);
         }
         return false;
     }
 
     private int _eventDetailAnimationVersion;
     private int _deviceActivityAnimationVersion;
+    private bool _isEventDetailClosing;
+    private bool _isDeviceActivityClosing;
 
     private void OpenEventDetailModal()
     {
+        _isEventDetailClosing = false;
         var version = ++_eventDetailAnimationVersion;
         EventDetailOverlay.Visibility = Visibility.Visible;
 
@@ -1188,7 +1458,8 @@ public partial class MainWindow : Window
 
     private void CloseEventDetailModal()
     {
-        if (EventDetailOverlay.Visibility != Visibility.Visible) return;
+        if (EventDetailOverlay.Visibility != Visibility.Visible || _isEventDetailClosing) return;
+        _isEventDetailClosing = true;
         var version = ++_eventDetailAnimationVersion;
 
         var backdropFade = new DoubleAnimation(EventDetailBackdrop.Opacity, 0.0, TimeSpan.FromMilliseconds(150))
@@ -1218,6 +1489,7 @@ public partial class MainWindow : Window
         {
             if (version == _eventDetailAnimationVersion)
             {
+                _isEventDetailClosing = false;
                 EventDetailOverlay.Visibility = Visibility.Collapsed;
                 EventDetailBackdrop.Opacity = 0.0;
                 EventDetailCardContainer.Opacity = 1.0;
@@ -1251,6 +1523,7 @@ public partial class MainWindow : Window
 
     private void OpenDeviceActivityModal()
     {
+        _isDeviceActivityClosing = false;
         var version = ++_deviceActivityAnimationVersion;
         DeviceActivityModalOverlay.Visibility = Visibility.Visible;
 
@@ -1301,7 +1574,8 @@ public partial class MainWindow : Window
 
     private void CloseDeviceActivityModal()
     {
-        if (DeviceActivityModalOverlay.Visibility != Visibility.Visible) return;
+        if (DeviceActivityModalOverlay.Visibility != Visibility.Visible || _isDeviceActivityClosing) return;
+        _isDeviceActivityClosing = true;
         var version = ++_deviceActivityAnimationVersion;
 
         var backdropFade = new DoubleAnimation(DeviceActivityBackdrop.Opacity, 0.0, TimeSpan.FromMilliseconds(150))
@@ -1331,6 +1605,7 @@ public partial class MainWindow : Window
         {
             if (version == _deviceActivityAnimationVersion)
             {
+                _isDeviceActivityClosing = false;
                 DeviceActivityModalOverlay.Visibility = Visibility.Collapsed;
                 DeviceActivityBackdrop.Opacity = 0.0;
                 DeviceActivityCardContainer.Opacity = 1.0;
@@ -1513,6 +1788,16 @@ public partial class MainWindow : Window
         state.LastAppliedOffset = sv.VerticalOffset;
     }
 
+    private void CancelAllSmoothScrolls()
+    {
+        _smoothScrollStates.Clear();
+        if (_isSmoothScrollHooked)
+        {
+            _isSmoothScrollHooked = false;
+            CompositionTarget.Rendering -= OnSmoothScrollFrame;
+        }
+    }
+
     private void CancelSmoothScroll(ScrollViewer sv)
     {
         _smoothScrollStates.Remove(sv);
@@ -1626,6 +1911,7 @@ public partial class MainWindow : Window
 
     private static T? FindVisualAncestor<T>(DependencyObject? current) where T : DependencyObject
     {
+        current = ResolveVisualSource(current);
         while (current is not null)
         {
             if (current is T match)

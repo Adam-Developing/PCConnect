@@ -102,6 +102,7 @@ public partial class RemindersViewModel(
     public event Action<DateTimeOffset, DateTimeOffset>? SelectedRangeChanged;
     public event Action<string, ReminderResponse>? LocalIdMapped;
     public event Action? ManualRefreshRequested;
+    public event Action? EditStarted;
 
     private DateOnly _viewMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
 
@@ -649,6 +650,11 @@ public partial class RemindersViewModel(
             await Task.WhenAll(devicesTask, LoadAsync(), minDelayTask);
             RefreshTargets();
         }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Reminder refresh failed unexpectedly");
+            ShowStatus("Could not refresh your reminders.", true);
+        }
         finally
         {
             IsRefreshing = false;
@@ -773,9 +779,14 @@ public partial class RemindersViewModel(
         {
             ShowStatus(ex.Message, true);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             ShowStatus("Could not reach the PCConnect server.", true);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Undo action failed unexpectedly");
+            ShowStatus("Could not undo that change.", true);
         }
         finally
         {
@@ -1601,8 +1612,8 @@ public partial class RemindersViewModel(
         {
             var minDay = _selectedDays.Min();
             var maxDay = _selectedDays.Max();
-            var fromLocal = new DateTimeOffset(DateTime.SpecifyKind(minDay.ToDateTime(TimeOnly.MinValue), DateTimeKind.Local));
-            var toLocal = new DateTimeOffset(DateTime.SpecifyKind(maxDay.ToDateTime(new TimeOnly(23, 59, 59)), DateTimeKind.Local));
+            var fromLocal = SafeLocalToDateTimeOffset(minDay.ToDateTime(TimeOnly.MinValue));
+            var toLocal = SafeLocalToDateTimeOffset(maxDay.ToDateTime(new TimeOnly(23, 59, 59)));
             SelectedRangeChanged?.Invoke(fromLocal.ToUniversalTime(), toLocal.ToUniversalTime());
         }
     }
@@ -1935,13 +1946,31 @@ public partial class RemindersViewModel(
                 {
                     target[i] = next;
                 }
-                else if (i + 1 < target.Count && ReferenceEquals(target[i + 1], next))
-                {
-                    target.RemoveAt(i);
-                }
                 else
                 {
-                    target.Insert(i, next);
+                    var movedIndex = -1;
+                    for (var j = i + 1; j < target.Count; j++)
+                    {
+                        if (ReferenceEquals(target[j], next) ||
+                            string.Equals(target[j].SelectionKey, next.SelectionKey, StringComparison.Ordinal))
+                        {
+                            movedIndex = j;
+                            break;
+                        }
+                    }
+
+                    if (movedIndex >= 0)
+                    {
+                        target.Move(movedIndex, i);
+                        if (!ReferenceEquals(target[i], next))
+                        {
+                            target[i] = next;
+                        }
+                    }
+                    else
+                    {
+                        target.Insert(i, next);
+                    }
                 }
             }
             else
@@ -2623,7 +2652,7 @@ public partial class RemindersViewModel(
         var timezone = ResolveLocalIanaTimezone();
 
         var until = rrule is not null && EndMode == RepeatEndMode.OnDate && Until is { } end
-            ? new DateTimeOffset(DateTime.SpecifyKind(end.Date.AddDays(1).AddSeconds(-1), DateTimeKind.Local))
+            ? SafeLocalToDateTimeOffset(end.Date.AddDays(1).AddSeconds(-1))
             : (DateTimeOffset?)null;
 
         // Null means every PC, which is also what a server without the
@@ -2749,7 +2778,7 @@ public partial class RemindersViewModel(
                 }
                 ShowStatus(ex.Message, true);
             }
-            catch (HttpRequestException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
                 if (previous is not null)
                 {
@@ -2757,6 +2786,16 @@ public partial class RemindersViewModel(
                     UpsertItem(previous);
                 }
                 ShowStatus("Could not reach the PCConnect server.", true);
+            }
+            catch (Exception ex)
+            {
+                if (previous is not null)
+                {
+                    offlineStore?.UpsertCachedReminder(previous);
+                    UpsertItem(previous);
+                }
+                logger.LogWarning(ex, "Reminder update failed unexpectedly");
+                ShowStatus("Could not update that reminder.", true);
             }
             finally
             {
@@ -2878,7 +2917,7 @@ public partial class RemindersViewModel(
             }
             ShowStatus(ex.Message, true);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             foreach (var entry in entries)
             {
@@ -2890,6 +2929,19 @@ public partial class RemindersViewModel(
             }
             ShowStatus("Could not reach the PCConnect server.", true);
         }
+        catch (Exception ex)
+        {
+            foreach (var entry in entries)
+            {
+                if (!createdIds.Contains(entry.LocalId))
+                {
+                    RemoveItem(entry.LocalId);
+                    entry.Tcs.TrySetResult(null);
+                }
+            }
+            logger.LogWarning(ex, "Reminder creation failed unexpectedly");
+            ShowStatus("Could not save that reminder.", true);
+        }
         finally
         {
             foreach (var entry in entries)
@@ -2900,8 +2952,20 @@ public partial class RemindersViewModel(
         }
     }
 
+    internal static DateTimeOffset SafeLocalToDateTimeOffset(DateTime localWallTime)
+    {
+        var unspecified = DateTime.SpecifyKind(localWallTime, DateTimeKind.Unspecified);
+        var tz = TimeZoneInfo.Local;
+        if (tz.IsInvalidTime(unspecified))
+        {
+            unspecified = unspecified.AddHours(1);
+        }
+
+        return new DateTimeOffset(unspecified, tz.GetUtcOffset(unspecified));
+    }
+
     private static DateTimeOffset ToUtcDueAt(DateOnly date, TimeOnly time) =>
-        new DateTimeOffset(DateTime.SpecifyKind(date.ToDateTime(time), DateTimeKind.Local)).ToUniversalTime();
+        SafeLocalToDateTimeOffset(date.ToDateTime(time)).ToUniversalTime();
 
     private static string ResolveLocalIanaTimezone() =>
         TimeZoneInfo.Local.HasIanaId
@@ -2960,6 +3024,26 @@ public partial class RemindersViewModel(
 
         ApplyTargetSelection(reminder.DeviceIds);
         NotifyFormScheduleChanged();
+        EditStarted?.Invoke();
+    }
+
+    public void RefreshUntouchedDefaultScheduleIfPast()
+    {
+        if (IsEditing ||
+            !string.IsNullOrWhiteSpace(NewBody) ||
+            ExtraTimes.Count > 0 ||
+            Repeat != RepeatKind.Once ||
+            !TimeFormatting.TryParse(NewTime, out var parsedTime))
+        {
+            return;
+        }
+
+        if (NewDate.Date.Add(parsedTime.ToTimeSpan()) <= DateTime.Now)
+        {
+            var next = DateTime.Now.AddHours(1);
+            NewDate = next.Date;
+            NewTime = TimeFormatting.FormatTime(new TimeOnly(next.Hour, 0), Use24HourClock);
+        }
     }
 
     [RelayCommand]
@@ -3147,7 +3231,7 @@ public partial class RemindersViewModel(
             }
             ShowStatus(ex.Message, true);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             if (snapshot is not null)
             {
@@ -3155,6 +3239,16 @@ public partial class RemindersViewModel(
                 UpsertItem(snapshot);
             }
             ShowStatus("Could not reach the PCConnect server.", true);
+        }
+        catch (Exception ex)
+        {
+            if (snapshot is not null)
+            {
+                offlineStore?.UpsertCachedReminder(snapshot);
+                UpsertItem(snapshot);
+            }
+            logger.LogWarning(ex, "Reminder deletion failed unexpectedly");
+            ShowStatus("Could not delete that reminder.", true);
         }
         finally
         {
@@ -3321,11 +3415,18 @@ public partial class RemindersViewModel(
             UpsertItem(snapshot);
             ShowStatus(ex.Message, true);
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             offlineStore?.UpsertCachedReminder(snapshot);
             UpsertItem(snapshot);
             ShowStatus("Could not reach the PCConnect server.", true);
+        }
+        catch (Exception ex)
+        {
+            offlineStore?.UpsertCachedReminder(snapshot);
+            UpsertItem(snapshot);
+            logger.LogWarning(ex, "Cancel future occurrences failed unexpectedly");
+            ShowStatus("Could not update that recurring reminder.", true);
         }
     }
 
@@ -3421,7 +3522,7 @@ public partial class RemindersViewModel(
                     EffectiveBody: effectiveBody));
                 ShowStatus(ex.Message, true);
             }
-            catch (HttpRequestException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
                 UpsertOccurrence(new ReminderOccurrenceResponse(
                     Id: previousOcc?.Id ?? 0,
@@ -3432,6 +3533,19 @@ public partial class RemindersViewModel(
                     CustomBody: previousCustomBody,
                     EffectiveBody: effectiveBody));
                 ShowStatus("Could not reach the PCConnect server.", true);
+            }
+            catch (Exception ex)
+            {
+                UpsertOccurrence(new ReminderOccurrenceResponse(
+                    Id: previousOcc?.Id ?? 0,
+                    ReminderId: resolvedId,
+                    OccursAt: occurrenceAt,
+                    Status: previousStatus,
+                    CompletedAt: previousCompletedAt,
+                    CustomBody: previousCustomBody,
+                    EffectiveBody: effectiveBody));
+                logger.LogWarning(ex, "Delete occurrence failed unexpectedly");
+                ShowStatus("Could not delete that occurrence.", true);
             }
         }
         finally
@@ -3659,7 +3773,7 @@ public partial class RemindersViewModel(
                     {
                         Interlocked.CompareExchange(ref firstError, ex.Message, null);
                     }
-                    catch (HttpRequestException)
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
                     {
                         Interlocked.CompareExchange(ref firstError, "Could not reach the PCConnect server.", null);
                     }
@@ -3694,7 +3808,7 @@ public partial class RemindersViewModel(
                     {
                         Interlocked.CompareExchange(ref firstError, ex.Message, null);
                     }
-                    catch (HttpRequestException)
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
                     {
                         Interlocked.CompareExchange(ref firstError, "Could not reach the PCConnect server.", null);
                     }
@@ -3858,13 +3972,13 @@ public partial class RemindersViewModel(
                 time = TimeOnly.FromDateTime(now.AddHours(1));
             }
 
-            var localCandidate = DateTime.SpecifyKind(today.ToDateTime(time), DateTimeKind.Local);
+            var localCandidate = SafeLocalToDateTimeOffset(today.ToDateTime(time)).DateTime;
             if (localCandidate <= now)
             {
                 localCandidate = DateTime.SpecifyKind(now.AddHours(1), DateTimeKind.Local);
             }
 
-            var dueUtc = new DateTimeOffset(localCandidate).ToUniversalTime();
+            var dueUtc = SafeLocalToDateTimeOffset(localCandidate).ToUniversalTime();
             var updateReq = new UpdateReminderRequest(
                 Body: item.Body,
                 DueAt: dueUtc,
@@ -3950,7 +4064,7 @@ public partial class RemindersViewModel(
                 offlineStore.EnqueueComplete(resolvedId, false, null, optimistic with { Id = resolvedId });
                 ShowStatus($"Reminder rescheduled offline for today at {TimeFormatting.FormatTime(localCandidate, Use24HourClock)} · will sync when connected.", false);
             }
-            catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+            catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
             {
                 offlineStore?.UpsertCachedReminder(item);
                 UpsertItem(item);
@@ -3958,7 +4072,7 @@ public partial class RemindersViewModel(
                 logger.LogWarning(ex, "Reschedule failed");
             }
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
             ShowStatus("Could not reschedule that reminder.", true);
             logger.LogWarning(ex, "Reschedule failed");
@@ -4060,7 +4174,7 @@ public partial class RemindersViewModel(
             offlineStore.EnqueueComplete(id, !wasCompleted, null, optimistic);
             ShowStatus(wasCompleted ? "Reminder reopened offline · will sync when connected." : "Reminder completed offline · will sync when connected.", false);
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
             if (item is not null)
             {
@@ -4108,7 +4222,7 @@ public partial class RemindersViewModel(
             offlineStore.EnqueueUpdateOccurrence(row.Id, request);
             ShowStatus(row.IsCompleted ? "Occurrence reopened offline · will sync when connected." : "Occurrence completed offline · will sync when connected.", false);
         }
-        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException)
+        catch (Exception ex) when (ex is PcConnectApiException or HttpRequestException or TaskCanceledException)
         {
             ShowStatus("Could not update that occurrence.", true);
             logger.LogWarning(ex, "Occurrence completion toggle failed");

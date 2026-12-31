@@ -278,6 +278,38 @@ public partial class DatePickerBox : UserControl
         YearInput.SelectAll();
     }
 
+    public void CommitPendingInput()
+    {
+        if (CalendarPopup.IsOpen)
+        {
+            CalendarPopup.IsOpen = false;
+        }
+
+        if (DayInput is null || MonthInput is null || YearInput is null)
+        {
+            return;
+        }
+
+        if (_date is null &&
+            string.IsNullOrWhiteSpace(DayInput.Text) &&
+            string.IsNullOrWhiteSpace(MonthInput.Text) &&
+            string.IsNullOrWhiteSpace(YearInput.Text))
+        {
+            return;
+        }
+
+        // Year and month before day so leap-year and month-length clamping uses the updated values.
+        SyncTypedYear(expandTwoDigit: true);
+        SyncTypedMonth();
+        SyncTypedDay();
+
+        if (_date is not null)
+        {
+            UpdateUiFromDate();
+            PushSelectedDateUpdate();
+        }
+    }
+
     private void CommitSegment(TextBox segment)
     {
         if (ReferenceEquals(segment, DayInput))
@@ -482,6 +514,10 @@ public partial class DatePickerBox : UserControl
                 MoveSegment(DayInput, -1);
                 e.Handled = true;
                 break;
+            case Key.Enter when Keyboard.Modifiers == ModifierKeys.None:
+                CommitSegment(DayInput);
+                e.Handled = true;
+                break;
         }
     }
 
@@ -567,6 +603,10 @@ public partial class DatePickerBox : UserControl
                 MoveSegment(MonthInput, -1);
                 e.Handled = true;
                 break;
+            case Key.Enter when Keyboard.Modifiers == ModifierKeys.None:
+                CommitSegment(MonthInput);
+                e.Handled = true;
+                break;
         }
     }
 
@@ -649,6 +689,10 @@ public partial class DatePickerBox : UserControl
                 MoveSegment(YearInput, -1);
                 e.Handled = true;
                 break;
+            case Key.Enter when Keyboard.Modifiers == ModifierKeys.None:
+                CommitSegment(YearInput);
+                e.Handled = true;
+                break;
         }
     }
 
@@ -725,13 +769,22 @@ public partial class DatePickerBox : UserControl
             (_lastFocusedField ?? _orderedSegments[0]).Focus();
             e.Handled = true;
         }
+        else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            var picked = PopupCalendar.SelectedDate ?? PopupCalendar.DisplayDate;
+            _date = picked.Date;
+            UpdateUiFromDate();
+            PushSelectedDateUpdate();
+            CalendarPopup.IsOpen = false;
+            (_lastFocusedField ?? _orderedSegments[0]).Focus();
+        }
     }
 
     private static string GetProposedText(TextBox box, string newText)
     {
         var text = box.Text ?? string.Empty;
-        var start = box.SelectionStart;
-        var length = box.SelectionLength;
+        var start = Math.Clamp(box.SelectionStart, 0, text.Length);
+        var length = Math.Clamp(box.SelectionLength, 0, text.Length - start);
         return text.Remove(start, length).Insert(start, newText);
     }
 }

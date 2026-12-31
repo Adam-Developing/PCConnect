@@ -68,6 +68,11 @@ public sealed class NamedPipeSessionBridge(ILogger<NamedPipeSessionBridge> logge
             logger.LogWarning(ex, "Session bridge failed for {Verb}", verb);
             return ExecutionResult.Fail("session_bridge", "Could not reach the PCConnect companion.");
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            logger.LogWarning(ex, "Session bridge failed for {Verb}", verb);
+            return ExecutionResult.Fail("session_bridge", "Could not reach the PCConnect companion.");
+        }
     }
 }
 

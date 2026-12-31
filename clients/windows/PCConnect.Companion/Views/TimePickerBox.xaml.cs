@@ -280,6 +280,19 @@ public partial class TimePickerBox : UserControl
         CommitHour();
     }
 
+    public void CommitPendingInput()
+    {
+        if (HourInput is null || MinuteInput is null)
+        {
+            return;
+        }
+
+        SyncTypedHour();
+        SyncTypedMinute();
+        UpdateUiFromTime();
+        PushTimeTextUpdate();
+    }
+
     private void CommitHour()
     {
         SyncTypedHour();
@@ -375,6 +388,10 @@ public partial class TimePickerBox : UserControl
                 CommitHour();
                 MinuteInput.Focus();
                 MinuteInput.SelectAll();
+                e.Handled = true;
+                break;
+            case Key.Enter when Keyboard.Modifiers == ModifierKeys.None:
+                CommitHour();
                 e.Handled = true;
                 break;
         }
@@ -496,6 +513,10 @@ public partial class TimePickerBox : UserControl
                 HourInput.SelectAll();
                 e.Handled = true;
                 break;
+            case Key.Enter when Keyboard.Modifiers == ModifierKeys.None:
+                CommitMinute();
+                e.Handled = true;
+                break;
         }
     }
 
@@ -586,8 +607,8 @@ public partial class TimePickerBox : UserControl
     private static string GetProposedText(TextBox box, string newText)
     {
         var text = box.Text ?? string.Empty;
-        var start = box.SelectionStart;
-        var length = box.SelectionLength;
+        var start = Math.Clamp(box.SelectionStart, 0, text.Length);
+        var length = Math.Clamp(box.SelectionLength, 0, text.Length - start);
         return text.Remove(start, length).Insert(start, newText);
     }
 }

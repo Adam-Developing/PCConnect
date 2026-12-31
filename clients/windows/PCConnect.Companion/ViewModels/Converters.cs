@@ -114,7 +114,7 @@ public sealed class ColourToBrushConverter : IValueConverter
                 return new SolidColorBrush(colour);
             }
         }
-        catch (FormatException)
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)
         {
             // A colour that will not parse falls back rather than throwing
             // inside a binding, where the failure would be invisible.

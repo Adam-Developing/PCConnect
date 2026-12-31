@@ -255,5 +255,10 @@ public sealed class ProvisioningPipeClient(
             logger.LogWarning(ex, "Could not reach the PCConnect agent");
             return null;
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            logger.LogWarning(ex, "Could not reach the PCConnect agent");
+            return null;
+        }
     }
 }

@@ -66,7 +66,7 @@ public sealed class AlertReminderRowItem : INotifyPropertyChanged
                 return brush;
             }
         }
-        catch (FormatException)
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)
         {
             // Fallback below.
         }
@@ -704,7 +704,7 @@ public partial class ReminderWindow : Window
                 apply(parsed);
             }
         }
-        catch (FormatException)
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)
         {
             // Keep the default rather than failing to show the reminder at all.
         }
